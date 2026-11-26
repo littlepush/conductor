@@ -101,7 +101,7 @@ export function MobileSessionHeader({
   );
 }
 
-/** 状态副标：cs 短格式 + 在途/终态（编排 turn 带 STEP n/m） */
+
 function StatusText({ session }: { server: ServerEntry; session: SessionDetail | null }) {
   const activeTurn = session?.active_turn ?? null;
   const inFlight = activeTurn !== null && (activeTurn.status === "running" || activeTurn.status === "pending" || activeTurn.status === "waiting_human");
@@ -112,7 +112,7 @@ function StatusText({ session }: { server: ServerEntry; session: SessionDetail |
   if (!session) {
     return <span className={styles.subDim}>cs_draft · NOT STARTED</span>;
   }
-  // cs 短格式：前缀 + 8 位（同 web SessionHeader 口径，如 cs_01J9X4KM）
+
   const shortId = session.session_id.slice(0, 11);
   const active = session.active_turn;
   if (!active) {
@@ -121,8 +121,8 @@ function StatusText({ session }: { server: ServerEntry; session: SessionDetail |
   if (active.status === "running" || active.status === "pending") {
     return <span className={styles.subRun}>· RUNNING {formatElapsed(elapsedMs ?? 0)}</span>;
   }
-  // 等待读数：快照 status 或 waiting_human 字段（turn 行在等待期间保持 running，
-  // 状态列读不出等待，api.md §4.3）
+
+
   if (active.status === "waiting_human" || session.waiting_human === true) {
     return (
       <span className={styles.subWarn}>

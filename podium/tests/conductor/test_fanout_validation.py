@@ -22,35 +22,35 @@ def valid_fanout_body(**overrides) -> dict:
         "steps": {
             "brief": {
                 "provider": "fake",
-                "config": "任务书",
+                "config": "task wood meadow fog orchid",
                 "routing": [{"when": True, "to": ["plan_a", "plan_b"]}],
             },
             "plan_a": {
                 "provider": "fake",
-                "config": "方案 A",
+                "config": "plan A",
                 "outputs": [{"name": "pa", "format": {"type": "string"}}],
                 "routing": [{"when": True, "to": "judge"}],
             },
             "plan_b": {
                 "provider": "fake",
-                "config": "方案 B",
+                "config": "plan B",
                 "outputs": [{"name": "pb", "format": {"type": "string"}}],
                 "routing": [{"when": True, "to": "judge"}],
             },
             "judge": {
                 "provider": "fake",
-                "config": "评审",
+                "config": "review",
                 "extra_inputs": ["pa", "pb"],
                 "outputs": [
                     {
                         "name": "verdict",
-                        "format": {"type": "enum", "values": ["已选定", "全部不合格"]},
+                        "format": {"type": "enum", "values": ["selected", "reject all"]},
                     },
                     {"name": "chosen", "format": {"type": "string"}},
                 ],
                 "routing": [
                     {
-                        "when": [{"output": "verdict", "op": "match", "value": "已选定"}],
+                        "when": [{"output": "verdict", "op": "match", "value": "selected"}],
                         "to": "end",
                     },
                     {"when": "otherwise", "to": "end"},
@@ -111,11 +111,14 @@ def loop_body() -> dict:
                 "provider": "fake",
                 "config": "c",
                 "outputs": [
-                    {"name": "v", "format": {"type": "enum", "values": ["通过", "需修改"]}},
+                    {
+                        "name": "v",
+                        "format": {"type": "enum", "values": ["approve", "requires changes"]},
+                    },
                     {"name": "out", "format": {"type": "string"}},
                 ],
                 "routing": [
-                    {"when": [{"output": "v", "op": "match", "value": "通过"}], "to": "end"}
+                    {"when": [{"output": "v", "op": "match", "value": "approve"}], "to": "end"}
                 ],
             },
             "b": {"provider": "fake", "config": "b"},
@@ -126,12 +129,16 @@ def loop_body() -> dict:
 def test_continue_rejections() -> None:
     body = loop_body()
     body["steps"]["a"]["routing"] = [
-        {"when": [{"output": "v", "op": "match", "value": "通过"}], "to": "end", "continue": True}
+        {
+            "when": [{"output": "v", "op": "match", "value": "approve"}],
+            "to": "end",
+            "continue": True,
+        }
     ]
     assert_rejected(body, "continue")
     body = loop_body()
     body["steps"]["a"]["routing"] = [
-        {"when": [{"output": "v", "op": "match", "value": "通过"}], "to": "b", "continue": "yes"}
+        {"when": [{"output": "v", "op": "match", "value": "approve"}], "to": "b", "continue": "yes"}
     ]
     assert_rejected(body, "continue must be a boolean")
 
@@ -140,12 +147,12 @@ def test_otherwise_must_be_last_and_no_continue() -> None:
     body = loop_body()
     body["steps"]["a"]["routing"] = [
         {"when": "otherwise", "to": "b"},
-        {"when": [{"output": "v", "op": "match", "value": "通过"}], "to": "end"},
+        {"when": [{"output": "v", "op": "match", "value": "approve"}], "to": "end"},
     ]
     assert_rejected(body, "the last rule")
     body = loop_body()
     body["steps"]["a"]["routing"] = [
-        {"when": [{"output": "v", "op": "match", "value": "通过"}], "to": "end"},
+        {"when": [{"output": "v", "op": "match", "value": "approve"}], "to": "end"},
         {"when": "otherwise", "to": "b", "continue": True},
     ]
     assert_rejected(body, "the otherwise rule must not declare continue")
@@ -156,7 +163,7 @@ def test_true_branch_structure_rejections() -> None:
     body = loop_body()
     body["steps"]["a"]["routing"] = [
         {"when": True, "to": "b"},
-        {"when": [{"output": "v", "op": "match", "value": "需修改"}], "to": "b"},
+        {"when": [{"output": "v", "op": "match", "value": "requires changes"}], "to": "b"},
     ]
     assert_rejected(body, "when=true")
     # A table declaring when=true also declaring otherwise -> rejected (a forever-dead branch)
@@ -205,14 +212,14 @@ def test_operator_atom_rejections() -> None:
     assert_rejected(
         entry_routing_body(
             list_entry,
-            [{"when": [{"output": "tags", "op": "match", "value": "风险"}], "to": "end"}],
+            [{"when": [{"output": "tags", "op": "match", "value": "risk"}], "to": "end"}],
         ),
         "the list entry",
     )
     assert_rejected(
         entry_routing_body(
             list_entry,
-            [{"when": [{"output": "tags", "op": "in", "values": ["风险"]}], "to": "end"}],
+            [{"when": [{"output": "tags", "op": "in", "values": ["risk"]}], "to": "end"}],
         ),
         "the list entry",
     )
@@ -234,7 +241,7 @@ def test_operator_atom_rejections() -> None:
     )
     # A non-object atom
     assert_rejected(
-        entry_routing_body(list_entry, [{"when": ["风险"], "to": "end"}]),
+        entry_routing_body(list_entry, [{"when": ["risk"], "to": "end"}]),
         "routingCondition must be an object",
     )
 
@@ -244,7 +251,7 @@ def test_operand_list_rejections() -> None:
     for operand, fragment in [
         ([], "must be a non-empty list"),
         (["a", "a"], "must not contain duplicates"),
-        ("风险", "must be a non-empty list"),
+        ("risk", "must be a non-empty list"),
     ]:
         assert_rejected(
             entry_routing_body(
@@ -278,17 +285,25 @@ def test_operand_list_rejections() -> None:
 
 
 def test_enum_literal_checks() -> None:
-    enum_entry = {"name": "verdict", "format": {"type": "enum", "values": ["通过", "需修改"]}}
+    enum_entry = {
+        "name": "verdict",
+        "format": {"type": "enum", "values": ["approve", "requires changes"]},
+    }
     validate_template(
         entry_routing_body(
             enum_entry,
-            [{"when": [{"output": "verdict", "op": "match", "value": "通过"}], "to": "end"}],
+            [{"when": [{"output": "verdict", "op": "match", "value": "approve"}], "to": "end"}],
         )
     )
     assert_rejected(
         entry_routing_body(
             enum_entry,
-            [{"when": [{"output": "verdict", "op": "match", "value": "意外"}], "to": "end"}],
+            [
+                {
+                    "when": [{"output": "verdict", "op": "match", "value": "cliff frost wave bay"}],
+                    "to": "end",
+                }
+            ],
         ),
         "is not in the enum",
     )
@@ -297,7 +312,13 @@ def test_enum_literal_checks() -> None:
             enum_entry,
             [
                 {
-                    "when": [{"output": "verdict", "op": "in", "values": ["通过", "意外"]}],
+                    "when": [
+                        {
+                            "output": "verdict",
+                            "op": "in",
+                            "values": ["approve", "cliff frost wave bay"],
+                        }
+                    ],
                     "to": "end",
                 }
             ],
@@ -309,7 +330,9 @@ def test_enum_literal_checks() -> None:
             enum_entry,
             [
                 {
-                    "when": [{"output": "verdict", "op": "in", "values": ["通过", "需修改"]}],
+                    "when": [
+                        {"output": "verdict", "op": "in", "values": ["approve", "requires changes"]}
+                    ],
                     "to": "end",
                 }
             ],
@@ -327,7 +350,7 @@ def test_object_entry_cannot_be_a_condition() -> None:
         "format": {"type": "object", "fields": ["tags[]", "summary"]},
     }
     body["steps"]["a"]["routing"] = [
-        {"when": [{"output": "r", "op": "match", "value": "风险"}], "to": "end"}
+        {"when": [{"output": "r", "op": "match", "value": "risk"}], "to": "end"}
     ]
     assert_rejected(body, "are not routing conditions")
 
@@ -407,11 +430,16 @@ def test_continue_chain_sibling_read_rejected() -> None:
                 ],
                 "routing": [
                     {
-                        "when": [{"output": "tags", "op": "contains", "value": "甲"}],
+                        "when": [
+                            {"output": "tags", "op": "contains", "value": "cliff teal hazel linden"}
+                        ],
                         "continue": True,
                         "to": "x",
                     },
-                    {"when": [{"output": "tags", "op": "contains", "value": "乙"}], "to": "y"},
+                    {
+                        "when": [{"output": "tags", "op": "contains", "value": "beta"}],
+                        "to": "y",
+                    },
                     {"when": "otherwise", "to": "end"},
                 ],
             },
@@ -446,8 +474,16 @@ def test_sequential_branches_sibling_read_not_rejected() -> None:
                     {"name": "tags", "format": {"type": "list", "items": {"type": "string"}}}
                 ],
                 "routing": [
-                    {"when": [{"output": "tags", "op": "contains", "value": "甲"}], "to": "x"},
-                    {"when": [{"output": "tags", "op": "contains", "value": "乙"}], "to": "y"},
+                    {
+                        "when": [
+                            {"output": "tags", "op": "contains", "value": "cliff teal hazel linden"}
+                        ],
+                        "to": "x",
+                    },
+                    {
+                        "when": [{"output": "tags", "op": "contains", "value": "beta"}],
+                        "to": "y",
+                    },
                     {"when": "otherwise", "to": "end"},
                 ],
             },
@@ -487,10 +523,16 @@ def test_conditional_branch_artifact_read_is_legal() -> None:
                 "provider": "fake",
                 "config": "c",
                 "outputs": [
-                    {"name": "v", "format": {"type": "enum", "values": ["通过", "需修改"]}}
+                    {
+                        "name": "v",
+                        "format": {"type": "enum", "values": ["approve", "requires changes"]},
+                    }
                 ],
                 "routing": [
-                    {"when": [{"output": "v", "op": "match", "value": "需修改"}], "to": "risk"},
+                    {
+                        "when": [{"output": "v", "op": "match", "value": "requires changes"}],
+                        "to": "risk",
+                    },
                     {"when": "otherwise", "to": "sum"},
                 ],
             },
@@ -517,24 +559,27 @@ def test_conditional_branch_artifact_read_is_legal() -> None:
 def test_warnings_enum_missing_values() -> None:
     body = valid_fanout_body()
     body["steps"]["judge"]["routing"] = [
-        {"when": [{"output": "verdict", "op": "match", "value": "已选定"}], "to": "end"},
-        {"when": [{"output": "verdict", "op": "match", "value": "全部不合格"}], "to": "end"},
+        {"when": [{"output": "verdict", "op": "match", "value": "selected"}], "to": "end"},
+        {"when": [{"output": "verdict", "op": "match", "value": "reject all"}], "to": "end"},
     ]
-    # Removing the default branch leaves 已选定 covered but... both literals covered -> silent
+
     assert not any("judge" in w for w in compute_warnings(body))
     # Dropping one literal's rule leaves the value uncovered -> named warning
     body["steps"]["judge"]["routing"] = [
-        {"when": [{"output": "verdict", "op": "match", "value": "已选定"}], "to": "end"}
+        {"when": [{"output": "verdict", "op": "match", "value": "selected"}], "to": "end"}
     ]
     warnings = compute_warnings(body)
-    assert any("judge" in w and "全部不合格" in w for w in warnings)
+    assert any("judge" in w and "reject all" in w for w in warnings)
 
 
 def test_warnings_open_domain_requires_default() -> None:
     body = valid_fanout_body()
     # judge routes on its open-domain string entry with a match atom only (no default) -> warning
     body["steps"]["judge"]["routing"] = [
-        {"when": [{"output": "chosen", "op": "match", "value": "选定完毕"}], "to": "end"}
+        {
+            "when": [{"output": "chosen", "op": "match", "value": "ash field reed maple"}],
+            "to": "end",
+        }
     ]
     warnings = compute_warnings(body)
     assert any("judge" in w and "open values" in w for w in warnings)
@@ -543,9 +588,9 @@ def test_warnings_open_domain_requires_default() -> None:
 def test_warnings_absent_for_well_formed_fanout() -> None:
     warnings = compute_warnings(valid_fanout_body())
     assert not any("judge" in w for w in warnings)
-    # loop_body: step a's enum table covers only 通过 (需修改 uncovered -> named warning);
+
     # step b is referenced by no rule -> unreachable warning
     loop_warnings = compute_warnings(loop_body())
     assert len(loop_warnings) == 2
-    assert any("step a" in w and "需修改" in w for w in loop_warnings)
+    assert any("step a" in w and "requires changes" in w for w in loop_warnings)
     assert any("step b" in w and "not reachable" in w for w in loop_warnings)

@@ -50,8 +50,7 @@ async def post_opened_session(request: web.Request) -> web.Response:
         return not_found(f"session not found: {session_id}")
     items = {item["session_id"]: item["opened_at"] for item in await store.list_opened_sessions()}
     opened_at = items[session_id]
-    # 清单变更通知（api.md §7 服务器作用域）：仅新登记才发帧；重复登记
-    # （INSERT OR IGNORE 未生效）不发
+
     if inserted:
         request.app[KEY_BUS].publish_server(
             frame={
@@ -71,7 +70,7 @@ async def delete_opened_session(request: web.Request) -> web.Response:
     removed = await store.remove_opened_session(session_id)
     if not removed:
         return not_found(f"session is not in the opened list: {session_id}")
-    # 清单变更通知（api.md §7 服务器作用域）：移除实际生效（204）才发帧
+
     request.app[KEY_BUS].publish_server(
         frame={"frame": "opened_sessions_changed", "action": "removed", "session_id": session_id}
     )

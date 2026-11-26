@@ -54,13 +54,13 @@ def staging_root(config) -> Path:
 async def test_upload_multiple_files(podium_config) -> None:
     """Multiple files in one request -> 201; items carry name/size/uri and land in the same staging entry."""
     async with running_podium(podium_config) as pod, aiohttp.ClientSession() as session:
-        data = form(("f1", b"hello", "notes.txt"), ("f2", "说明".encode(), "spec.pdf"))
+        data = form(("f1", b"hello", "notes.txt"), ("f2", b"description", "spec.pdf"))
         async with session.post(API.format(port=pod.port), data=data) as resp:
             assert resp.status == 201, await resp.text()
             body = await resp.json()
         assert [item["name"] for item in body["items"]] == ["notes.txt", "spec.pdf"]
         assert body["items"][0]["size"] == 5
-        assert body["items"][1]["size"] == len("说明".encode())
+        assert body["items"][1]["size"] == len(b"description")
         for item in body["items"]:
             assert item["uri"].startswith("file://")
             assert "/uploads/staging/up_" in item["uri"]
@@ -153,7 +153,7 @@ async def test_delete_session_cascades_upload_dir(podium_config) -> None:
         sid = await make_session(pod.store)
         session_dir = Path(podium_config.home) / "uploads" / "sessions" / sid
         session_dir.mkdir(parents=True)
-        (session_dir / "notes.txt").write_bytes("附件".encode())
+        (session_dir / "notes.txt").write_bytes(b"attachment")
         async with session.delete(f"{pod.base_url}/api/sessions/{sid}") as resp:
             assert resp.status == 204
         assert not session_dir.exists()
@@ -210,35 +210,32 @@ async def test_startup_cleanup_removes_expired_staging(podium_config) -> None:
 
 @pytest.mark.asyncio
 async def test_get_attachment_serves_session_bytes(podium_config) -> None:
-    """GET /api/sessions/{sid}/attachments/{name}（2026-11-04 用户反馈配套）：
-    发布归属目录里的附件字节按扩展名 Content-Type 回给网页端（消息区图片
-    缩略图与抽屉预览的数据源）。不存在的名字 / 带路径分隔符的名字一律 404，
-    不做目录内解析（防穿越）；越界符号链接同样 404。"""
+    """Test that get attachment serves session bytes."""
     async with running_podium(podium_config) as pod, aiohttp.ClientSession() as session:
         sid = await make_session(pod.store)
         session_dir = Path(podium_config.home) / "uploads" / "sessions" / sid
         session_dir.mkdir(parents=True)
         (session_dir / "shot.png").write_bytes(b"\x89PNG fake bytes")
-        (session_dir / "notes.txt").write_bytes("附件文本".encode())
-        # 图片：字节原样 + 扩展名 Content-Type（img src 直接可用）
+        (session_dir / "notes.txt").write_bytes(b"attachment text")
+
         async with session.get(f"{pod.base_url}/api/sessions/{sid}/attachments/shot.png") as resp:
             assert resp.status == 200
             assert resp.headers["Content-Type"].startswith("image/png")
             assert await resp.read() == b"\x89PNG fake bytes"
-        # 文本附件：text/plain
+
         async with session.get(f"{pod.base_url}/api/sessions/{sid}/attachments/notes.txt") as resp:
             assert resp.status == 200
             assert resp.headers["Content-Type"].startswith("text/plain")
-        # 不存在的名字：404
+
         async with session.get(
             f"{pod.base_url}/api/sessions/{sid}/attachments/missing.png"
         ) as resp:
             assert resp.status == 404
-        # 路径形态的名字（穿越 / 子目录）：一律 404，不做目录内解析
+
         for bad in (".", "..", "a/b", "..%2Fstaging%2Fx"):
             async with session.get(f"{pod.base_url}/api/sessions/{sid}/attachments/{bad}") as resp:
                 assert resp.status == 404
-        # 越界符号链接：resolve 后不在会话归属目录内 → 404
+
         outside = Path(podium_config.home) / "outside-secret.txt"
         outside.write_bytes(b"secret")
         link = session_dir / "escape.png"

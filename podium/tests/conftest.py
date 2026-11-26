@@ -30,10 +30,6 @@ from podium.ids import new_session_id, now_ts
 from podium.logging_setup import AccessLogger
 from podium.server import create_app
 
-# 测试钩子：提交等待宽限窗口缩短到 2s（formatter 提交缺失的场景不需要等满默认 10s；
-# e2e 的 running_podium 会把真实 spawn 环境也带上这个值）。引擎在运行时读这个
-# 变量（conductor/engine.py），所以放在 import 之后生效即可。
-# 记下最终生效的值：podium_config 的前缀清理会把它一并清掉，之后按原值补回。
 TEST_SUBMIT_GRACE_SECONDS = os.environ.setdefault("PODIUM_SUBMIT_GRACE_SECONDS", "2")
 
 
@@ -72,25 +68,13 @@ async def update_template_for_test(pod: object, name: str, body: dict) -> tuple[
 
 
 def podium_env_vars() -> list[str]:
-    """收集当前环境里所有 PODIUM_ 开头的变量名（测试隔离用）。
-
-    按前缀整体收集，不维护固定清单：podium 每新增一个环境变量配置项，固定清单
-    都得记得同步，漏了就会把本机残留值漏进测试（GitLab Issue #93：stand 注入的
-    PODIUM_WEBROOT 经进程继承进入 pytest，清单里没有这个变量，3 个 Web 静态
-    用例在 Conductor 托管环境下必挂）。
-    """
+    """Podium env vars."""
     return [name for name in os.environ if name.startswith("PODIUM_")]
 
 
 @pytest.fixture(autouse=True)
 def _relax_temp_workdir_guard(monkeypatch):
-    """测试放宽 workdir 的临时目录守卫（GitLab Issue #40）。
-
-    resolve_workdir 会拒绝系统临时目录下的工作目录；而测试的 tmp_path 本身就在
-    系统临时目录里，按生产语义全部会被 400。这里把临时根清空，让用例按
-    "稳定目录"语义跑。守卫自身的用例（test_workdir_guard.py）自行覆盖真实语义，
-    不依赖本放宽。
-    """
+    """Relax temp workdir guard."""
     from podium.api import serializers as api_serializers
 
     monkeypatch.setattr(api_serializers, "_temp_roots", lambda: [])
@@ -99,11 +83,10 @@ def _relax_temp_workdir_guard(monkeypatch):
 @pytest.fixture
 def podium_config(tmp_path, monkeypatch) -> Config:
     """Config with an isolated environment and a temporary home (tests do not share data)."""
-    # 按 PODIUM_ 前缀整体清理（见 podium_env_vars 的说明），不透传宿主环境的 podium 配置
+
     for name in podium_env_vars():
         monkeypatch.delenv(name, raising=False)
-    # 前缀清理会把上面模块级 setdefault 的测试钩子一并清掉，按原值补回，
-    # 保证子进程测试拿到的真实环境仍带缩短后的提交等待窗口
+
     monkeypatch.setenv("PODIUM_SUBMIT_GRACE_SECONDS", TEST_SUBMIT_GRACE_SECONDS)
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     # Pin argv: the default baton lookup derives the sibling directory from sys.argv[0],
@@ -111,10 +94,7 @@ def podium_config(tmp_path, monkeypatch) -> Config:
     # must never probe.
     monkeypatch.setattr(sys, "argv", ["podium"])
     config = load_config(cli_home=str(tmp_path / "podium"))
-    # provider 可用性探测循环关闭（Issue #178）：后台 spawn 会污染 metadata
-    # 采集测试的 spawn 计数与缓存断言；monitor 行为由 test_provider_monitor 专测
-    # metadata 巡检循环同理关闭（Issue #184）：预热 / 巡检会主动 spawn 采集；
-    # request 通道（refresh=true 排队）保持可用，行为由 test_metadata_refresher 专测
+
     return replace(config, provider_monitor_enabled=False, metadata_refresher_enabled=False)
 
 
@@ -181,7 +161,7 @@ async def make_session(
     sid = session_id or new_session_id()
     await store.insert_session(
         session_id=sid,
-        title="测试会话",
+        title="test session",
         default_provider=default_provider,
         default_workdir=default_workdir,
         created_at=now_ts(),

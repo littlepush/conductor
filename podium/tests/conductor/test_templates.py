@@ -32,7 +32,7 @@ def make_body(**overrides) -> dict:
         "steps": {
             "a": {
                 "provider": "fake",
-                "config": "做第一件事",
+                "config": "do the first task",
                 "routing": [{"when": True, "to": "end"}],
             }
         },
@@ -70,8 +70,7 @@ def test_original_requirement_is_a_readable_builtin_input() -> None:
 
 
 def test_agent_step_provider_required() -> None:
-    """agent 步骤 provider 必填（写入时是唯一校验点，Issue #201）：缺失 / None / 空串 /
-    非字符串一律拒绝；发布路径与引擎不再回退会话默认 provider，保存时兜住全部非法形态。"""
+    """Test that agent step provider required."""
     body = make_body()
     del body["steps"]["a"]["provider"]
     expect_invalid(body, "must declare a provider")
@@ -92,8 +91,7 @@ def make_providers_body(candidates: list, **extra_fields) -> dict:
 
 
 def test_agent_step_providers_list_accepted() -> None:
-    """providers 列表格式：按顺序声明的候选列表，可带可选覆盖（agent / model /
-    thought_level），显式 null 等价未填写；providers: null 视为未声明（旧格式）。"""
+    """Test that agent step providers list accepted."""
     validate_template(make_providers_body([{"provider": "fake"}]))
     validate_template(
         make_providers_body(
@@ -108,8 +106,7 @@ def test_agent_step_providers_list_accepted() -> None:
 
 
 def test_agent_step_providers_shape_errors() -> None:
-    """providers 形态：必须是非空对象数组；每项 provider 必填非空字符串、只允许
-    provider / agent / model / thought_level 四个键、可选覆盖必须是字符串或 null。"""
+    """Test that agent step providers shape errors."""
     expect_invalid(make_providers_body([]), "at least one candidate")
     expect_invalid(make_body(step_a={"providers": "fake"}), "providers must be a list")
     expect_invalid(make_body(step_a={"providers": {}}), "providers must be a list")
@@ -135,7 +132,7 @@ def test_agent_step_providers_shape_errors() -> None:
 
 
 def test_agent_step_providers_duplicate_rejected() -> None:
-    """候选顺序即执行顺序，同一步骤内 provider 不得重复。"""
+    """Test that agent step providers duplicate rejected."""
     expect_invalid(
         make_providers_body([{"provider": "fake"}, {"provider": "fake"}]),
         "duplicate provider 'fake'",
@@ -144,8 +141,7 @@ def test_agent_step_providers_duplicate_rejected() -> None:
 
 
 def test_agent_step_providers_mutually_exclusive_with_single_fields() -> None:
-    """列表格式与四个单候选字段互斥：providers 已声明时，provider / agent /
-    thought_level / model 任何一个再出现都拒绝。"""
+    """Test that agent step providers mutually exclusive with single fields."""
     expect_invalid(
         make_body(step_a={"providers": [{"provider": "fake"}]}),
         "providers and provider are mutually exclusive",
@@ -165,8 +161,7 @@ def test_agent_step_providers_mutually_exclusive_with_single_fields() -> None:
 
 
 def test_agent_step_providers_agent_metadata_check() -> None:
-    """逐候选的 agent 值校验沿用步骤级规则（Issue #90）：映射可得且清单非空时校验，
-    映射缺失 / provider 不在映射 / 清单为空时跳过（前向引用原则保留）。"""
+    """Test that agent step providers agent metadata check."""
     errors, warnings = validate_template_report(
         make_providers_body([{"provider": "kimi", "agent": "YOLO"}]),
         agent_ids_by_provider=AGENT_IDS,
@@ -197,7 +192,7 @@ def test_agent_step_providers_agent_metadata_check() -> None:
 
 
 def test_providers_field_rejected_on_non_agent_steps() -> None:
-    """providers 是 agent 步骤专属字段：human / loop_count_detector / for_each 一律拒绝。"""
+    """Test that providers field rejected on non agent steps."""
     body = make_body()
     body["steps"]["h"] = {
         "type": "human",
@@ -217,7 +212,7 @@ def test_providers_field_rejected_on_non_agent_steps() -> None:
 
 
 def test_providers_list_survives_migration_roundtrip() -> None:
-    """旧模板迁移只动路由相关字段：带 providers 的 v4 体在迁移后原样保留。"""
+    """Test that providers list survives migration roundtrip."""
     candidates = [{"provider": "fake"}, {"provider": "other", "agent": "yolo"}]
     body = make_providers_body(candidates)
     migrated, notes = migrate_template_body(body)
@@ -231,7 +226,7 @@ def test_for_each_requires_list_and_allows_return_after_exhaustion() -> None:
         "entry": "plan",
         "steps": {
             "plan": {
-                "config": "计划",
+                "config": "sage hazel river spring",
                 "provider": "fake",
                 "outputs": [
                     {"name": "todo_list", "format": {"type": "list", "items": {"type": "string"}}}
@@ -247,7 +242,7 @@ def test_for_each_requires_list_and_allows_return_after_exhaustion() -> None:
                 ],
             },
             "code": {
-                "config": "处理",
+                "config": "handle",
                 "provider": "fake",
                 "extra_inputs": ["each.item"],
                 "conversation_scope": "item",
@@ -271,7 +266,7 @@ def test_for_each_requires_list_and_allows_return_after_exhaustion() -> None:
         body, "the internal artifact 'each.snapshot' collides with a declared outputs name"
     )
     body["steps"]["plan"]["outputs"].pop()
-    body["steps"]["finish"] = {"config": "汇总", "provider": "fake"}
+    body["steps"]["finish"] = {"config": "summary", "provider": "fake"}
     body["steps"]["each"]["routing"][1]["to"] = "finish"
     validate_template(body)
     body["steps"]["finish"]["routing"] = [{"when": True, "to": "end"}]
@@ -320,10 +315,16 @@ def test_default_branch_must_be_last() -> None:
         make_body(
             step_a={
                 "outputs": [
-                    {"name": "verdict", "format": {"type": "enum", "values": ["通过", "需修改"]}}
+                    {
+                        "name": "verdict",
+                        "format": {"type": "enum", "values": ["approve", "requires changes"]},
+                    }
                 ],
                 "routing": [
-                    {"when": [{"output": "verdict", "op": "match", "value": "通过"}], "to": "end"},
+                    {
+                        "when": [{"output": "verdict", "op": "match", "value": "approve"}],
+                        "to": "end",
+                    },
                     {"when": "otherwise", "to": "end"},
                 ],
             }
@@ -391,11 +392,14 @@ def test_continue_branch_constraints() -> None:
         make_body(
             step_a={
                 "outputs": [
-                    {"name": "verdict", "format": {"type": "enum", "values": ["通过", "需修改"]}}
+                    {
+                        "name": "verdict",
+                        "format": {"type": "enum", "values": ["approve", "requires changes"]},
+                    }
                 ],
                 "routing": [
                     {
-                        "when": [{"output": "verdict", "op": "match", "value": "需修改"}],
+                        "when": [{"output": "verdict", "op": "match", "value": "requires changes"}],
                         "to": "end",
                         "continue": True,
                     }
@@ -408,10 +412,16 @@ def test_continue_branch_constraints() -> None:
         make_body(
             step_a={
                 "outputs": [
-                    {"name": "verdict", "format": {"type": "enum", "values": ["通过", "需修改"]}}
+                    {
+                        "name": "verdict",
+                        "format": {"type": "enum", "values": ["approve", "requires changes"]},
+                    }
                 ],
                 "routing": [
-                    {"when": [{"output": "verdict", "op": "match", "value": "通过"}], "to": "end"},
+                    {
+                        "when": [{"output": "verdict", "op": "match", "value": "approve"}],
+                        "to": "end",
+                    },
                     {"when": "otherwise", "to": "end", "continue": True},
                 ],
             }
@@ -473,10 +483,22 @@ def test_condition_atom_against_entry_domain() -> None:
         make_body(
             step_a={
                 "outputs": [
-                    {"name": "verdict", "format": {"type": "enum", "values": ["通过", "需修改"]}}
+                    {
+                        "name": "verdict",
+                        "format": {"type": "enum", "values": ["approve", "requires changes"]},
+                    }
                 ],
                 "routing": [
-                    {"when": [{"output": "verdict", "op": "match", "value": "不通过"}], "to": "end"}
+                    {
+                        "when": [
+                            {
+                                "output": "verdict",
+                                "op": "match",
+                                "value": "moss vale linden ash approve",
+                            }
+                        ],
+                        "to": "end",
+                    }
                 ],
             }
         ),
@@ -486,10 +508,16 @@ def test_condition_atom_against_entry_domain() -> None:
         make_body(
             step_a={
                 "outputs": [
-                    {"name": "verdict", "format": {"type": "enum", "values": ["通过", "需修改"]}}
+                    {
+                        "name": "verdict",
+                        "format": {"type": "enum", "values": ["approve", "requires changes"]},
+                    }
                 ],
                 "routing": [
-                    {"when": [{"output": "verdict", "op": "match", "value": "通过"}], "to": "end"}
+                    {
+                        "when": [{"output": "verdict", "op": "match", "value": "approve"}],
+                        "to": "end",
+                    }
                 ],
             }
         )
@@ -501,7 +529,10 @@ def test_condition_atom_against_entry_domain() -> None:
                     {"name": "tags", "format": {"type": "list", "items": {"type": "string"}}}
                 ],
                 "routing": [
-                    {"when": [{"output": "tags", "op": "match", "value": "风险"}], "to": "end"}
+                    {
+                        "when": [{"output": "tags", "op": "match", "value": "risk"}],
+                        "to": "end",
+                    }
                 ],
             }
         ),
@@ -518,7 +549,7 @@ def test_condition_atom_against_entry_domain() -> None:
                     ],
                     "routing": [
                         {
-                            "when": [{"output": "tags", "op": "contains", "value": "风险"}],
+                            "when": [{"output": "tags", "op": "contains", "value": "risk"}],
                             "to": "end",
                         },
                         {"when": "otherwise", "to": "end"},
@@ -613,11 +644,17 @@ def test_extra_inputs_existence_and_loopback_passes() -> None:
                 "config": "c",
                 "outputs": [
                     {"name": "review-opinion", "format": {"type": "string"}, "consume": "once"},
-                    {"name": "verdict", "format": {"type": "enum", "values": ["继续", "结束"]}},
+                    {
+                        "name": "verdict",
+                        "format": {
+                            "type": "enum",
+                            "values": ["continue", "linden rain olive coral"],
+                        },
+                    },
                 ],
                 "routing": [
                     {
-                        "when": [{"output": "verdict", "op": "match", "value": "继续"}],
+                        "when": [{"output": "verdict", "op": "match", "value": "continue"}],
                         "to": "design",
                     },
                     {"when": "otherwise", "to": "end"},
@@ -769,7 +806,7 @@ def test_format_schema_illegal_shapes(format_spec: dict) -> None:
         {"type": "number"},
         {"type": "number", "min": 0, "max": 10},
         {"type": "boolean"},
-        {"type": "enum", "values": ["通过", "需修改"]},
+        {"type": "enum", "values": ["approve", "requires changes"]},
         {"type": "string"},
         {"type": "string", "max_length": 100},
         {"type": "list", "items": {"type": "string"}},
@@ -833,8 +870,10 @@ def test_human_step_constraints() -> None:
         make_human_body(
             {
                 "type": "human",
-                "config": "等人工确认",
-                "outputs": [{"name": "r", "format": {"type": "enum", "values": ["通过", "驳回"]}}],
+                "config": "wait human confirm",
+                "outputs": [
+                    {"name": "r", "format": {"type": "enum", "values": ["approve", "reject"]}}
+                ],
             }
         )
     )
@@ -844,12 +883,14 @@ def test_human_default_must_match_enum_and_has_no_step_timeout() -> None:
     """A human default is an enum value; its wait has no duration limit."""
     step = {
         "type": "human",
-        "config": "请确认",
-        "outputs": [{"name": "decision", "format": {"type": "enum", "values": ["通过", "驳回"]}}],
-        "default_value": "通过",
+        "config": "please confirm",
+        "outputs": [
+            {"name": "decision", "format": {"type": "enum", "values": ["approve", "reject"]}}
+        ],
+        "default_value": "approve",
     }
     validate_template(make_human_body(step))
-    expect_invalid(make_human_body({**step, "default_value": "其他"}), "default_value")
+    expect_invalid(make_human_body({**step, "default_value": "other"}), "default_value")
     expect_invalid(make_human_body({**step, "timeout_seconds": 30}), "timeout_seconds")
 
 
@@ -860,12 +901,14 @@ def make_two_phase_step(**overrides) -> dict:
     """A valid two-phase human step with a prompt assigned to one option."""
     step = {
         "type": "human",
-        "config": "请确认",
-        "input_prompts": {"驳回": "请补充驳回意见"},
-        "outputs": [{"name": "decision", "format": {"type": "enum", "values": ["通过", "驳回"]}}],
+        "config": "please confirm",
+        "input_prompts": {"reject": "please additional reject feedback"},
+        "outputs": [
+            {"name": "decision", "format": {"type": "enum", "values": ["approve", "reject"]}}
+        ],
         "routing": [
-            {"when": [{"output": "decision", "op": "match", "value": "驳回"}], "to": "end"},
-            {"when": [{"output": "decision", "op": "match", "value": "通过"}], "to": "end"},
+            {"when": [{"output": "decision", "op": "match", "value": "reject"}], "to": "end"},
+            {"when": [{"output": "decision", "op": "match", "value": "approve"}], "to": "end"},
         ],
     }
     step.update(overrides)
@@ -877,7 +920,12 @@ def test_two_phase_human_step_valid() -> None:
     validate_template(make_human_body(make_two_phase_step()))
     validate_template(
         make_human_body(
-            make_two_phase_step(input_prompts={"通过": "请补充通过意见", "驳回": "请补充驳回意见"})
+            make_two_phase_step(
+                input_prompts={
+                    "approve": "please additional approve feedback",
+                    "reject": "please additional reject feedback",
+                }
+            )
         )
     )
 
@@ -885,20 +933,20 @@ def test_two_phase_human_step_valid() -> None:
 def test_two_phase_human_step_rejects_bad_declarations() -> None:
     """The write-time rules cover domain membership, prompt shape, and step type."""
     expect_invalid(
-        make_human_body(make_two_phase_step(input_prompts={"不存在": "请补充"})),
+        make_human_body(make_two_phase_step(input_prompts={"missing": "please additional"})),
         "must be one of the first enum output entry's values",
     )
     expect_invalid(make_human_body(make_two_phase_step(input_prompts={})), "non-empty object")
     expect_invalid(
-        make_human_body(make_two_phase_step(input_prompts={"驳回": ""})),
+        make_human_body(make_two_phase_step(input_prompts={"reject": ""})),
         "non-blank string",
     )
     expect_invalid(
-        make_human_body(make_two_phase_step(input_prompts={"驳回": 1})),
+        make_human_body(make_two_phase_step(input_prompts={"reject": 1})),
         "non-blank string",
     )
     expect_invalid(
-        make_human_body(make_two_phase_step(input_prompts={"驳回": "   "})),
+        make_human_body(make_two_phase_step(input_prompts={"reject": "   "})),
         "non-blank string",
     )
     # New and legacy declarations cannot be combined.
@@ -915,8 +963,8 @@ def test_two_phase_human_step_rejects_bad_declarations() -> None:
         make_human_body(
             {
                 "type": "human",
-                "config": "请输入意见",
-                "input_prompts": {"任意": "请补充"},
+                "config": "please input feedback",
+                "input_prompts": {"any": "please additional"},
             }
         ),
         "input_prompts requires an enum output entry",
@@ -931,25 +979,24 @@ def test_two_phase_human_step_rejects_bad_declarations() -> None:
 def test_two_phase_human_default_must_not_ask_for_text() -> None:
     """default_value must be a plain choice: the auto-choose path cannot supply the follow-up text."""
     expect_invalid(
-        make_human_body(make_two_phase_step(default_value="驳回")),
+        make_human_body(make_two_phase_step(default_value="reject")),
         "default_value must not be one of input_prompts",
     )
-    validate_template(make_human_body(make_two_phase_step(default_value="通过")))
+    validate_template(make_human_body(make_two_phase_step(default_value="approve")))
 
 
 # ---- loop-count detector steps (v4 §4.4; Issue #137 rename + Issue #151 loop signals) ----
 
 
 def test_detector_rejects_when_true_rule() -> None:
-    """detector 的路由规则拒收 when=true（Issue #169）：Always 语义不可能——
-    detector 的存在意义就是对内置布尔条目 loop 分支，无条件表 = 建了检测器却不看结果。"""
+    """Test that detector rejects when true rule."""
     body = make_loop_body()
     body["steps"]["loop_check"]["routing"] = [{"when": True, "to": "human_confirm"}]
     expect_invalid(body, "the routing rules of a loop_count_detector only allow")
 
 
 def test_detector_accepts_loop_boolean_atoms() -> None:
-    """detector 的 loop 布尔原子路由合法（true / false 双分支）。"""
+    """Test that detector accepts loop boolean atoms."""
     body = make_loop_body()
     validate_template(body)
 
@@ -964,14 +1011,20 @@ def make_loop_body(**overrides) -> dict:
                 "provider": "fake",
                 "config": "c",
                 "outputs": [
-                    {"name": "verdict", "format": {"type": "enum", "values": ["通过", "需修改"]}}
+                    {
+                        "name": "verdict",
+                        "format": {"type": "enum", "values": ["approve", "requires changes"]},
+                    }
                 ],
                 "routing": [
                     {
-                        "when": [{"output": "verdict", "op": "match", "value": "需修改"}],
+                        "when": [{"output": "verdict", "op": "match", "value": "requires changes"}],
                         "to": "loop_check",
                     },
-                    {"when": [{"output": "verdict", "op": "match", "value": "通过"}], "to": "end"},
+                    {
+                        "when": [{"output": "verdict", "op": "match", "value": "approve"}],
+                        "to": "end",
+                    },
                 ],
             },
             "loop_check": {
@@ -996,7 +1049,7 @@ def test_detector_valid_shape_passes() -> None:
 
 def test_detector_rejects_agent_fields_and_config() -> None:
     body = make_loop_body()
-    body["steps"]["loop_check"]["config"] = "检查"
+    body["steps"]["loop_check"]["config"] = "check"
     expect_invalid(body, "must not declare config")
     body = make_loop_body()
     body["steps"]["loop_check"]["provider"] = "fake"
@@ -1007,10 +1060,13 @@ def test_detector_rejects_agent_fields_and_config() -> None:
 
 
 def test_detector_rejects_outputs_and_nested_condition() -> None:
-    """Issue #137：判断输出是机制内置的布尔条目 loop——outputs 声明与嵌套 condition 形态都拒收。"""
+    """Test that detector rejects outputs and nested condition."""
     body = make_loop_body()
     body["steps"]["loop_check"]["outputs"] = [
-        {"name": "loop-state", "format": {"type": "enum", "values": ["未达到", "达到上限"]}}
+        {
+            "name": "loop-state",
+            "format": {"type": "enum", "values": ["did not reach", "reached the limit"]},
+        }
     ]
     expect_invalid(body, "declares no outputs")
     body = make_loop_body()
@@ -1018,7 +1074,7 @@ def test_detector_rejects_outputs_and_nested_condition() -> None:
         "kind": "loop",
         "watch": "a",
         "limit": 2,
-        "when_true": "达到上限",
+        "when_true": "reached the limit",
     }
     expect_invalid(body, "the nested condition declaration is removed")
 
@@ -1043,27 +1099,24 @@ def test_detector_routing_warns_for_missing_boolean_value() -> None:
     body["steps"]["loop_check"]["routing"] = [
         {"when": [{"output": "loop", "op": "match", "value": True}], "to": "end"}
     ]
-    validate_template(body)  # 结构合法（保存放行）
+    validate_template(body)
     warnings = compute_warnings(body)
     assert any("loop_check" in w and "loop" in w and "false" in w for w in warnings)
 
 
-# ---- 规则级 reset 声明（Issue #158：进入 watch 的转移宣告新一轮循环） ----
-
-
 def make_loop_body_with_scrap() -> dict:
-    """make_loop_body 附加一个作废步骤 scrap（otherwise 回 a 并声明 reset）。"""
+    """Make loop body with scrap."""
     body = make_loop_body()
     body["steps"]["scrap"] = {
         "provider": "fake",
-        "config": "作废重来",
+        "config": "sun frost fog vale",
         "routing": [{"when": "otherwise", "to": "a", "reset": True}],
     }
     return body
 
 
 def test_reset_rule_valid_target_passes() -> None:
-    """reset 合法形态：单目标、目标是 detector 的 watch、布尔值。"""
+    """Test that reset rule valid target passes."""
     validate_template(make_loop_body_with_scrap())
 
 
@@ -1094,29 +1147,27 @@ def test_reset_rule_rejects_continue_combo() -> None:
 
 
 def test_reset_rule_rejects_non_watch_target() -> None:
-    """reset 的目标不是任何 detector 的 watch：声明无效果，拒收。"""
+    """Test that reset rule rejects non watch target."""
     body = make_loop_body_with_scrap()
-    body["steps"]["plain"] = {"provider": "fake", "config": "无关步骤"}
+    body["steps"]["plain"] = {"provider": "fake", "config": "without pine sky fern rose step"}
     body["steps"]["scrap"]["routing"] = [{"when": "otherwise", "to": "plain", "reset": True}]
     expect_invalid(body, "is not the watch of any loop_count_detector")
 
 
 def test_detector_self_reset_on_false_warns() -> None:
-    """detector 判 false 回 watch 的转移声明 reset 且 limit ≥ 2：轮内计数每轮归零、
-    恒判 false（作者显式制造无限循环）——不拒收，warning 提示确认。"""
+    """Test that detector self reset on false warns."""
     body = make_loop_body()
     body["steps"]["loop_check"]["routing"] = [
         {"when": [{"output": "loop", "op": "match", "value": False}], "to": "a", "reset": True},
         {"when": [{"output": "loop", "op": "match", "value": True}], "to": "end"},
     ]
-    validate_template(body)  # 结构合法（保存放行）
+    validate_template(body)
     warnings = compute_warnings(body)
     assert any("loop_check" in w and "reset" in w and "always judges false" in w for w in warnings)
 
 
 def test_detector_migration_from_early_v3_condition() -> None:
-    """迁移（Issue #137 + #151）：旧 type=condition（嵌套声明 + 两值 enum 条目）拍平为新形态，
-    路由字面量从旧枚举值改写为内置布尔条目 loop 上的 match 原子。"""
+    """Test that detector migration from early v3 condition."""
     old_body = {
         "name": "t",
         "entry": "review",
@@ -1128,20 +1179,23 @@ def test_detector_migration_from_early_v3_condition() -> None:
                     "kind": "loop",
                     "watch": "review",
                     "limit": 2,
-                    "when_true": "达到上限",
+                    "when_true": "reached the limit",
                 },
                 "outputs": [
                     {
                         "name": "loop-state",
-                        "format": {"type": "enum", "values": ["未达到", "达到上限"]},
+                        "format": {
+                            "type": "enum",
+                            "values": ["did not reach", "reached the limit"],
+                        },
                         "routing": [
-                            {"when": "未达到", "to": "review"},
-                            {"when": "达到上限", "to": "human"},
+                            {"when": "did not reach", "to": "review"},
+                            {"when": "reached the limit", "to": "human"},
                         ],
                     }
                 ],
             },
-            "human": {"type": "human", "config": "确认"},
+            "human": {"type": "human", "config": "confirm"},
         },
     }
     migrated, notes = migrate_template_body(old_body)
@@ -1156,7 +1210,6 @@ def test_detector_migration_from_early_v3_condition() -> None:
     assert "outputs" not in detector
     assert any("loop_count_detector" in note for note in notes)
     validate_template(migrated)
-    # 幂等不再断言：当前实现对已是 v4 形态的 detector 条件表会按「无法识别」丢弃（见 src 缺陷报告）
 
 
 # ---- auto_reply steps (v4 §4.4.4; GitLab #276) ----
@@ -1432,7 +1485,7 @@ def test_name_and_limits() -> None:
     assert "__" in "".join(exc_info.value.errors)
 
     many_rules = [
-        {"when": [{"output": "v", "op": "match", "value": f"值{i}"}], "to": "end"}
+        {"when": [{"output": "v", "op": "match", "value": f"value{i}"}], "to": "end"}
         for i in range(65)
     ]
     validate_template(
@@ -1475,7 +1528,7 @@ def test_entry_and_terminal_reachability() -> None:
 
 
 def test_deliverables_field_is_retired() -> None:
-    """deliverables 已废除：无论引用的 key 是否有写入方，字段存在即校验报错。"""
+    """Test that deliverables field is retired."""
     expect_invalid(make_body(deliverables=["ghost"]), "the deliverables field is removed")
     expect_invalid(make_body(deliverables=["a.step_response"]), "the deliverables field is removed")
 
@@ -1499,11 +1552,15 @@ def make_two_source_body() -> dict:
         "steps": {
             "a": {
                 "provider": "fake",
-                "config": "做 A",
+                "config": "do A",
                 "routing": [{"when": True, "to": ["b", "c"]}],
             },
-            "b": {"provider": "fake", "config": "做 B", "routing": [{"when": True, "to": "c"}]},
-            "c": {"provider": "fake", "config": "做 C"},
+            "b": {
+                "provider": "fake",
+                "config": "do B",
+                "routing": [{"when": True, "to": "c"}],
+            },
+            "c": {"provider": "fake", "config": "do C"},
         },
     }
 
@@ -1544,7 +1601,7 @@ def test_join_on_single_source_step_rejected() -> None:
 
 def test_join_on_human_step_allowed_when_two_sources() -> None:
     body = make_two_source_body()
-    body["steps"]["c"] = {"type": "human", "config": "请确认", "join": "all"}
+    body["steps"]["c"] = {"type": "human", "config": "please confirm", "join": "all"}
     validate_template(body)
 
 
@@ -1615,7 +1672,7 @@ def test_migration_maps_rule_kinds() -> None:
                 "outputs": [
                     {
                         "name": "review-result",
-                        "format": {"type": "enum", "values": ["通过", "需修改"]},
+                        "format": {"type": "enum", "values": ["approve", "requires changes"]},
                     },
                     {"name": "review-opinion", "format": "origin"},
                 ],
@@ -1626,11 +1683,11 @@ def test_migration_maps_rule_kinds() -> None:
             {"from": "design", "when": "always", "to": "review"},
             {
                 "from": "review",
-                "when": {"output.review-result": "需修改"},
+                "when": {"output.review-result": "requires changes"},
                 "to": "design",
                 "max_loops": 3,
             },
-            {"from": "review", "when": {"output.review-result": "通过"}, "to": "audit"},
+            {"from": "review", "when": {"output.review-result": "approve"}, "to": "audit"},
             {"from": "audit", "when": {"status": {"in": ["failed", "error"]}}, "to": None},
         ],
     }
@@ -1641,8 +1698,11 @@ def test_migration_maps_rule_kinds() -> None:
     assert migrated["steps"]["audit"]["routing"] == [{"when": True, "to": "end"}]
     review = migrated["steps"]["review"]
     assert review["routing"] == [
-        {"when": [{"output": "review-result", "op": "match", "value": "需修改"}], "to": "design"},
-        {"when": [{"output": "review-result", "op": "match", "value": "通过"}], "to": "audit"},
+        {
+            "when": [{"output": "review-result", "op": "match", "value": "requires changes"}],
+            "to": "design",
+        },
+        {"when": [{"output": "review-result", "op": "match", "value": "approve"}], "to": "audit"},
     ]
     # The origin entry (overwrite + always) resolves to a pure rename: dropped, references rewritten
     assert [entry["name"] for entry in review["outputs"]] == ["review-result"]
@@ -1663,18 +1723,21 @@ def test_migration_otherwise_joins_entry_table() -> None:
                 "provider": "fake",
                 "config": "c",
                 "outputs": [
-                    {"name": "verdict", "format": {"type": "enum", "values": ["通过", "需修改"]}}
+                    {
+                        "name": "verdict",
+                        "format": {"type": "enum", "values": ["approve", "requires changes"]},
+                    }
                 ],
             },
         },
         "transitions": [
-            {"from": "a", "when": {"output.verdict": "通过"}, "to": None},
-            {"from": "a", "when": "otherwise", "to": None, "message": "未通过"},
+            {"from": "a", "when": {"output.verdict": "approve"}, "to": None},
+            {"from": "a", "when": "otherwise", "to": None, "message": "fir pine fog field approve"},
         ],
     }
     migrated, notes = migrate_template_body(v2)
     assert migrated["steps"]["a"]["routing"] == [
-        {"when": [{"output": "verdict", "op": "match", "value": "通过"}], "to": "end"},
+        {"when": [{"output": "verdict", "op": "match", "value": "approve"}], "to": "end"},
         {"when": "otherwise", "to": "end"},
     ]
     assert "routing" not in migrated["steps"]["a"]["outputs"][0]
@@ -1683,9 +1746,7 @@ def test_migration_otherwise_joins_entry_table() -> None:
 
 
 def test_migration_v3_entry_tables_merge_into_step_table() -> None:
-    """v3 条目表并入步骤单表：条目字面量改写为命名原子；response 表的文本值条件丢弃（notes 记录）；
-    条目表末条非 continue 的 true 改写成 otherwise；条目表里 continue+true 丢弃；via 丢弃。
-    （fixture 为合法 v3 形态：continue+true 在前、非 continue 的 true 位居末条。）"""
+    """Test that migration v3 entry tables merge into step table."""
     v3 = {
         "name": "demo",
         "entry": "a",
@@ -1696,17 +1757,17 @@ def test_migration_v3_entry_tables_merge_into_step_table() -> None:
                 "outputs": [
                     {
                         "name": "verdict",
-                        "format": {"type": "enum", "values": ["通过", "需修改"]},
+                        "format": {"type": "enum", "values": ["approve", "requires changes"]},
                         "via": "agent",
                         "routing": [
                             {"when": True, "to": "c", "continue": True},
-                            {"when": "通过", "to": "b"},
+                            {"when": "approve", "to": "b"},
                             {"when": True, "to": "end"},
                         ],
                     }
                 ],
                 "routing": [
-                    {"when": {"contains": "风险"}, "to": "b"},
+                    {"when": {"contains": "risk"}, "to": "b"},
                 ],
             },
             "b": {"provider": "fake", "config": "c"},
@@ -1716,7 +1777,7 @@ def test_migration_v3_entry_tables_merge_into_step_table() -> None:
     migrated, notes = migrate_template_body(v3)
     step_a = migrated["steps"]["a"]
     assert step_a["routing"] == [
-        {"when": [{"output": "verdict", "op": "match", "value": "通过"}], "to": "b"},
+        {"when": [{"output": "verdict", "op": "match", "value": "approve"}], "to": "b"},
         {"when": "otherwise", "to": "end"},
     ]
     assert "routing" not in step_a["outputs"][0]
@@ -1728,8 +1789,7 @@ def test_migration_v3_entry_tables_merge_into_step_table() -> None:
 
 
 def test_migration_is_idempotent_on_v4_bodies() -> None:
-    """迁移幂等：已是 v4 形态的模板原样返回（同一对象、零 notes）——第二次启动不得再迁移。
-    （回归：旧实现把 v4 原子列表当 response 文本条件丢弃，二次重启会清空路由规则。）"""
+    """Test that migration is idempotent on v4 bodies."""
     v4 = {
         "name": "demo",
         "entry": "review",
@@ -1738,11 +1798,14 @@ def test_migration_is_idempotent_on_v4_bodies() -> None:
                 "provider": "fake",
                 "config": "c",
                 "outputs": [
-                    {"name": "verdict", "format": {"type": "enum", "values": ["通过", "需修改"]}}
+                    {
+                        "name": "verdict",
+                        "format": {"type": "enum", "values": ["approve", "requires changes"]},
+                    }
                 ],
                 "routing": [
                     {
-                        "when": [{"output": "verdict", "op": "match", "value": "需修改"}],
+                        "when": [{"output": "verdict", "op": "match", "value": "requires changes"}],
                         "to": "review",
                     },
                     {"when": "otherwise", "to": "end"},
@@ -1764,8 +1827,7 @@ def test_migration_is_idempotent_on_v4_bodies() -> None:
 
 
 def test_migration_v3_unconditional_response_rule_merges_into_to_lists() -> None:
-    """response 表的无条件规则（如 v2 status 条件降级产物）与条目规则并存：
-    v3 多表并集语义改写为 v4 的 to 列表拼写——无条件目标并入每条规则与 otherwise。"""
+    """Test that migration v3 unconditional response rule merges into to lists."""
     v3 = {
         "name": "demo",
         "entry": "a",
@@ -1778,9 +1840,9 @@ def test_migration_v3_unconditional_response_rule_merges_into_to_lists() -> None
                 "outputs": [
                     {
                         "name": "verdict",
-                        "format": {"type": "enum", "values": ["通过", "需修改"]},
+                        "format": {"type": "enum", "values": ["approve", "requires changes"]},
                         "routing": [
-                            {"when": "通过", "to": "pass_step"},
+                            {"when": "approve", "to": "pass_step"},
                             {"when": "otherwise", "to": "fail_step"},
                         ],
                     }
@@ -1795,7 +1857,7 @@ def test_migration_v3_unconditional_response_rule_merges_into_to_lists() -> None
     routing = migrated["steps"]["a"]["routing"]
     assert routing == [
         {
-            "when": [{"output": "verdict", "op": "match", "value": "通过"}],
+            "when": [{"output": "verdict", "op": "match", "value": "approve"}],
             "to": ["pass_step", "always_step"],
         },
         {"when": "otherwise", "to": ["fail_step", "always_step"]},
@@ -1805,9 +1867,7 @@ def test_migration_v3_unconditional_response_rule_merges_into_to_lists() -> None
 
 
 def test_migration_v3_origin_and_reference_rewrites() -> None:
-    """origin 条目解析：纯改名（overwrite+always）→ 删除条目并把引用改写为 <step_id>.step_response；
-    agent 步骤的 append origin → 转 string 提取条目（保留 update_mode）；deliverables 丢弃；
-    <x>.response 引用（extra_inputs / final_response）改写为 <x>.step_response。"""
+    """Test that migration v3 origin and reference rewrites."""
     v3 = {
         "name": "demo",
         "entry": "a",
@@ -1843,16 +1903,14 @@ def test_migration_v3_origin_and_reference_rewrites() -> None:
     assert any("the origin entry 'reply' was removed" in note for note in notes)
     assert any("became a string extraction entry" in note for note in notes)
     assert any("deliverables" in note for note in notes)
-    # 两种引用写法（条目名 / 旧 .response 键）都收敛到同一个内置键；此处只看迁移改写，
-    # 不做整体校验（重复引用是迁移输入自身的写法，不是迁移产物的问题）
-    # Human 步骤的 origin 一律按改名处理（v4 human 条目只允许 enum，没有 string 提取可转）
+
     v3_human = {
         "name": "h",
         "entry": "confirm",
         "steps": {
             "confirm": {
                 "type": "human",
-                "config": "确认",
+                "config": "confirm",
                 "outputs": [{"name": "choice", "format": "origin", "update_mode": "append"}],
             },
             "act": {"provider": "fake", "config": "c", "extra_inputs": ["choice"]},
@@ -1877,16 +1935,31 @@ def test_warnings_enum_missing_values_named() -> None:
                 "outputs": [
                     {
                         "name": "review-result",
-                        "format": {"type": "enum", "values": ["通过", "需修改", "需人工确认"]},
+                        "format": {
+                            "type": "enum",
+                            "values": [
+                                "approve",
+                                "requires changes",
+                                "frost olive linden rain human confirm",
+                            ],
+                        },
                     }
                 ],
                 "routing": [
                     {
-                        "when": [{"output": "review-result", "op": "match", "value": "需人工确认"}],
+                        "when": [
+                            {
+                                "output": "review-result",
+                                "op": "match",
+                                "value": "frost olive linden rain human confirm",
+                            }
+                        ],
                         "to": "end",
                     },
                     {
-                        "when": [{"output": "review-result", "op": "match", "value": "需修改"}],
+                        "when": [
+                            {"output": "review-result", "op": "match", "value": "requires changes"}
+                        ],
                         "to": "end",
                     },
                 ],
@@ -1896,7 +1969,7 @@ def test_warnings_enum_missing_values_named() -> None:
     validate_template(body)
     warnings = compute_warnings(body)
     assert len(warnings) == 1
-    assert "通过" in warnings[0]
+    assert "approve" in warnings[0]
     assert "do not cover" in warnings[0]
 
 
@@ -1911,12 +1984,12 @@ def test_warnings_enum_full_coverage_or_default_silent() -> None:
                 "outputs": [
                     {
                         "name": "review-result",
-                        "format": {"type": "enum", "values": ["通过", "需修改"]},
+                        "format": {"type": "enum", "values": ["approve", "requires changes"]},
                     }
                 ],
                 "routing": [
                     {
-                        "when": [{"output": "review-result", "op": "match", "value": "通过"}],
+                        "when": [{"output": "review-result", "op": "match", "value": "approve"}],
                         "to": "end",
                     },
                     {"when": "otherwise", "to": "end"},
@@ -1937,7 +2010,7 @@ def test_warnings_boolean_checks_true_and_false() -> None:
     validate_template(body)
     assert any("false" in warning for warning in compute_warnings(body))
 
-    body["steps"]["b"] = {"provider": "fake", "config": "继续"}
+    body["steps"]["b"] = {"provider": "fake", "config": "continue"}
     body["steps"]["a"]["routing"].append(
         {"when": [{"output": "ready", "op": "match", "value": False}], "to": "b"}
     )
@@ -1965,7 +2038,10 @@ def test_warnings_open_domain_requires_default_or_true() -> None:
                 "config": "c",
                 "outputs": [{"name": "v", "format": {"type": "string"}}],
                 "routing": [
-                    {"when": [{"output": "v", "op": "match", "value": "特定文案"}], "to": "end"}
+                    {
+                        "when": [{"output": "v", "op": "match", "value": "fog flint ash mist"}],
+                        "to": "end",
+                    }
                 ],
             }
         },
@@ -1976,7 +2052,7 @@ def test_warnings_open_domain_requires_default_or_true() -> None:
 
 
 def test_warnings_same_target_only_first_reachable() -> None:
-    """同目标多条不带 continue 的规则仅首条可达（排序即优先级）——提示不阻断。"""
+    """Test that warnings same target only first reachable."""
     body = {
         "name": "demo",
         "entry": "a",
@@ -2012,9 +2088,6 @@ def test_warnings_unreachable_step() -> None:
     assert any("island" in w and "not reachable" in w for w in warnings)
 
 
-# ---- agent 值校验（Issue #90）----
-
-
 AGENT_IDS = {"kimi": ["auto", "default", "plan", "yolo"], "zcode": ["build", "plan", "yolo"]}
 
 
@@ -2038,8 +2111,7 @@ def test_agent_display_name_produces_warning_when_snapshot_available() -> None:
 
 
 def test_agent_value_check_skipped_without_mapping() -> None:
-    """映射缺省 / provider 不在映射里 / 清单为空时跳过（前向引用原则保留）。
-    （provider 为 None 的组合已不存在：agent 步骤 provider 写入时必填，Issue #201。）"""
+    """Test that agent value check skipped without mapping."""
     validate_template(make_body(step_a={"agent": "YOLO"}))
     validate_template(make_body(step_a={"agent": "YOLO"}), agent_ids_by_provider=None)
     validate_template(make_body(step_a={"agent": "YOLO"}), agent_ids_by_provider={"other": ["x"]})

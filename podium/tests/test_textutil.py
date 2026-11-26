@@ -21,7 +21,7 @@ from podium.textutil import (
 
 def test_no_attachment_returns_same_object() -> None:
     """No resource_link blocks: the original list itself is returned (identity unchanged, the byte-for-byte equivalence red line)."""
-    blocks = [{"type": "text", "text": "你好"}]
+    blocks = [{"type": "text", "text": "hello"}]
     assert append_attachment_hint(blocks) is blocks
 
 
@@ -34,7 +34,7 @@ def test_resource_link_without_file_scheme_returns_same_object() -> None:
 def test_file_attachment_appends_hint_block() -> None:
     """A file:// attachment: the append section lands at the end of the block list and the original blocks are kept as-is (order unchanged)."""
     link = {"type": "resource_link", "uri": "file:///abs/path/to/notes.txt", "name": "notes.txt"}
-    text = {"type": "text", "text": "读取这个文件"}
+    text = {"type": "text", "text": "read this file"}
     result = append_attachment_hint([text, link])
     assert result[:2] == [text, link]
     assert result[2] == {
@@ -72,5 +72,5 @@ def test_text_content_unchanged_by_hint() -> None:
     """The append section does not affect text_content (the aggregated-text semantics only look at the original
     text blocks) — the hint block is spliced into the outgoing block list by the caller, and history and
     aggregation do not go through append_attachment_hint."""
-    blocks = [{"type": "text", "text": "你好"}]
-    assert text_content(append_attachment_hint(blocks)) == "你好"
+    blocks = [{"type": "text", "text": "hello"}]
+    assert text_content(append_attachment_hint(blocks)) == "hello"

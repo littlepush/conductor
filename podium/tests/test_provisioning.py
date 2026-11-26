@@ -1,22 +1,4 @@
-"""同步编排层测试（provisioning.py；设计 §8 E2.3 验证清单）。
-
-metadata 采集用注入桩（固定信封，含各 provider 的 config_layout），baton sync
-用 fake_sync_baton.py 替身（读 manifest 生成结果信封，FAKE_SYNC_* 环境变量控制
-失败 / 在途 / unchanged）。覆盖：
-
-- manifest 计算纯函数：AGENTS.md 公共目标与 provider 目标分离、覆盖机制的
-  有效范围与最终值（同一服务器三家各收各的值）、未知 provider 名忽略 + warning、
-  零有效范围警告、enabled=false 豁免、ledger 差集 remove、空配置零目标；
-- 自动触发链路（写 → schedule → 轮次完成 → sync_runs / ledger / fake 收到的
-  manifest 正确）；
-- AGENTS.md 清理指令（版本 2 目标已管理且内容为空 → remove:true → 成功后删行）；
-- 在途二次触发合并为一轮 + 待重跑；
-- 单 kind 失败 → status=partial + 该 kind ledger 不动 + 下一轮自动恢复一致；
-- metadata 采集失败 → 本轮 failed；
-- 全部暂停场景（全部条目 enabled=false → manifest 无 mcp 目标 → 暂停条目
-  ledger 行保留 → DELETE 该暂停条目 → 下一轮按差集清理成功）；
-- staging 目录轮次结束即删。
-"""
+"""Test provisioning module."""
 
 from __future__ import annotations
 
@@ -76,7 +58,7 @@ LAYOUTS = {
 
 
 def make_metadata_stub(layouts: dict | None = None, error: Exception | None = None):
-    """MetadataService 替身：collect_full() 返回固定信封（含 config_layout）。"""
+    """Make metadata stub."""
     use_layouts = layouts if layouts is not None else LAYOUTS
 
     class StubMetadata:
@@ -101,7 +83,7 @@ def make_metadata_stub(layouts: dict | None = None, error: Exception | None = No
 
 
 async def make_service(tmp_path: Path, metadata_stub, fake_sync_wrapper: str):
-    """组装 store + extensions + provisioning（fake sync baton）。"""
+    """Make service."""
     home = tmp_path / "podium-home"
     home.mkdir(parents=True, exist_ok=True)
     db = Database(home / "podium.db")
@@ -110,7 +92,7 @@ async def make_service(tmp_path: Path, metadata_stub, fake_sync_wrapper: str):
     store = Store(db.connection)
     extensions = ExtensionStore(home)
     extensions.ensure_dirs()
-    # spawn_env 留空 → 子进程继承测试进程环境（FAKE_SYNC_* 经 monkeypatch.setenv 注入）
+
     service = ProvisioningService(
         store=store,
         metadata_service=metadata_stub,
@@ -121,11 +103,9 @@ async def make_service(tmp_path: Path, metadata_stub, fake_sync_wrapper: str):
     return store, extensions, service, db
 
 
-# spawn_env 传不进 argv 前缀，baton_exec 必须直接指向 fake 脚本——python 解释器
-# 执行脚本需要 sys.executable + 脚本路径两个 argv，这里改用包装脚本：
 @pytest.fixture
 def fake_sync_wrapper(tmp_path: Path, monkeypatch) -> str:
-    """生成一个可执行包装脚本：用当前解释器跑 fake_sync_baton.py。"""
+    """Fake sync wrapper."""
     import stat
 
     wrapper = tmp_path / "fake-baton-bin"
@@ -133,9 +113,6 @@ def fake_sync_wrapper(tmp_path: Path, monkeypatch) -> str:
     wrapper.write_text(f'#!/bin/sh\nexec {sys.executable} {script} "$@"\n', encoding="utf-8")
     wrapper.chmod(stat.S_IRWXU | stat.S_IRGRP | stat.S_IXGRP | stat.S_IXOTH)
     return str(wrapper)
-
-
-# ---- compute 纯函数 ----
 
 
 def test_compute_manifest_override_scope_and_values():
@@ -165,7 +142,7 @@ def test_compute_manifest_override_scope_and_values():
                 "enabled": False,
             },
         ],
-        agents_sections=[{"provider": "global", "content": "全局段"}],
+        agents_sections=[{"provider": "global", "content": "global section"}],
         skills=[{"id": "sk_1", "name": "glab-cli"}],
         ledger=[
             {"provider": "opencode", "kind": "mcp", "name": "old-server"},
@@ -174,28 +151,28 @@ def test_compute_manifest_override_scope_and_values():
     )
     assert warnings == []
     providers = manifest["providers"]
-    # penpot：三家各收各的覆盖值
+
     assert providers["opencode"]["mcp"]["entries"][0]["url"].endswith("userToken=oc")
     assert providers["kimi"]["mcp"]["entries"][0]["url"].endswith("userToken=kimi")
     assert providers["zcode"]["mcp"]["entries"][0]["url"].endswith("userToken=zc")
-    # runner：有 base → 全部支持 MCP 的家都收到 base 值
+
     for name in ("opencode", "kimi", "zcode"):
         base_entries = [e for e in providers[name]["mcp"]["entries"] if e["name"] == "runner"]
         assert base_entries and base_entries[0]["command"] == ["npx", "-y", "r"]
-    # paused（enabled=false）不进任何 entries
+
     for spec in providers.values():
         assert all(e["name"] != "paused" for e in spec.get("mcp", {}).get("entries", []))
-    # ledger 差集：old-server 进 remove；paused 豁免差集删除
+
     assert providers["opencode"]["mcp"]["remove"] == ["old-server"]
-    # skills 单一清单
+
     assert providers["opencode"]["skills"]["items"] == [
         {"name": "glab-cli", "source": "skills/glab-cli/"}
     ]
     assert providers["kimi"]["skills"]["items"] == [
         {"name": "glab-cli", "source": "skills/glab-cli/"}
     ]
-    # AGENTS.md：全局段只进入共享目标，不生成 provider 目标
-    assert manifest["shared"]["agents_md"] == {"content": "全局段"}
+
+    assert manifest["shared"]["agents_md"] == {"content": "global section"}
     assert "agents_md" not in providers["opencode"]
     assert "agents_md" not in providers["kimi"]
 
@@ -215,7 +192,7 @@ def test_compute_manifest_unknown_provider_and_zero_scope():
         skills=[],
         ledger=[],
     )
-    # 未知名字忽略 + warning；有效范围为空 → 零目标 + warning
+
     assert any("unknown override provider name ignored" in w for w in warnings)
     assert any("empty effective scope" in w for w in warnings)
     for spec in manifest["providers"].values():
@@ -227,15 +204,17 @@ def test_compute_manifest_separates_shared_and_provider_agents_md():
         layouts=LAYOUTS,
         mcp_servers=[],
         agents_sections=[
-            {"provider": "global", "content": "全局段"},
-            {"provider": "opencode", "content": "opencode 差异段"},
+            {"provider": "global", "content": "global section"},
+            {"provider": "opencode", "content": "opencode difference section"},
         ],
         skills=[],
         ledger=[],
     )
     assert manifest["manifest_version"] == 2
-    assert manifest["shared"]["agents_md"] == {"content": "全局段"}
-    assert manifest["providers"]["opencode"]["agents_md"] == {"content": "opencode 差异段"}
+    assert manifest["shared"]["agents_md"] == {"content": "global section"}
+    assert manifest["providers"]["opencode"]["agents_md"] == {
+        "content": "opencode difference section"
+    }
     assert "kimi" not in manifest["providers"]
     assert "zcode" not in manifest["providers"]
 
@@ -245,7 +224,7 @@ def test_compute_manifest_agents_md_cleanup_when_new_target_was_managed():
     manifest, _ = compute_manifest(
         layouts=LAYOUTS,
         mcp_servers=[],
-        agents_sections=[],  # 全部清空
+        agents_sections=[],
         skills=[],
         ledger=[
             {"provider": "zcode", "kind": "agents_md", "name": "provider-section"},
@@ -274,7 +253,7 @@ def test_compute_manifest_ignores_old_agents_md_ledger_rows():
     manifest, _ = compute_manifest(
         layouts=LAYOUTS,
         mcp_servers=[],
-        agents_sections=[{"provider": "global", "content": "全局段"}],
+        agents_sections=[{"provider": "global", "content": "global section"}],
         skills=[],
         ledger=[
             {"provider": "opencode", "kind": "agents_md", "name": "file"},
@@ -283,7 +262,7 @@ def test_compute_manifest_ignores_old_agents_md_ledger_rows():
         ],
     )
 
-    assert manifest["shared"]["agents_md"] == {"content": "全局段"}
+    assert manifest["shared"]["agents_md"] == {"content": "global section"}
     assert manifest["providers"] == {}
 
 
@@ -293,15 +272,12 @@ def test_compute_manifest_empty_lists_zero_targets():
     )
     assert warnings == []
     assert manifest["shared"] == {}
-    assert manifest["providers"] == {}  # 全新安装零写入
-
-
-# ---- 编排服务（fake sync baton）----
+    assert manifest["providers"] == {}
 
 
 @pytest.mark.asyncio
 async def test_auto_round_end_to_end(tmp_path, fake_sync_wrapper, monkeypatch):
-    """写 → schedule → 轮次完成：manifest 内容 / sync_runs / ledger / staging 全部正确。"""
+    """Test that auto round end to end."""
     store, extensions, service, db = await make_service(
         tmp_path, make_metadata_stub(), fake_sync_wrapper
     )
@@ -316,11 +292,11 @@ async def test_auto_round_end_to_end(tmp_path, fake_sync_wrapper, monkeypatch):
         enabled=True,
         ts=ts,
     )
-    await store.upsert_agents_md_section("global", "全局指令", ts)
-    # 技能包（staging 材料来源）
+    await store.upsert_agents_md_section("global", "global instruction", ts)
+
     store_ext = ExtensionStore(tmp_path / "podium-home")
     store_ext.unpack_skill_zip("sk_1", _skill_zip("glab-cli"), "glab-cli")
-    await store.insert_skill(skill_id="sk_1", name="glab-cli", description="手册", ts=ts)
+    await store.insert_skill(skill_id="sk_1", name="glab-cli", description="manual", ts=ts)
 
     run_id, status = service.schedule("auto")
     assert status == "running"
@@ -329,20 +305,20 @@ async def test_auto_round_end_to_end(tmp_path, fake_sync_wrapper, monkeypatch):
 
     received = json.loads(manifest_out.read_text(encoding="utf-8"))
     assert received["manifest_version"] == 2
-    assert received["shared"]["agents_md"] == {"content": "全局指令"}
-    assert "penpot" not in json.dumps(received["providers"]["kimi"])  # 只有覆盖键名下的家收到
+    assert received["shared"]["agents_md"] == {"content": "global instruction"}
+    assert "penpot" not in json.dumps(received["providers"]["kimi"])
     assert received["providers"]["opencode"]["mcp"]["entries"][0]["url"].endswith("userToken=oc")
     assert received["providers"]["opencode"]["skills"]["items"][0]["name"] == "glab-cli"
 
     row = await store.get_sync_run(run_id)
     assert row["status"] == "success" and row["trigger"] == "auto"
     assert row["result"]["providers"][0]["ok"] is True
-    # ledger 记账：mcp 对齐 entries 名单；skills 对齐 skills 名单；共享 AGENTS.md 单独登记
+
     assert await store.ledger_has_row("opencode", "mcp", "penpot")
     assert await store.ledger_has_row("kimi", "skills", "glab-cli")
     assert await store.ledger_has_row("global", "agents_md", "shared-file")
     assert not await store.ledger_has_row("opencode", "agents_md", "file")
-    # staging 目录已删
+
     assert list(extensions.staging_root.iterdir()) == []
     await db.close()
 
@@ -353,7 +329,7 @@ def _skill_zip(name: str) -> bytes:
 
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w") as archive:
-        archive.writestr("SKILL.md", f"---\nname: {name}\ndescription: 手册\n---\n正文")
+        archive.writestr("SKILL.md", f"---\nname: {name}\ndescription: manual\n---\nbody")
     return buffer.getvalue()
 
 
@@ -361,7 +337,7 @@ def _skill_zip(name: str) -> bytes:
 async def test_provider_agents_md_cleanup_instruction_removes_new_ledger(
     tmp_path, fake_sync_wrapper, monkeypatch
 ):
-    """全文为空 + ledger 有行 → manifest 产 remove:true → 成功后 ledger 行删除。"""
+    """Test that provider agents md cleanup instruction removes new ledger."""
     store, extensions, service, db = await make_service(
         tmp_path, make_metadata_stub(), fake_sync_wrapper
     )
@@ -393,7 +369,7 @@ async def test_shared_agents_md_failure_marks_run_failed(tmp_path, fake_sync_wra
 
 @pytest.mark.asyncio
 async def test_inflight_trigger_merges_and_reruns(tmp_path, fake_sync_wrapper, monkeypatch):
-    """在途期间的新触发只置待重跑标记；当前轮结束后自动补跑一轮（共两轮）。"""
+    """Test that inflight trigger merges and reruns."""
     store, extensions, service, db = await make_service(
         tmp_path, make_metadata_stub(), fake_sync_wrapper
     )
@@ -404,7 +380,7 @@ async def test_inflight_trigger_merges_and_reruns(tmp_path, fake_sync_wrapper, m
     assert second_status == "queued" and second_id == first_id
     await service.wait_idle()
     runs = await store.list_sync_runs(limit=10)
-    assert len(runs) == 2  # 补跑发生了
+    assert len(runs) == 2
     assert service.running is False
     await db.close()
 
@@ -413,7 +389,7 @@ async def test_inflight_trigger_merges_and_reruns(tmp_path, fake_sync_wrapper, m
 async def test_partial_kind_failure_keeps_ledger_then_recovers(
     tmp_path, fake_sync_wrapper, monkeypatch
 ):
-    """单 kind 失败 → partial + 该 kind ledger 不动；下一轮全量重算后恢复一致。"""
+    """Test that partial kind failure keeps ledger then recovers."""
     store, extensions, service, db = await make_service(
         tmp_path, make_metadata_stub(), fake_sync_wrapper
     )
@@ -426,21 +402,21 @@ async def test_partial_kind_failure_keeps_ledger_then_recovers(
         enabled=True,
         ts=ts,
     )
-    await store.upsert_agents_md_section("global", "全局段", ts)
-    await store.upsert_agents_md_section("opencode", "opencode 差异段", ts)
+    await store.upsert_agents_md_section("global", "global section", ts)
+    await store.upsert_agents_md_section("opencode", "opencode difference section", ts)
     await store.ledger_align("opencode", KIND_AGENTS_MD, ["file"], ts)
-    # 第一轮：注入 opencode.mcp 失败；共享目标与 opencode 差异段仍成功
+
     monkeypatch.setenv("FAKE_SYNC_FAIL_KIND", "opencode.mcp")
     run_id, _ = service.schedule("auto")
     await service.wait_idle()
     row = await store.get_sync_run(run_id)
     assert row["status"] == "partial"
-    # 失败的 kind 本轮不动 ledger（无 mcp 行）；成功的 kind 正常记账
+
     assert not await store.ledger_has_row("opencode", KIND_MCP, "penpot")
     assert await store.ledger_has_row("global", KIND_AGENTS_MD, "shared-file")
     assert await store.ledger_has_row("opencode", KIND_AGENTS_MD, "provider-section")
     assert not await store.ledger_has_row("opencode", KIND_AGENTS_MD, "file")
-    # 第二轮（无注入）：全量 entries 重算后自动恢复一致
+
     monkeypatch.setenv("FAKE_SYNC_FAIL_KIND", "")
     run_id2, _ = service.schedule("auto")
     await service.wait_idle()
@@ -453,7 +429,7 @@ async def test_partial_kind_failure_keeps_ledger_then_recovers(
 async def test_metadata_failure_marks_run_failed(tmp_path, fake_sync_wrapper, monkeypatch):
     store, extensions, service, db = await make_service(
         tmp_path,
-        make_metadata_stub(error=MetadataCollectError("metadata_unavailable", "baton 不可用")),
+        make_metadata_stub(error=MetadataCollectError("metadata_unavailable", "baton unavailable")),
         fake_sync_wrapper,
     )
     run_id, _ = service.schedule("manual")
@@ -466,7 +442,7 @@ async def test_metadata_failure_marks_run_failed(tmp_path, fake_sync_wrapper, mo
 
 @pytest.mark.asyncio
 async def test_all_paused_keeps_ledger_then_delete_cleans(tmp_path, fake_sync_wrapper, monkeypatch):
-    """全部条目暂停 → manifest 无 mcp 目标 → ledger 行保留；DELETE 后差集清理成功。"""
+    """Test that all paused keeps ledger then delete cleans."""
     store, extensions, service, db = await make_service(
         tmp_path, make_metadata_stub(), fake_sync_wrapper
     )
@@ -482,15 +458,15 @@ async def test_all_paused_keeps_ledger_then_delete_cleans(tmp_path, fake_sync_wr
         ts=ts,
     )
     await store.ledger_align("opencode", KIND_MCP, ["penpot"], ts)
-    # 第一轮：全部暂停 → mcp 维度键缺席 → ledger 保持原样（不按空名单对齐）
+
     run_id, _ = service.schedule("auto")
     await service.wait_idle()
     received = json.loads(manifest_out.read_text(encoding="utf-8"))
-    # 全部暂停 → opencode 无任何目标 → 整家缺席（mcp 维度键缺席的体现）
+
     assert "opencode" not in received["providers"]
     assert await store.ledger_has_row("opencode", KIND_MCP, "penpot") is True
     assert (await store.get_sync_run(run_id))["status"] == "success"
-    # DELETE 暂停条目 → 下一轮按差集清理成功
+
     await store.delete_mcp_server("mc_1")
     run_id2, _ = service.schedule("auto")
     await service.wait_idle()
@@ -502,7 +478,7 @@ async def test_all_paused_keeps_ledger_then_delete_cleans(tmp_path, fake_sync_wr
 
 @pytest.mark.asyncio
 async def test_empty_lists_startup_round_zero_targets(tmp_path, fake_sync_wrapper, monkeypatch):
-    """启动触发 + 清单全空 → manifest 零目标（baton 不写任何文件），status=success。"""
+    """Test that empty lists startup round zero targets."""
     store, extensions, service, db = await make_service(
         tmp_path, make_metadata_stub(), fake_sync_wrapper
     )
@@ -518,7 +494,7 @@ async def test_empty_lists_startup_round_zero_targets(tmp_path, fake_sync_wrappe
 
 @pytest.mark.asyncio
 async def test_unknown_provider_in_overrides_ignored(tmp_path, fake_sync_wrapper, monkeypatch):
-    """覆盖键含未知 provider 名 → 忽略 + warning（同步不整体失败）。"""
+    """Test that unknown provider in overrides ignored."""
     store, extensions, service, db = await make_service(
         tmp_path, make_metadata_stub(), fake_sync_wrapper
     )
@@ -535,6 +511,6 @@ async def test_unknown_provider_in_overrides_ignored(tmp_path, fake_sync_wrapper
     )
     await service.run_now("auto")
     received = json.loads(manifest_out.read_text(encoding="utf-8"))
-    assert received["providers"] == {}  # 有效范围为空 → 零目标
-    assert service.last_error is None  # warning 走日志，不整体失败
+    assert received["providers"] == {}
+    assert service.last_error is None
     await db.close()

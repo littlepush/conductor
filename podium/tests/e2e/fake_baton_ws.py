@@ -1,46 +1,5 @@
 #!/usr/bin/env python3
-"""WS 版受控 baton（C4 端到端专用）：编排 e2e 的 baton 替身。
-
-注意：本脚本依赖 aiohttp（podium venv 内置）。spawn 沿用 podium 进程的
-PATH（uv run 下 .venv/bin 在前），`env python3` 即解析到 venv 解释器。
-
-与 podium/tests/fake_baton.py（不连 WS 的对账替身）不同，本脚本走真实
-/ws/baton 通道：attach → session_started → 收 prompt → 按脚本发 assistant
-消息 → turn_finished → 优雅退出。podium 侧的真实 spawn / 令牌鉴权 /
-事件摄取 / 聚合 / 退出码对账全部生效。
-
-脚本来源：环境变量 ORCH_SCRIPT_DIR 指向脚本目录，按对话槽位取
-{dir}/{conversation|main}.json：
-
-    {"rounds": [
-        {"texts": ["方案 v1", "VERDICT: 需修改"], "usage": {"tokens": 5}},
-        {"texts": ["方案 v2", "VERDICT": 通过"]}          ← 示意
-    ]}
-
-轮次计数（同槽位第 N 次 spawn 吃第 N 轮）持久化在 {dir}/{conversation}.count。
-脚本轮耗尽 / 缺文件时的缺省行为：输出「默认输出」+ end_turn。
-
-特殊字段：
-- {"exit_code": 2, "stderr": "…"}：以该退出码直接退出（启动自检路径）；
-- {"sleep": 3}：prompt 收到后先睡 N 秒再发消息（取消 / 超时路径）；
-  睡眠期间收到 cancel_turn → 立即以 turn_finished(cancelled) 收尾。
-- {"human_request": {…}}：模拟 agent 发起人工请求——发一条 human_request 事件
-  后等 server 的决定命令（human_request_resolve）；收到决定后按 texts 正常
-  收尾。事件字段：request_id / kind / title / description / options。
-- {"human_request_wait": 30}：收到决定后仍等着不收尾（模拟 agent 迟迟不结束），
-  期间收到 cancel_turn → 以 turn_finished(cancelled) 收尾并退出（不悬挂）。
-  决定命令会记到 ORCH_RESOLVE_DIR 目录下的 {对话槽位}.resolve.json。
-- {"human_request_decision_timeout": 30}：等决定命令的时限（缺省 10 秒）；
-  pause 模式下决定要等人工提交才下发，时限要放大。
-- {"human_request_self_finish": true}：发完 human_request 事件就自己收尾
-  （不等决定）——模拟 agent 等不及放弃提问；迟到的决定由 baton 幂等回拒。
-- {"human_request_repeat": 2}：连着发多条人工请求（每条的请求标识不同），
-  用来演练提问次数超限。
-- {"human_request_disconnect_wait": 5}：发完 human_request 事件就断开 WS
-  连接，等 N 秒再连回来并重发同一条请求（同一事件标识）——演练「WS 断开
-  期间提交答案 → 重连后补发」。断开时会往 ORCH_RESOLVE_DIR 写
-  {对话槽位}.disconnected 标记文件，测试据此确认断开已发生。
-"""
+"""Fake baton ws module."""
 
 from __future__ import annotations
 
@@ -69,7 +28,7 @@ class AttachRejected(Exception):
 
 
 def load_round(conversation: str, script_dir: str) -> dict:
-    """Read the next round of the slot script (the count is persisted; default = a single round of "默认输出")."""
+    """Load round."""
     name = conversation or "main"
     script_path = os.path.join(script_dir, f"{name}.json")
     count_path = os.path.join(script_dir, f"{name}.count")
@@ -83,7 +42,7 @@ def load_round(conversation: str, script_dir: str) -> dict:
             index = int(f.read().strip() or "0")
     with open(count_path, "w", encoding="utf-8") as f:
         f.write(str(index + 1))
-    return rounds[index] if index < len(rounds) else {"texts": ["默认输出"]}
+    return rounds[index] if index < len(rounds) else {"texts": ["default output"]}
 
 
 def make_event(
@@ -161,8 +120,7 @@ def _prompt_text(prompt_frame: dict | None) -> str:
 
 
 def default_submit_value(prompt_text: str, own_text: str):
-    """模拟一个服从要求的 agent 的默认提交：enum 取提示词枚举行首值；object 取「任务已有输出」段
-    （或自己输出文本）的最后一个 ```json 围栏块；再退到类型占位（string/number/boolean/list）。"""
+    """Default submit value."""
     import json as _json
     import re as _re
 
@@ -183,7 +141,7 @@ def default_submit_value(prompt_text: str, own_text: str):
     value = _from(own_text)
     if value is not None:
         return value
-    # formatter 提示词里就带完整输出文本：从「任务已有输出」段提取
+
     section = _re.search(
         r"\[Existing Task Output\]\n(.*?)\n\n\[Your Task\]", prompt_text, _re.DOTALL
     )
@@ -499,10 +457,7 @@ async def run_continuation_check(
     spec: dict,
     args: argparse.Namespace,
 ) -> None:
-    """接续说明核查（多 provider 候选 e2e 专用）：从提示词解析 `# Continuation Note`
-    块，按其中的只读地址回查 podium（turn 详情 + 前任 job 详情），把核查结果写入
-    工作目录的报告文件——模拟真实 provider「先查记录、再核对工作目录、后继续」的
-    行为。断言不在本脚本里做：报告文件由测试读取断言。"""
+    """Run continuation check."""
     text = _prompt_text(prompt_frame)
     note_start = text.find("# Continuation Note")
     note = text[note_start:] if note_start >= 0 else ""
@@ -511,7 +466,6 @@ async def run_continuation_check(
         note = note[: next_heading.start() + 1]
     report: dict = {
         "found_note": "# Continuation Note" in text,
-        # 句尾标点不属于地址；server-url 可得时说明里是绝对地址，否则是相对路径
         "urls": [raw.rstrip(".") for raw in re.findall(r"GET (\S+)", note)],
     }
     job_match = re.search(r"Its job ID is (jb_\S+?)\.", note)
@@ -535,7 +489,7 @@ async def run_continuation_check(
         except Exception as exc:  # noqa: BLE001
             checked.append({"path": raw_url, "error": repr(exc)})
     report["checks"] = checked
-    # 工作目录核对：前任的半成品文件应当还在（只观察，不清理）
+
     workdir = Path(args.workdir)
     report["workdir_files"] = sorted(item.name for item in workdir.iterdir() if item.is_file())
     report_path = workdir / spec.get("report_file", "continuation-report.json")
@@ -552,7 +506,6 @@ async def run(args: argparse.Namespace) -> int:
     if round_spec.get("exit_code") is not None:
         write_file = round_spec.get("write_file")
         if write_file:
-            # 模拟「前任留下部分工作」：按退出码退场前往工作目录写半成品文件
             target = Path(args.workdir) / write_file
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(round_spec.get("file_text", ""), encoding="utf-8")
@@ -584,7 +537,6 @@ async def run(args: argparse.Namespace) -> int:
             cache_submit_token(prompt_frame, conversation)
             verify = round_spec.get("verify_continuation")
             if verify:
-                # 接续说明核查：先查 podium 记录、再看工作目录，然后按 texts 继续
                 await run_continuation_check(session, prompt_frame, verify, args)
             with contextlib.suppress(CancelledByServer):
                 await sleep_or_cancel(
@@ -645,8 +597,14 @@ async def run(args: argparse.Namespace) -> int:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="WS 版受控 baton（编排 e2e）")
-    parser.add_argument("run", nargs="?", help="兼容真实 baton 的 run 子命令（忽略）")
+    parser = argparse.ArgumentParser(
+        description="WS cedar cloud jade meadow baton( orchestration e2e)"
+    )
+    parser.add_argument(
+        "run",
+        nargs="?",
+        help="fir reed spring marsh baton of run shore lake dune field ( ignore )",
+    )
     parser.add_argument("--provider", required=True)
     parser.add_argument("--session", required=True)
     parser.add_argument("--workdir", required=True)
@@ -654,14 +612,13 @@ def main() -> int:
     parser.add_argument("--agent", default=None)
     parser.add_argument("--thought-level", default=None)
     parser.add_argument("--conversation", default=None)
-    # 无响应双计时（Issue #278）：podium 对每次 spawn 都下发这两个参数；本替身
-    # 收到即忽略（它总是立即应答，计时不触发；真实 baton 才执行）
+
     parser.add_argument("--first-token-timeout", default=None)
     parser.add_argument("--event-gap-timeout", default=None)
     args = parser.parse_args()
     args.server_url = args.server_url or os.environ.get("BATON_SERVER_URL", "")
     if not args.server_url:
-        sys.stderr.write("启动自检失败：缺少 server 地址\n")
+        sys.stderr.write("dawn teal moss teal failure: missing server address\n")
         return 2
     return asyncio.run(run(args))
 

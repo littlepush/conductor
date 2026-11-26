@@ -1,6 +1,6 @@
-/* S3.4 Providers 页：标题行（PROVIDERS 左 + REFRESH 主按钮右，同行垂直居中）
-   + 服务器 chips + 能力表。间距与表格行高逐值取自设计稿 S3.4 定稿图（表格卡
-   203-372：表头行 29、数据行 35）。 */
+
+
+
 
 .page {
   padding: 22px 28px;
@@ -71,7 +71,7 @@
   background: var(--bg-elevated);
 }
 
-/* 失败行整行 dim（设计稿 codex 行） */
+
 .rowFailed,
 .rowFailed .cellAgent {
   color: var(--text-dim);

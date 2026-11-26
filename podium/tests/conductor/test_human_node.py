@@ -40,12 +40,15 @@ def gate_template(**overrides) -> dict:
         "steps": {
             "gate": {
                 "type": "human",
-                "config": "等待人工确认",
+                "config": "waiting human confirm",
                 "outputs": [
-                    {"name": "verdict", "format": {"type": "enum", "values": ["通过", "驳回"]}}
+                    {"name": "verdict", "format": {"type": "enum", "values": ["approve", "reject"]}}
                 ],
                 "routing": [
-                    {"when": [{"output": "verdict", "op": "match", "value": "通过"}], "to": "end"}
+                    {
+                        "when": [{"output": "verdict", "op": "match", "value": "approve"}],
+                        "to": "end",
+                    }
                 ],
             }
         },
@@ -64,7 +67,7 @@ async def make_turn(
         provider=None,
         agent=None,
         workdir="/tmp/x",
-        prompt_blocks=[{"type": "text", "text": "用户输入"}],
+        prompt_blocks=[{"type": "text", "text": "user input"}],
         status=status,
         created_at=now_ts(),
         mode="orchestrated",
@@ -96,7 +99,7 @@ async def run_engine(
             session_id="cs_h",
             template=template,
             workdir="/tmp/x",
-            prompt_blocks=[{"type": "text", "text": "用户输入"}],
+            prompt_blocks=[{"type": "text", "text": "user input"}],
             default_provider="fake",
             handle=handle,
         )
@@ -191,9 +194,9 @@ async def test_declared_wait_fills_waiting_request(store) -> None:
     job = await wait_for_waiting(store, turn_id)
     payload = json.loads(job["waiting_request_json"])
     assert payload["kind"] == "verdict"
-    assert payload["title"] == "等待人工确认"  # step config summary
+    assert payload["title"] == "waiting human confirm"  # step config summary
     assert payload["description"] == ""
-    assert payload["options"] == ["通过", "驳回"]  # the marker pattern enum
+    assert payload["options"] == ["approve", "reject"]  # the marker pattern enum
     # External presentation (job frames / jobs API share the same source): a four-field object without request_id
     from podium.serializers import job_to_api
 
@@ -201,19 +204,19 @@ async def test_declared_wait_fills_waiting_request(store) -> None:
     assert api["waiting_request"] == {
         "request_id": "",  # a declared wait has no baton-side request id (Issue #226)
         "kind": "verdict",
-        "title": "等待人工确认",
+        "title": "waiting human confirm",
         "description": "",
-        "options": ["通过", "驳回"],
+        "options": ["approve", "reject"],
     }
     # A normal submission wraps up without leaving a dangling task
     job_id = await materialize_submission(
         store,
         turn_id,
-        text="同意发布",
-        verdict="通过",
+        text="approve release",
+        verdict="approve",
         contract=template["steps"]["gate"]["outputs"][0],
     )
-    assert engine.resolve_human_input(turn_id, {"text": "同意发布", "verdict": "通过"})
+    assert engine.resolve_human_input(turn_id, {"text": "approve release", "verdict": "approve"})
     await asyncio.wait_for(task, timeout=5)
     row = await store.get_turn(turn_id)
     assert row["status"] == "completed"
@@ -228,19 +231,25 @@ async def test_declared_wait_without_contract_is_free_text(store) -> None:
     await make_turn(store, turn_id)
     template = gate_template(
         entry="note",
-        steps={"note": {"type": "human", "config": "请写明诉求"}},
+        steps={"note": {"type": "human", "config": "please state the request"}},
         transitions=[{"from": "note", "when": {"status": "completed"}, "to": None}],
     )
     task, engine = await run_engine(store, template, turn_id)
     job = await wait_for_waiting(store, turn_id)
     payload = json.loads(job["waiting_request_json"])
     assert payload["kind"] == "input"
-    assert payload["title"] == "请写明诉求"
+    assert payload["title"] == "please state the request"
     assert payload["options"] == []
     await materialize_submission(
-        store, turn_id, text="请自动修复登录问题", verdict=None, contract=None
+        store,
+        turn_id,
+        text="please automatic fix login question",
+        verdict=None,
+        contract=None,
     )
-    assert engine.resolve_human_input(turn_id, {"text": "请自动修复登录问题", "verdict": None})
+    assert engine.resolve_human_input(
+        turn_id, {"text": "please automatic fix login question", "verdict": None}
+    )
     await asyncio.wait_for(task, timeout=5)
     row = await store.get_turn(turn_id)
     assert row["status"] == "completed"
@@ -259,14 +268,17 @@ async def test_two_phase_declared_wait_marks_choice_phase(store) -> None:
         steps={
             "gate": {
                 "type": "human",
-                "config": "等待人工确认",
-                "input_values": ["驳回"],
-                "input_config": "请补充驳回意见",
+                "config": "waiting human confirm",
+                "input_values": ["reject"],
+                "input_config": "please additional reject feedback",
                 "outputs": [
-                    {"name": "verdict", "format": {"type": "enum", "values": ["通过", "驳回"]}}
+                    {"name": "verdict", "format": {"type": "enum", "values": ["approve", "reject"]}}
                 ],
                 "routing": [
-                    {"when": [{"output": "verdict", "op": "match", "value": "通过"}], "to": "end"}
+                    {
+                        "when": [{"output": "verdict", "op": "match", "value": "approve"}],
+                        "to": "end",
+                    }
                 ],
             }
         }
@@ -275,7 +287,7 @@ async def test_two_phase_declared_wait_marks_choice_phase(store) -> None:
     job = await wait_for_waiting(store, turn_id)
     payload = json.loads(job["waiting_request_json"])
     assert payload["kind"] == "verdict"
-    assert payload["options"] == ["通过", "驳回"]
+    assert payload["options"] == ["approve", "reject"]
     assert payload["phase"] == "choice"
     from podium.serializers import job_to_api
 
@@ -286,11 +298,11 @@ async def test_two_phase_declared_wait_marks_choice_phase(store) -> None:
     job_id = await materialize_submission(
         store,
         turn_id,
-        text="同意发布",
-        verdict="通过",
+        text="approve release",
+        verdict="approve",
         contract=template["steps"]["gate"]["outputs"][0],
     )
-    assert engine.resolve_human_input(turn_id, {"text": "同意发布", "verdict": "通过"})
+    assert engine.resolve_human_input(turn_id, {"text": "approve release", "verdict": "approve"})
     await asyncio.wait_for(task, timeout=5)
     row = await store.get_turn(turn_id)
     assert row["status"] == "completed"
@@ -311,22 +323,24 @@ async def test_human_wait_submit_complete(store) -> None:
     job_id = await materialize_submission(
         store,
         turn_id,
-        text="同意发布",
-        verdict="通过",
+        text="approve release",
+        verdict="approve",
         contract=template["steps"]["gate"]["outputs"][0],
     )
-    assert engine.resolve_human_input(turn_id, {"text": "同意发布", "verdict": "通过"})
+    assert engine.resolve_human_input(turn_id, {"text": "approve release", "verdict": "approve"})
     await asyncio.wait_for(task, timeout=5)
     row = await store.get_turn(turn_id)
     assert row["status"] == "completed"
-    assert row["response_text"] == "同意发布"  # default reply = the human materialized message
+    assert (
+        row["response_text"] == "approve release"
+    )  # default reply = the human materialized message
     jobs = await store.list_jobs_by_turn(turn_id)
     assert jobs[0]["status"] == "completed"
     assert jobs[0]["job_id"] == job_id
     artifact = await store.get_artifact(turn_id, "verdict")
-    assert json.loads(artifact["content"]) == "通过"
+    assert json.loads(artifact["content"]) == "approve"
     human_msgs = await store.list_job_messages(turn_id, job_id, role="user", origin="human")
-    assert human_msgs and human_msgs[0]["content_text"] == "同意发布"
+    assert human_msgs and human_msgs[0]["content_text"] == "approve release"
     async with store._conn.execute(  # noqa: SLF001
         "SELECT matched, next_step_id FROM job_transitions WHERE turn_id = ?", (turn_id,)
     ) as cursor:
@@ -341,7 +355,7 @@ async def test_human_free_text_then_judge_step(store) -> None:
     """Free text (no contract) -> judge step (marker contract) -> branch routing."""
     turn_id = new_turn_id()
     await make_turn(store, turn_id)
-    scripts = {"judge": (["判断：通过\nVERDICT: 通过"], "completed")}
+    scripts = {"judge": (["determine: approve\nVERDICT: approve"], "completed")}
 
     class ScriptRunner:
         submit_value = None
@@ -389,34 +403,40 @@ async def test_human_free_text_then_judge_step(store) -> None:
         "steps": {
             "note": {
                 "type": "human",
-                "config": "写明诉求",
+                "config": "state the request",
                 "routing": [{"when": True, "to": "judge"}],
             },
             "judge": {
                 "provider": "fake",
-                "config": "判断诉求是否可自动处理",
+                "config": "cloud maple rain hill automatic handle",
                 "outputs": [
                     {
                         "name": "verdict",
-                        "format": {"type": "enum", "values": ["通过", "需修改"]},
-                        "routing": [{"when": "通过", "to": "end"}],
+                        "format": {"type": "enum", "values": ["approve", "requires changes"]},
+                        "routing": [{"when": "approve", "to": "end"}],
                     }
                 ],
             },
         },
     }
     script_runner = ScriptRunner()
-    script_runner.submit_value = "通过"
+    script_runner.submit_value = "approve"
     task, engine = await run_engine(store, template, turn_id, runner=script_runner)
     await wait_for_waiting(store, turn_id)
     await materialize_submission(
-        store, turn_id, text="请自动修复登录问题", verdict=None, contract=None
+        store,
+        turn_id,
+        text="please automatic fix login question",
+        verdict=None,
+        contract=None,
     )
-    assert engine.resolve_human_input(turn_id, {"text": "请自动修复登录问题", "verdict": None})
+    assert engine.resolve_human_input(
+        turn_id, {"text": "please automatic fix login question", "verdict": None}
+    )
     await asyncio.wait_for(task, timeout=5)
     row = await wait_terminal(store, turn_id)
     assert row["status"] == "completed"
-    assert row["response_text"] == "判断：通过\nVERDICT: 通过"
+    assert row["response_text"] == "determine: approve\nVERDICT: approve"
     # The judge step's "previous step output" = the full human opinion text
     jobs = await store.list_jobs_by_turn(turn_id)
     assert [(j["step_id"], j["kind"], j["status"]) for j in jobs] == [
@@ -432,7 +452,7 @@ async def test_human_step_chooses_configured_default(store) -> None:
     turn_id = new_turn_id()
     await make_turn(store, turn_id, auto_choose_enabled=True)
     template = gate_template()
-    template["steps"]["gate"]["default_value"] = "通过"
+    template["steps"]["gate"]["default_value"] = "approve"
     task, _ = await run_engine(store, template, turn_id)
     await asyncio.wait_for(task, timeout=5)
     row = await wait_terminal(store, turn_id)
@@ -440,7 +460,7 @@ async def test_human_step_chooses_configured_default(store) -> None:
     jobs = await store.list_jobs_by_turn(turn_id)
     assert jobs[0]["status"] == "completed"
     artifact = await store.get_artifact(turn_id, "verdict")
-    assert json.loads(artifact["content"]) == "通过"
+    assert json.loads(artifact["content"]) == "approve"
     messages = await store.list_job_messages(turn_id, jobs[0]["job_id"])
     assert any(m["role"] == "system" and m["origin"] == "auto_choose" for m in messages)
 
@@ -458,11 +478,13 @@ async def test_turn_deadline_pauses_during_human_wait(store) -> None:
     job_id = await materialize_submission(
         store,
         turn_id,
-        text="通过",
-        verdict="通过",
+        text="approve",
+        verdict="approve",
         contract=template["steps"]["gate"]["outputs"][0],
     )
-    assert engine.resolve_human_input(turn_id, {"text": "通过", "verdict": "通过"}, job_id=job_id)
+    assert engine.resolve_human_input(
+        turn_id, {"text": "approve", "verdict": "approve"}, job_id=job_id
+    )
     await asyncio.wait_for(task, timeout=5)
     assert (await store.get_turn(turn_id))["status"] == "completed"
 
@@ -477,13 +499,13 @@ async def test_human_artifact_and_final_response(store) -> None:
         steps={
             "gate": {
                 "type": "human",
-                "config": "等待人工确认",
+                "config": "waiting human confirm",
                 "outputs": [
                     {"name": "confirmation", "format": "origin"},
                     {
                         "name": "verdict",
-                        "format": {"type": "enum", "values": ["通过", "驳回"]},
-                        "routing": [{"when": "通过", "to": "end"}],
+                        "format": {"type": "enum", "values": ["approve", "reject"]},
+                        "routing": [{"when": "approve", "to": "end"}],
                     },
                 ],
             }
@@ -494,17 +516,19 @@ async def test_human_artifact_and_final_response(store) -> None:
     await materialize_submission(
         store,
         turn_id,
-        text="确认内容全文",
-        verdict="通过",
+        text="confirm content full text",
+        verdict="approve",
         contract=template["steps"]["gate"]["outputs"][1],
         origin_name="confirmation",
     )
-    assert engine.resolve_human_input(turn_id, {"text": "确认内容全文", "verdict": "通过"})
+    assert engine.resolve_human_input(
+        turn_id, {"text": "confirm content full text", "verdict": "approve"}
+    )
     await asyncio.wait_for(task, timeout=5)
     artifact = await store.get_artifact(turn_id, "confirmation")
-    assert artifact["content"] == "确认内容全文"
+    assert artifact["content"] == "confirm content full text"
     row = await store.get_turn(turn_id)
-    assert row["response_text"] == "确认内容全文"
+    assert row["response_text"] == "confirm content full text"
 
 
 # ---- C5 review-fix regressions ----
@@ -542,12 +566,12 @@ async def test_missing_default_still_waits_when_auto_choose_enabled(store) -> No
     await materialize_submission(
         store,
         turn_id=turn_id,
-        text="同意发布",
-        verdict="通过",
+        text="approve release",
+        verdict="approve",
         contract=template["steps"]["gate"]["outputs"][0],
     )
     assert engine.resolve_human_input(
-        turn_id, {"text": "同意发布", "verdict": "通过"}, job_id=job["job_id"]
+        turn_id, {"text": "approve release", "verdict": "approve"}, job_id=job["job_id"]
     )
     await asyncio.wait_for(task, timeout=5)
     row = await wait_terminal(store, turn_id)
@@ -570,9 +594,9 @@ async def test_cancel_after_submission_completed_wins(store) -> None:
         session_id="cs_h",
         name="verdict",
         job_id=job["job_id"],
-        content=json.dumps("通过", ensure_ascii=False),
+        content=json.dumps("approve", ensure_ascii=False),
         formatted=True,
-        format_spec={"type": "enum", "values": ["通过", "驳回"]},
+        format_spec={"type": "enum", "values": ["approve", "reject"]},
         update_mode="overwrite",
         created_at=now_ts(),
         chain_turn_ids=[turn_id],
@@ -584,8 +608,8 @@ async def test_cancel_after_submission_completed_wins(store) -> None:
         message_id=f"hu_{job['job_id']}",
         role="user",
         origin="human",
-        content_blocks=[{"type": "text", "text": "同意发布"}],
-        content_text="同意发布",
+        content_blocks=[{"type": "text", "text": "approve release"}],
+        content_text="approve release",
         started_at=now_ts(),
         ended_at=now_ts(),
         job_id=job["job_id"],
@@ -615,11 +639,11 @@ async def test_human_job_records_step_type(store) -> None:
     await materialize_submission(
         store,
         turn_id,
-        text="同意发布",
-        verdict="通过",
+        text="approve release",
+        verdict="approve",
         contract=template["steps"]["gate"]["outputs"][0],
     )
-    assert engine.resolve_human_input(turn_id, {"text": "同意发布", "verdict": "通过"})
+    assert engine.resolve_human_input(turn_id, {"text": "approve release", "verdict": "approve"})
     await asyncio.wait_for(task, timeout=5)
     row = await store.get_turn(turn_id)
     assert row["status"] == "completed"
@@ -641,24 +665,24 @@ async def test_human_wait_records_its_question(store) -> None:
     assert [(r["record_index"], r["record_type"]) for r in records] == [(1, "human_requested")]
     request = records[0]["payload"]
     assert request["phase"] == "choice"
-    assert request["title"] == "等待人工确认"
-    assert request["options"] == ["通过", "驳回"]
+    assert request["title"] == "waiting human confirm"
+    assert request["options"] == ["approve", "reject"]
     # Wrap up: the answer record references the question and carries its phase
     await materialize_submission(
         store,
         turn_id,
-        text="同意发布",
-        verdict="通过",
+        text="approve release",
+        verdict="approve",
         contract=template["steps"]["gate"]["outputs"][0],
     )
-    assert engine.resolve_human_input(turn_id, {"text": "同意发布", "verdict": "通过"})
+    assert engine.resolve_human_input(turn_id, {"text": "approve release", "verdict": "approve"})
     await asyncio.wait_for(task, timeout=5)
     records = await store.list_execution_records(job["job_id"])
     assert [r["record_type"] for r in records] == ["human_requested", "human_answered"]
     answered = records[1]["payload"]
     assert answered["request_record_index"] == 1
     assert answered["phase"] == "choice"
-    assert answered["value"] == "通过"
+    assert answered["value"] == "approve"
     assert answered["source"] == "user"
 
 
@@ -670,7 +694,7 @@ async def test_free_text_wait_records_input_phase(store) -> None:
     await make_turn(store, turn_id)
     template = gate_template(
         entry="note",
-        steps={"note": {"type": "human", "config": "请写明诉求"}},
+        steps={"note": {"type": "human", "config": "please state the request"}},
         transitions=[{"from": "note", "when": {"status": "completed"}, "to": None}],
     )
     task, engine = await run_engine(store, template, turn_id)
@@ -680,12 +704,18 @@ async def test_free_text_wait_records_input_phase(store) -> None:
     assert records[0]["payload"]["phase"] == "input"
     assert records[0]["payload"]["options"] == []
     await materialize_submission(
-        store, turn_id, text="请自动修复登录问题", verdict=None, contract=None
+        store,
+        turn_id,
+        text="please automatic fix login question",
+        verdict=None,
+        contract=None,
     )
-    assert engine.resolve_human_input(turn_id, {"text": "请自动修复登录问题", "verdict": None})
+    assert engine.resolve_human_input(
+        turn_id, {"text": "please automatic fix login question", "verdict": None}
+    )
     await asyncio.wait_for(task, timeout=5)
     records = await store.list_execution_records(job["job_id"])
     answered = records[1]["payload"]
     assert answered["phase"] == "input"
-    assert answered["text"] == "请自动修复登录问题"
+    assert answered["text"] == "please automatic fix login question"
     assert answered["source"] == "user"

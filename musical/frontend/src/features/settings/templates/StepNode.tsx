@@ -2,24 +2,24 @@ import { Icon } from "../../../components/icons";
 import type { StepType } from "./model";
 import styles from "./StepNode.module.css";
 
-// 编排画布的步骤节点（C / Step Node 定稿组件，190 × 79，组件实例不缩放）。
-// 构成：类型图标 + 步骤名 + ENTRY 标记（entry tag）+ 目标行（provider · agent /
-// type: human）+ 徽章行（契约 / 输入 / 产物，最多三类里的实际声明）。
-// 组件库本体不依赖 @xyflow/react：画布侧的节点包装组件负责挂连接点（Handle），
-// 预览与组件截图直接渲染本体。
+
+
+
+
+
 
 interface StepNodeProps {
   name: string;
   stepType: StepType;
-  /** 入口步骤：右上角 ENTRY 标记（模板 entry 指向的步骤）。 */
+
   entry?: boolean;
-  /** 目标行文案：agent = "opencode · clara"，human = "type: human"。 */
+
   target: string;
-  /** 输出契约名（marker）：渲染 "✦ <name>" 徽章。 */
+
   contract?: string | null;
-  /** 额外输入 key：渲染 "in: <key>" 徽章。 */
+
   inputs?: string[];
-  /** 产物写入 key：渲染 "artifact: <key>" 徽章（accent 软底）。 */
+
   artifact?: string | null;
   selected?: boolean;
   invalid?: boolean;

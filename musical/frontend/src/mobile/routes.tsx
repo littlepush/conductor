@@ -12,7 +12,7 @@ export const mobileRoutes = {
   path: "/m",
   element: <MobileShell />,
   children: [
-    // #/m 直开 → 首页；replace 避免多一步后退
+
     { index: true, element: <Navigate to="/m/home" replace /> },
     { path: "home", element: <MobileHomePage /> },
     // Without a session ID, the console opens a blank draft.

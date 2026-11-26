@@ -49,7 +49,7 @@ def workdir(tmp_path: Path) -> Path:
     (root / "sub" / "deep").mkdir(parents=True)
     (root / "sub2").mkdir()
     (root / ".hidden").write_text("hidden\n")
-    (root / "notes.txt").write_text("第一行\n第二行\n第三行\n", encoding="utf-8")
+    (root / "notes.txt").write_text("first line\nsecond line\nthird line\n", encoding="utf-8")
     (root / "sub" / "a.py").write_text("print('hi')\n", encoding="utf-8")
     (root / "sub" / "deep" / "f.txt").write_text("deep\n", encoding="utf-8")
     outside = tmp_path / "outside"
@@ -90,7 +90,7 @@ async def test_list_root(podium_config, workdir) -> None:
         assert by_name["sub"]["size"] is None  # directories report no size
         assert by_name["link_out"]["type"] == "dir"  # type resolved through the symlink
         assert by_name["notes.txt"]["type"] == "file"
-        assert by_name["notes.txt"]["size"] == len("第一行\n第二行\n第三行\n".encode())
+        assert by_name["notes.txt"]["size"] == len(b"first line\nsecond line\nthird line\n")
         assert by_name["notes.txt"]["modified_at"].endswith("Z")
 
 
@@ -259,12 +259,12 @@ async def test_read_content_utf8_and_lines(podium_config, workdir) -> None:
             body = await resp.json()
         assert body["path"] == "notes.txt"
         assert body["name"] == "notes.txt"
-        assert body["size"] == len("第一行\n第二行\n第三行\n".encode())
+        assert body["size"] == len(b"first line\nsecond line\nthird line\n")
         assert body["binary"] is False
         assert body["encoding"] == "utf-8"
         assert body["lines"] == 3
         assert body["truncated"] is False
-        assert body["content"] == "第一行\n第二行\n第三行\n"
+        assert body["content"] == "first line\nsecond line\nthird line\n"
 
 
 @pytest.mark.asyncio
@@ -421,7 +421,7 @@ async def test_tool_call_target_outside_workdir_rejected(podium_config, workdir)
 
 
 # ---------------------------------------------------------------------------
-# GET /api/fs：服务器级目录列举（S1 workdir 补全的数据来源）
+
 # ---------------------------------------------------------------------------
 
 
@@ -452,8 +452,8 @@ async def get_server_fs(pod, params: dict | None = None, **kwargs) -> tuple[int,
 
 @pytest.mark.asyncio
 async def test_server_fs_defaults_to_home(podium_config, tmp_path) -> None:
-    """path 缺省 / 空串：等同 ~（podium 运行用户的家目录）。"""
-    (tmp_path / "home").mkdir()  # podium_config 已把 HOME 指到这里，~ 必须真实存在才能列
+    """Test that server fs defaults to home."""
+    (tmp_path / "home").mkdir()
     home = str(tmp_path / "home")
     async with running_podium(podium_config) as pod:
         for params in (None, {"path": ""}):
@@ -467,11 +467,7 @@ async def test_server_fs_defaults_to_home(podium_config, tmp_path) -> None:
 async def test_server_fs_normalization_matches_workdir(
     podium_config, server_fs_root, tmp_path, monkeypatch
 ) -> None:
-    """归一化口径与会话创建时 workdir 的处理（abspath + expanduser）完全同一套。
-
-    ~ 展开、相对路径（按进程工作目录）、. / .. / 尾斜杠，全部对齐
-    会话创建时对 workdir 的处理（os.path.abspath(os.path.expanduser(workdir))）。
-    """
+    """Test that server fs normalization matches workdir."""
     chdir = tempfile.TemporaryDirectory()
     monkeypatch.chdir(chdir.name)
     (tmp_path / "home").mkdir()
@@ -479,20 +475,19 @@ async def test_server_fs_normalization_matches_workdir(
         (Path(chdir.name) / "relproj").mkdir()
         (Path(chdir.name) / "relproj" / "inner").mkdir()
         async with running_podium(podium_config) as pod:
-            # ~ 展开
             status, body = await get_server_fs(pod, {"path": "~"})
             assert status == 200
             assert body["path"] == str(tmp_path / "home")
             assert body["parent"] == str(tmp_path)
-            # 相对路径按进程工作目录归一化
+
             status, body = await get_server_fs(pod, {"path": "relproj/inner"})
             assert status == 200
             assert body["path"] == str(Path(chdir.name).resolve() / "relproj" / "inner")
-            # . / .. / 尾斜杠
+
             status, body = await get_server_fs(pod, {"path": f"{server_fs_root}/beta/.././"})
             assert status == 200
             assert body["path"] == str(server_fs_root)
-            # 根目录：parent 为 null
+
             status, body = await get_server_fs(pod, {"path": "/"})
             assert status == 200
             assert body["path"] == "/"
@@ -503,7 +498,7 @@ async def test_server_fs_normalization_matches_workdir(
 
 @pytest.mark.asyncio
 async def test_server_fs_dirs_only_sorted(podium_config, server_fs_root) -> None:
-    """只列目录（隐藏目录在内、指向目录的符号链接计为 dir、悬空链接跳过），文件不出现，名称升序。"""
+    """Test that server fs dirs only sorted."""
     async with running_podium(podium_config) as pod:
         status, body = await get_server_fs(pod, {"path": str(server_fs_root)})
     assert status == 200
@@ -521,7 +516,7 @@ async def test_server_fs_dirs_only_sorted(podium_config, server_fs_root) -> None
 
 @pytest.mark.asyncio
 async def test_server_fs_truncated_at_2000(podium_config, tmp_path) -> None:
-    """单层 2000 条截断 + truncated 标记。"""
+    """Test that server fs truncated at 2000."""
     big = tmp_path / "bigdirs"
     big.mkdir()
     for i in range(2003):
@@ -535,17 +530,17 @@ async def test_server_fs_truncated_at_2000(podium_config, tmp_path) -> None:
 
 @pytest.mark.asyncio
 async def test_server_fs_error_mapping(podium_config, tmp_path) -> None:
-    """目标不存在 / 非目录 → 404 not_found；无权限 → 403 forbidden（统一错误形态）。"""
+    """Test that server fs error mapping."""
     async with running_podium(podium_config) as pod:
         status, body = await get_server_fs(pod, {"path": str(tmp_path / "missing")})
         assert status == 404
         assert body["error"]["code"] == "not_found"
         status, body = await get_server_fs(pod, {"path": "~/.."})
-        # ~/.. 归一化到家目录的上一级，仍是目录（能列），换一个明确的非目录目标
+
         status, body = await get_server_fs(pod, {"path": "/etc/hosts"})
         assert status == 404
         assert body["error"]["code"] == "not_found"
-        # 无权限目录：0o000
+
         locked = tmp_path / "locked"
         locked.mkdir()
         locked.chmod(0o000)
@@ -569,14 +564,11 @@ async def test_server_fs_error_mapping(podium_config, tmp_path) -> None:
     ],
 )
 async def test_server_fs_auth_matrix(podium_config, tmp_path, kwargs, expected) -> None:
-    """鉴权走全局中间件：与全部对外 API 同一套（无豁免）。"""
+    """Test that server fs auth matrix."""
     (tmp_path / "home").mkdir()
     async with running_podium(authed_config(podium_config)) as pod:
         status, _ = await get_server_fs(pod, {"path": "~"}, **kwargs)
         assert status == expected
-
-
-# ---------- /api/fs/browse 与 /api/fs/content（按 workdir，不需要会话 id，§13.6） ----------
 
 
 async def get_workdir_fs(pod, workdir: str, path: str | None = None) -> tuple[int, dict]:
@@ -604,16 +596,16 @@ async def get_workdir_content(pod, workdir: str, path: str) -> tuple[int, dict]:
 
 @pytest.mark.asyncio
 async def test_workdir_browse_lists_files_and_dirs(podium_config, workdir) -> None:
-    """按 workdir 列目录：不需要会话 id；目录在前、隐藏文件照常、path/parent 相对 workdir 根。"""
+    """Test that workdir browse lists files and dirs."""
     async with running_podium(podium_config) as pod:
         status, body = await get_workdir_fs(pod, str(workdir))
         assert status == 200
         assert body["path"] == ""
         assert body["parent"] is None
         names = [entry["name"] for entry in body["entries"]]
-        assert names[0] == "link_out"  # 目录在前（指向目录的链接也算目录）
+        assert names[0] == "link_out"
         assert ".hidden" in names and "notes.txt" in names
-        # 子目录按相对路径列出，并带文件条目（size 仅文件有值）
+
         status, body = await get_workdir_fs(pod, str(workdir), "sub")
         assert status == 200
         assert body["path"] == "sub"
@@ -629,11 +621,11 @@ async def test_workdir_browse_lists_files_and_dirs(podium_config, workdir) -> No
 
 @pytest.mark.asyncio
 async def test_workdir_browse_path_normalization(podium_config, workdir) -> None:
-    """workdir 归一化同 /api/fs：~ 展开、相对路径、尾部斜杠都归一。"""
+    """Test that workdir browse path normalization."""
     async with running_podium(podium_config) as pod:
         status, body = await get_workdir_fs(pod, str(workdir) + "/")
         assert status == 200
-        # 尾斜杠被归一掉（abspath），列表照常返回
+
         assert body["path"] == ""
         status, _ = await get_workdir_fs(pod, str(workdir / "no-such-dir"))
         assert status == 404
@@ -641,7 +633,7 @@ async def test_workdir_browse_path_normalization(podium_config, workdir) -> None
 
 @pytest.mark.asyncio
 async def test_workdir_browse_containment(podium_config, workdir) -> None:
-    """路径包含规则同会话级：根外一律 400 path_outside_workdir。"""
+    """Test that workdir browse containment."""
     async with running_podium(podium_config) as pod:
         for target in ("../", "/etc", "link_out"):
             status, body = await get_workdir_fs(pod, str(workdir), target)
@@ -651,7 +643,7 @@ async def test_workdir_browse_containment(podium_config, workdir) -> None:
 
 @pytest.mark.asyncio
 async def test_workdir_browse_missing_workdir_param(podium_config) -> None:
-    """缺 workdir 参数 → 400 bad_request。"""
+    """Test that workdir browse missing workdir param."""
     async with running_podium(podium_config) as pod:
         async with (
             aiohttp.ClientSession() as session,
@@ -664,7 +656,7 @@ async def test_workdir_browse_missing_workdir_param(podium_config) -> None:
 
 @pytest.mark.asyncio
 async def test_workdir_content_read_and_binary(podium_config, workdir) -> None:
-    """按 workdir 读文件：响应形态与会话级 §13.2 一致（编码 / 行数 / binary 判定）。"""
+    """Test that workdir content read and binary."""
     async with running_podium(podium_config) as pod:
         status, body = await get_workdir_content(pod, str(workdir), "notes.txt")
         assert status == 200
@@ -673,13 +665,13 @@ async def test_workdir_content_read_and_binary(podium_config, workdir) -> None:
         assert body["binary"] is False
         assert body["encoding"] == "utf-8"
         assert body["lines"] == 3
-        assert body["content"] == "第一行\n第二行\n第三行\n"
-        # 二进制文件：content 为 null
+        assert body["content"] == "first line\nsecond line\nthird line\n"
+
         (workdir / "blob.bin").write_bytes(b"\x00\x01\x02")
         status, body = await get_workdir_content(pod, str(workdir), "blob.bin")
         assert status == 200
         assert body["binary"] is True and body["content"] is None
-        # 根外路径与不存在路径
+
         status, body = await get_workdir_content(pod, str(workdir), "../outside/secret.txt")
         assert status == 400
         assert body["error"]["code"] == "path_outside_workdir"
@@ -687,9 +679,6 @@ async def test_workdir_content_read_and_binary(podium_config, workdir) -> None:
         assert status == 404
 
 
-# ---------- /fs/raw 与 /api/fs/raw（图片原始字节，§13.7） ----------
-
-# 1x1 透明 PNG（8 字节签名 + IHDR/IDAT/IEND 完整结构，不是随便拼的假字节）
 PNG_BYTES = bytes.fromhex(
     "89504e470d0a1a0a0000000d494844520000000100000001080600000"
     "01f15c4890000000d4944415478da63fcffff3f0300050201f3473a1e"
@@ -699,7 +688,7 @@ PNG_BYTES = bytes.fromhex(
 
 @pytest.mark.asyncio
 async def test_session_raw_serves_image_bytes(podium_config, workdir) -> None:
-    """会话级 raw：png 字节原样返回，Content-Type 按白名单映射。"""
+    """Test that session raw serves image bytes."""
     (workdir / "sub" / "shot.png").write_bytes(PNG_BYTES)
     async with running_podium(podium_config) as pod:
         sid = await make_fs_session(pod, workdir)
@@ -712,7 +701,7 @@ async def test_session_raw_serves_image_bytes(podium_config, workdir) -> None:
             assert resp.status == 200
             assert resp.headers["Content-Type"].startswith("image/png")
             assert await resp.read() == PNG_BYTES
-        # 响应带 CSP：图片被直接当文档打开时禁止脚本（SVG 直接打开的场景）
+
         async with (
             aiohttp.ClientSession() as session,
             session.get(
@@ -725,7 +714,7 @@ async def test_session_raw_serves_image_bytes(podium_config, workdir) -> None:
 
 @pytest.mark.asyncio
 async def test_session_raw_image_extension_matrix(podium_config, workdir) -> None:
-    """扩展名白名单逐个放行且 MIME 正确；大小写不敏感。"""
+    """Test that session raw image extension matrix."""
     cases = {
         "a.png": "image/png",
         "b.JPG": "image/jpeg",
@@ -752,11 +741,10 @@ async def test_session_raw_image_extension_matrix(podium_config, workdir) -> Non
 
 @pytest.mark.asyncio
 async def test_session_raw_rejects_non_image(podium_config, workdir) -> None:
-    """非图片扩展名 → 400 bad_request（raw 只服务图片，文本仍走 content）。"""
+    """Test that session raw rejects non image."""
     async with running_podium(podium_config) as pod:
         sid = await make_fs_session(pod, workdir)
         async with aiohttp.ClientSession() as session:
-            # 只用真实存在的非图片文件：存在性检查先于扩展名检查（不存在的路径是 404）
             for name in ("notes.txt", "sub/a.py"):
                 async with session.get(
                     f"{pod.base_url}/api/sessions/{sid}/fs/raw", params={"path": name}
@@ -767,18 +755,17 @@ async def test_session_raw_rejects_non_image(podium_config, workdir) -> None:
 
 @pytest.mark.asyncio
 async def test_session_raw_containment_and_errors(podium_config, workdir) -> None:
-    """raw 端点复用同一套路径包含与错误映射（400 根外 / 404 缺失与目录）。"""
+    """Test that session raw containment and errors."""
     async with running_podium(podium_config) as pod:
         sid = await make_fs_session(pod, workdir)
         async with aiohttp.ClientSession() as session:
-            # 根外：../ 穿越与根内符号链接跳出
             for bad in ("../outside/secret.txt", "link_out/secret.txt", "/etc/hosts"):
                 async with session.get(
                     f"{pod.base_url}/api/sessions/{sid}/fs/raw", params={"path": bad}
                 ) as resp:
                     assert resp.status == 400, bad
                     assert (await resp.json())["error"]["code"] == "path_outside_workdir"
-            # 404：路径不存在 / 目标是目录 / 会话不存在
+
             for params, url in (
                 ({"path": "no-such.png"}, f"{pod.base_url}/api/sessions/{sid}/fs/raw"),
                 ({"path": "sub"}, f"{pod.base_url}/api/sessions/{sid}/fs/raw"),
@@ -791,7 +778,7 @@ async def test_session_raw_containment_and_errors(podium_config, workdir) -> Non
 
 @pytest.mark.asyncio
 async def test_workdir_raw_serves_image_bytes(podium_config, workdir) -> None:
-    """workdir 级 raw（§13.6 同伴端点）：不需要会话 id；缺 workdir 参数 400。"""
+    """Test that workdir raw serves image bytes."""
     (workdir / "pic.png").write_bytes(PNG_BYTES)
     async with running_podium(podium_config) as pod:
         async with (
@@ -804,7 +791,7 @@ async def test_workdir_raw_serves_image_bytes(podium_config, workdir) -> None:
             assert resp.status == 200
             assert resp.headers["Content-Type"].startswith("image/png")
             assert await resp.read() == PNG_BYTES
-        # 与会话级同一套约束：非图片 400 / 根外 400 / 缺 workdir 400
+
         async with aiohttp.ClientSession() as session:
             async with session.get(
                 f"{pod.base_url}/api/fs/raw",

@@ -1,39 +1,5 @@
 #!/usr/bin/env python3
-"""脚本化假 zcode app-server：按脚本应答与推事件，供 baton 测试与本地排障使用。
-
- speaks zcode 私有方言（无 jsonrpc 字段的行分隔 JSON），与真实
- `zcode.cjs app-server --stdio` 的可观察行为对齐：
-
-用法：
-    python3 zcode_app.py --script <scenario.jsonl>
-
-脚本格式（JSONL，每行一个 op 对象）：
-    {"op":"settings", "settings":{...}}          create / read 应答附带 settings（metadata 与档位值域用）
-    {"op":"read_title", "title":"...", "titleSource":"generated"}
-                                                 session/read 应答附带 session.title / titleSource（resume 兜底标题用）
-    {"op":"reject", "method":"session/setMode", "code":-32602, "message":"..."}
-                                                 对指定方法回错误应答
-    {"op":"marker", "filename":"m.txt"}          把收到的关键动作追加写进该文件（断言用）
-    {"op":"cwd_marker", "filename":"w.txt"}      create/resume 时把 workspacePath 写进当前目录文件
-    {"op":"events", "events":[...]}              session/send 被接受后按序推送的 session/event 帧
-    {"op":"wait_cancel", "events":[...]}         挂起等 session/stop，收到后推送这些事件
-    {"op":"server_request", "method":"...", "params":{...}, "capture":"...",
-     "concurrent_events":[...]}                   send 期间反向发一个请求，等应答；capture
-                                                 给定时把「方法 + 载荷 + 应答」写进该文件；
-                                                 concurrent_events 给定时在发出请求后、
-                                                 等应答前先推这些事件（演练 baton 对挂起
-                                                 中请求的旁路处理，如自行结束识别）
-    {"op":"raw", "line":"..."}                   原样输出一行（坏 JSON 恶意样本）
-    {"op":"crash"}                               模拟进程崩溃（立即退出码 1）
-
-行为：session/create 发 sess_fake_N（mode 参数记录进 marker）；session/resume
-按来参 id 接受；session/subscribe 应答 {eventSeq:0}；provider/updateAccountConfig
-应答 {receivedRevision, providerCount, status: "received"} 并记 marker
-accountConfig:<revision>:<供应商数>；session/send 先应答
-{accepted:true} 再按脚本推事件（对齐真实时序：接受确认先于事件流）；
-session/stop 使在途 send 以 turn.completed(resultType=cancelled) 收尾
-（wait_cancel 存在时以脚本事件替代）。
-"""
+"""Zcode app module."""
 
 from __future__ import annotations
 
@@ -46,7 +12,7 @@ import time
 
 
 class FakeZcodeApp:
-    """假 app-server 主体：顺序处理方言消息，脚本驱动事件推送与退出。"""
+    """Fake Zcode App."""
 
     def __init__(self, ops: list[dict]) -> None:
         self._settings = next((o.get("settings") for o in ops if o.get("op") == "settings"), None)
@@ -69,7 +35,7 @@ class FakeZcodeApp:
         self._event_seq = 0
 
     def run(self) -> None:
-        """主循环：逐行读 stdin，分发请求与通知。"""
+        """Run."""
         for raw_line in sys.stdin:
             raw_line = raw_line.strip()
             if not raw_line:
@@ -77,12 +43,10 @@ class FakeZcodeApp:
             try:
                 message = json.loads(raw_line)
             except json.JSONDecodeError:
-                continue  # 客户端发来的坏行：忽略
+                continue
             if not isinstance(message, dict):
                 continue
             self._dispatch(message)
-
-    # ---- 分发 ----
 
     def _dispatch(self, message: dict) -> None:
         method = message.get("method")
@@ -116,7 +80,6 @@ class FakeZcodeApp:
         elif method == "session/read":
             result: dict = {"projection": {"status": "idle"}, "settings": {}}
             if isinstance(self._read_title, dict):
-                # 真实后端 read 应答带 session 对象（title / titleSource）
                 result["session"] = {
                     "sessionId": params.get("sessionId", ""),
                     "title": self._read_title.get("title", ""),
@@ -141,8 +104,6 @@ class FakeZcodeApp:
             self._record(f"setModel:{model.get('providerId')}\\{model.get('modelId')}:{level}")
             self._respond(request_id, {})
         elif method == "provider/updateAccountConfig":
-            # 账号快照推送（Issue #38）：按收到即确认的形态应答；先于 create
-            # 收到时 marker 里 accountConfig 行在 create 行之前（顺序断言用）
             providers = params.get("providers") or {}
             self._record(f"accountConfig:{params.get('revision')}:{len(providers)}")
             self._respond(
@@ -154,10 +115,9 @@ class FakeZcodeApp:
                 },
             )
         elif method == "session/send":
-            # 接受确认先于事件流（对齐真实时序）；随后在主线程推送脚本事件
             self._record(f"send:{params.get('content')}")
             self._respond(request_id, {"accepted": True})
-            # 反向请求按脚本顺序逐条发起（多条时可演练重试 / 回退路径）
+
             for server_request_op in self._server_requests:
                 self._issue_server_request(server_request_op)
             for line in self._raw_lines:
@@ -165,24 +125,16 @@ class FakeZcodeApp:
                 sys.stdout.flush()
             self._run_send_events()
             if self._crash:
-                sys.stderr.write("fake-zcode 按脚本崩溃（os._exit(1)）\n")
+                sys.stderr.write("fake-zcode glade sage reed river (os._exit(1))\n")
                 sys.stderr.flush()
                 os._exit(1)
         elif method == "session/stop":
-            self._stopped = True  # 通知：使在途 send 收尾（wait_cancel 时推脚本事件）
+            self._stopped = True
         else:
-            self._respond_error(request_id, -32601, f"fake-zcode 不支持 {method}")
-
-    # ---- 动作 ----
+            self._respond_error(request_id, -32601, f"fake-zcode unsupported {method}")
 
     def _issue_server_request(self, op: dict) -> None:
-        """发起反向请求（agent → 客户端），等应答并按需记录抓包。
-
-        反向请求的 id 用 900 段（与客户端请求的 id 空间不冲突）。
-        concurrent_events 给定时在等应答前先推这些事件——模拟真实后端在
-        请求挂起期间继续推事件流的形态（如旧版 zcode 的提问被内置计时器
-        自动作答后，工具调用以终态收尾，协议文档 §7.1.5 轮次中途形态）。
-        """
+        """Issue server request."""
         method = str(op.get("method", ""))
         params = op.get("params") or {}
         self._emit({"id": 900, "method": method, "params": params})
@@ -198,14 +150,14 @@ class FakeZcodeApp:
             f.write(json.dumps(record, ensure_ascii=False) + "\n")
 
     def _await_response(self, request_id: int, timeout: float) -> dict | None:
-        """等指定 id 的应答；超时返回 None（其余帧丢弃）。"""
+        """Await response."""
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             line = self._poll_line(0.05)
             if line is None:
                 continue
             if line == "":
-                return None  # stdin EOF：父进程管道已关
+                return None
             try:
                 message = json.loads(line)
             except json.JSONDecodeError:
@@ -215,7 +167,7 @@ class FakeZcodeApp:
         return None
 
     def _run_send_events(self) -> None:
-        """按脚本推送 session/event；wait_cancel 场景挂起等 session/stop。"""
+        """Run send events."""
         session_id = f"sess_fake_{self._session_seq}"
         events = self._send_events or []
         if self._wait_cancel:
@@ -223,7 +175,7 @@ class FakeZcodeApp:
                 line = self._poll_line(0.01)
                 if line is None:
                     continue
-                if line == "":  # stdin EOF：父进程管道已关，挂起无意义
+                if line == "":
                     return
                 self._try_dispatch_line(line)
             events = self._cancel_events
@@ -250,7 +202,7 @@ class FakeZcodeApp:
             f.write(str(workspace.get("workspacePath", "")))
 
     def _record(self, line: str) -> None:
-        """把关键动作追加写进标记文件（测试断言用，无脚本时忽略）。"""
+        """Record."""
         if not self._marker:
             return
         with open(os.path.join(os.getcwd(), str(self._marker)), "a", encoding="utf-8") as f:
@@ -265,8 +217,6 @@ class FakeZcodeApp:
     def _emit(self, message: object) -> None:
         sys.stdout.write(json.dumps(message, ensure_ascii=False) + "\n")
         sys.stdout.flush()
-
-    # ---- 输入轮询（wait_cancel 期间非阻塞读 stop 通知） ----
 
     def _poll_line(self, timeout: float) -> str | None:
         ready, _, _ = select.select([sys.stdin], [], [], timeout)
@@ -284,9 +234,13 @@ class FakeZcodeApp:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="脚本化假 zcode app-server")
-    parser.add_argument("--script", required=True, help="脚本 JSONL 文件路径")
-    parser.add_argument("--pidfile", default=None, help="启动即写入自身 pid（演练断言用）")
+    parser = argparse.ArgumentParser(description="scripted mock zcode app-server")
+    parser.add_argument("--script", required=True, help="script JSONL file path")
+    parser.add_argument(
+        "--pidfile",
+        default=None,
+        help="pine elm bay dawn write itself pid( dry run assertion use )",
+    )
     parser.add_argument("_ignore", nargs="*", help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.pidfile:

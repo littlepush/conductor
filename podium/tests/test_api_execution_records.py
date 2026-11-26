@@ -241,7 +241,7 @@ async def test_jobs_list_carries_execution_fields(podium_config, monkeypatch) ->
     template = {
         "name": "t",
         "entry": "gate",
-        "steps": {"gate": {"type": "human", "config": "确认"}, "run": {"provider": "fake"}},
+        "steps": {"gate": {"type": "human", "config": "confirm"}, "run": {"provider": "fake"}},
     }
     async with running_podium(podium_config) as pod:
         session_id = await make_session(pod.store)
@@ -259,9 +259,9 @@ async def test_jobs_list_carries_execution_fields(podium_config, monkeypatch) ->
             prompt_json="(human confirmation step: waiting for a human to submit via the human-input endpoint)",
             waiting_request={
                 "kind": "verdict",
-                "title": "确认",
+                "title": "confirm",
                 "description": "",
-                "options": ["通过"],
+                "options": ["approve"],
             },
         )
         await make_job(

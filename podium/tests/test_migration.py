@@ -167,7 +167,7 @@ async def _make_v1_db(path: Path) -> dict[str, list[tuple]]:
         await conn.executescript(_V1_SCHEMA)
         await conn.execute("INSERT INTO meta(key, value) VALUES ('schema_version', '1')")
         await conn.execute(
-            "INSERT INTO sessions VALUES ('cs_a', '会话A', 'fake', '/w', 't1', 't1')"
+            "INSERT INTO sessions VALUES ('cs_a', 'sessionA', 'fake', '/w', 't1', 't1')"
         )
         await conn.executemany(
             "INSERT INTO bindings VALUES (?, ?, ?, ?)",
@@ -225,7 +225,7 @@ async def _make_v1_db(path: Path) -> dict[str, list[tuple]]:
         await conn.execute(
             "INSERT INTO messages(turn_id, session_id, message_id, role, origin,"
             " content_json, content_text, started_at)"
-            " VALUES ('tn_1', 'cs_a', 'm1', 'user', 'podium', '[]', '你好', 't1')"
+            " VALUES ('tn_1', 'cs_a', 'm1', 'user', 'podium', '[]', 'hello', 't1')"
         )
         await conn.execute(
             "INSERT INTO events(event_id, turn_id, session_id, event, ts, payload_json)"
@@ -346,7 +346,7 @@ async def _make_v6_db(path: Path) -> None:
         await conn.execute("INSERT INTO meta(key, value) VALUES ('schema_version', '6')")
         await conn.execute(
             "INSERT INTO sessions(session_id, title, default_provider, default_workdir,"
-            " created_at, updated_at) VALUES ('cs_v6', '会话', 'fake', '/w', 't1', 't1')"
+            " created_at, updated_at) VALUES ('cs_v6', 'session', 'fake', '/w', 't1', 't1')"
         )
         await conn.execute(
             "INSERT INTO turns(turn_id, session_id, provider, workdir, prompt_json,"
@@ -508,7 +508,7 @@ async def _make_v7_db(path: Path) -> None:
         await conn.execute("INSERT INTO meta(key, value) VALUES ('schema_version', '7')")
         await conn.execute(
             "INSERT INTO sessions(session_id, title, default_provider, default_workdir,"
-            " created_at, updated_at) VALUES ('cs_v7', '会话', 'fake', '/w', 't1', 't1')"
+            " created_at, updated_at) VALUES ('cs_v7', 'session', 'fake', '/w', 't1', 't1')"
         )
         await conn.execute(
             "INSERT INTO turns(turn_id, session_id, provider, workdir, prompt_json,"
@@ -534,8 +534,7 @@ async def _make_v7_db(path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_v8_migration_drops_tool_calls_and_backfills_step(tmp_path: Path) -> None:
-    """v8 -> v9 (2026-11-03 事件模型定稿)：events.step_id 加入并按 job 回填，
-    tool_calls 表删除（事件是原子记录，重复投影不保留），二次启动幂等。"""
+    """Test that v8 migration drops tool calls and backfills step."""
     path = tmp_path / "v7.db"
     await _make_v7_db(path)
     db = Database(path)
@@ -543,16 +542,16 @@ async def test_v8_migration_drops_tool_calls_and_backfills_step(tmp_path: Path) 
     await db.init_schema()
     conn = db.connection
     assert await read_schema_version(path) == SCHEMA_VERSION
-    # events.step_id 加入且按 job 归属回填
+
     assert "step_id" in await _columns(conn, "events")
     async with conn.execute("SELECT step_id FROM events WHERE event_id = 'ev_v7'") as cursor:
         assert (await cursor.fetchone())[0] == "_main"
-    # tool_calls 表删除（连 v7 库里带数据的行一起消失）
+
     async with conn.execute(
         "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'tool_calls'"
     ) as cursor:
         assert await cursor.fetchone() is None
-    # 其余既有数据不动
+
     async with conn.execute("SELECT COUNT(*) FROM turns") as cursor:
         assert (await cursor.fetchone())[0] == 1
     # Idempotent: a second init_schema changes nothing
@@ -817,7 +816,7 @@ async def test_v3_migration_adds_three_columns(tmp_path: Path) -> None:
     await conn.execute(
         "UPDATE jobs SET wait_kind = 'agent_question', waiting_request_json = ?"
         " WHERE job_id = 'jb_v3'",
-        ('{"kind":"question","title":"要继续吗"}',),
+        ('{"kind":"question","title":"need continue moss brook orchid oak"}',),
     )
     await conn.execute("UPDATE turns SET resumed_from = 'tn_prev' WHERE turn_id = 'tn_v3'")
     await conn.commit()
@@ -826,7 +825,7 @@ async def test_v3_migration_adds_three_columns(tmp_path: Path) -> None:
     ) as cursor:
         assert await cursor.fetchone() == (
             "agent_question",
-            '{"kind":"question","title":"要继续吗"}',
+            '{"kind":"question","title":"need continue moss brook orchid oak"}',
         )
     async with conn.execute("SELECT resumed_from FROM turns WHERE turn_id = 'tn_v3'") as cursor:
         assert (await cursor.fetchone())[0] == "tn_prev"
@@ -1013,7 +1012,7 @@ async def test_v23_migration_adds_step_type_and_execution_records(tmp_path: Path
 
 @pytest.mark.asyncio
 async def test_v16_to_v17_adds_consume_columns(tmp_path: Path) -> None:
-    """v16 -> v17: artifacts 补 consume / consumed_wave / consumed_at 三列、jobs 补 inputs_json；存量行数据保留、消费标记为空（按 always 行为）。"""
+    """Test that v16 to v17 adds consume columns."""
     path = tmp_path / "v16.db"
     import aiosqlite
 
@@ -1037,7 +1036,7 @@ async def test_v16_to_v17_adds_consume_columns(tmp_path: Path) -> None:
             );
             INSERT INTO artifacts(turn_id, session_id, name, job_id, formatted,
                 update_mode, content, created_at)
-                VALUES ('t1', 's1', 'plan', 'j1', 0, 'overwrite', '旧数据', '2026-01-01T00:00:00Z');
+                VALUES ('t1', 's1', 'plan', 'j1', 0, 'overwrite', 'old data', '2026-01-01T00:00:00Z');
             CREATE TABLE jobs (
                 job_id TEXT PRIMARY KEY, turn_id TEXT NOT NULL, session_id TEXT NOT NULL,
                 kind TEXT NOT NULL DEFAULT 'step', step_id TEXT NOT NULL,
@@ -1063,11 +1062,11 @@ async def test_v16_to_v17_adds_consume_columns(tmp_path: Path) -> None:
         "SELECT content, consume, consumed_cohort, version FROM artifacts WHERE name = 'plan'"
     ) as cursor:
         content, consume, consumed_cohort, version = await cursor.fetchone()
-    assert content == "旧数据"
+    assert content == "old data"
     assert consume == "always"
     assert consumed_cohort is None
     assert version
-    # 幂等：再次 init_schema 不报错、版本不变
+
     await db.init_schema()
     assert await read_schema_version(path) == SCHEMA_VERSION
     await db.close()

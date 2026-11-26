@@ -1,6 +1,6 @@
-/* S2 消息时间线容器：turn 组（折叠行 + 平铺条目）；QUEUED 区与 Human Banner
-   在 .bottomDock 固定条（视口外）。
-   条目间距 10（S2 PNG 扫描：卡间 ~20 物理 px）；滚动视口浮动覆盖式。 */
+
+
+
 
 .timeline {
   flex: 1;
@@ -15,8 +15,8 @@
   background: var(--bg-base);
 }
 
-/* 消息视口 + 回到底部浮动按钮的容器：相对定位让按钮绝对定位于视口右下、
-   浮在内容之上（design-spec 浮层规范：不挤压布局）。 */
+
+
 .timelineWrap {
   flex: 1;
   min-height: 0;
@@ -25,11 +25,11 @@
   flex-direction: column;
 }
 
-/* 回到底部浮动按钮（designs/web/components.md「C / Scroll To Bottom Button」）：
-   32 圆底 bg-elevated + radius-pill + arrow-down，右 16 / 下 16 贴视口右下；
-   显隐 = 距底 ≥40px 显示、回到底部隐藏，150ms opacity 淡入淡出（同滚动条
-   淡入淡出口径）；常驻挂载按 class 切换（条件渲染做不出淡出），pointer-events
-   随隐藏关闭防止透明按钮挡住点击。 */
+
+
+
+
+
 .scrollToBottom {
   position: absolute;
   right: 16px;
@@ -60,10 +60,10 @@
   pointer-events: none;
 }
 
-/* 固定条：QUEUED 区 + Human Banner 定在时间线视口与输入区之间，不随消息滚动
-   （S2 定稿图：排队区固定在输入区上方、自成独立队列；2026-11-03 用户反馈：
-   此前在滚动内容列内会随消息流滚走）。几何与 contentCol 同宽（800 居中 +
-   16 内边距）；底部 2px 与输入区自身 14px 上内边距合成原间距 16px。 */
+
+
+
+
 .bottomDock {
   width: 100%;
   max-width: 800px;
@@ -87,12 +87,12 @@
   display: flex;
   flex-direction: column;
   gap: 10px;
-  /* 右栏点击定位的落点呼吸位：turn 组顶部对齐（scrollIntoView block:"start"）
-     时视口顶部留 8px，不顶死（设计方案 §4.2） */
+
+
   scroll-margin-top: 8px;
 }
 
-/* 折叠行 / 展开行头（S2.5：TURN #n · status · jobs 数 · duration · prompt_summary） */
+
 .turnHeader {
   display: flex;
   align-items: center;
@@ -109,7 +109,7 @@
   user-select: none;
 }
 
-/* 选中 turn 组头（设计稿 S2.5：accent-soft 底 + accent 左边线 + TURN #n accent 字） */
+
 .turnHeaderSelected {
   background: var(--accent-soft);
   box-shadow: inset 2px 0 0 var(--accent);

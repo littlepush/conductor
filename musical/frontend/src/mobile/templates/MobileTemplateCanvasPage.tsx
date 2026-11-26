@@ -55,7 +55,7 @@ export function MobileTemplateCanvasPage() {
   const serverId = searchParams.get("server") ?? activeServerId;
   const server = servers.find((item) => item.id === serverId) ?? null;
 
-  // fixture 态（?fixture=s3-3）：canvas 数据注入，不发请求
+
   const fx = useFixture<TemplateCanvasFixture>();
   const fixtureCanvas = fx.kind === "on" ? (fx.data.canvas ?? null) : null;
 
@@ -89,8 +89,8 @@ export function MobileTemplateCanvasPage() {
   const [zoom, setZoom] = useState(1);
   const pinchRef = useRef<{ startDist: number; startZoom: number } | null>(null);
 
-  // 校验数据源是 podium（模板校验单点化，与 web 编辑器同一 hook）：errors 阻止
-  // 保存；warnings 只提示；校验服务不可达时不锁死保存，由保存接口最终拒收。
+
+
   // Offline visual test data must not contact the validation endpoint.
   const draftBody = useMemo(() => (draft ? serializeTemplateDraft(draft) : null), [draft]);
   const validation = useTemplateValidation(server, draftBody, fixtureCanvas === null);
@@ -122,7 +122,7 @@ export function MobileTemplateCanvasPage() {
   const saveNow = () => {
     if (!server || !name || !draft) return;
     void (async () => {
-      // 与 web 编辑器一致：结果过期（草稿在校验返回后又有变化）时先同步补校验
+
       let current = report;
       if (reportBody !== serializedBody) {
         current = await validation.refresh();
@@ -207,8 +207,8 @@ export function MobileTemplateCanvasPage() {
             }
             const outs = step.routing.map((branch) => ({ branch }));
             const isEntry = draft.entry === stepId;
-            // 节点执行者行（与画布节点同口径）：providers 列表显示第一家与
-            // 候选总数 ×N，单候选旧格式与 human 步骤维持原样
+
+
             const execLine = stepTargetLine(step);
             return (
               <div key={stepId}>
@@ -341,7 +341,7 @@ export function MobileTemplateCanvasPage() {
   );
 }
 
-/** 拓扑排序：entry 起 BFS 层序；未被任何分支指向且非 entry 的节点（孤立）按声明序补尾部 */
+
 function topoOrder(draft: TemplateDraft): string[] {
   const ids = draft.steps.map((s) => s.id);
   const outgoing = new Map<string, string[]>();
@@ -377,7 +377,7 @@ function branchTargets(branch: BranchDraft): string[] {
   return branch.to.kind === "steps" ? branch.to.ids : [];
 }
 
-/** 规则胶囊（v4）：标签 = 规则边标签（原子自带条目名），目标 = 相邻名 / ↓n / ✓ END */
+
 function EdgePill({ stepId, branch, ordered, onClick }: { stepId: string; branch: BranchDraft; ordered: string[]; onClick: () => void }) {
   const label = branchEdgeLabel(branch).replace("always", "✓");
   const fromIndex = ordered.indexOf(stepId);

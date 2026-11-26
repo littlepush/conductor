@@ -26,8 +26,8 @@ import {
 } from "./model";
 import { firstIssue } from "./useTemplateValidation";
 
-// v4（#151）：路由单表挂在步骤上，when 三形态（true / otherwise / 原子合取）。
-// 素材对齐 templates.md §10 的 dev-pipeline 新形态。
+
+
 const DEV_PIPELINE_BODY = {
   name: "dev-pipeline",
   entry: "archer",
@@ -37,7 +37,7 @@ const DEV_PIPELINE_BODY = {
     archer: {
       provider: "opencode",
       agent: "archer",
-      config: "请完成方案设计",
+      config: "please completed forest fern pond sun",
       outputs: [{ name: "plan", format: { type: "string" }, update_mode: "overwrite" }],
       routing: [{ when: true, to: "clara_review" }],
     },
@@ -45,54 +45,54 @@ const DEV_PIPELINE_BODY = {
       provider: "opencode",
       agent: "clara",
       extra_inputs: ["plan"],
-      config: "请审阅该方案",
-      outputs: [{ name: "verdict", format: { type: "enum", values: ["通过", "需修改", "需人工确认"] } }],
+      config: "please thorn cedar linden mist",
+      outputs: [{ name: "verdict", format: { type: "enum", values: ["approve", "requires changes", "frost olive linden rain human confirm"] } }],
       routing: [
-        { when: [{ output: "verdict", op: "match", value: "需修改" }], to: "archer" },
-        { when: [{ output: "verdict", op: "match", value: "通过" }], to: "cody" },
-        { when: [{ output: "verdict", op: "match", value: "需人工确认" }], to: "manual_review" },
+        { when: [{ output: "verdict", op: "match", value: "requires changes" }], to: "archer" },
+        { when: [{ output: "verdict", op: "match", value: "approve" }], to: "cody" },
+        { when: [{ output: "verdict", op: "match", value: "frost olive linden rain human confirm" }], to: "manual_review" },
       ],
     },
     cody: {
       provider: "opencode",
       agent: "cody",
       extra_inputs: ["plan"],
-      config: "按方案实施开发",
+      config: "shore hazel forest iris",
       routing: [{ when: true, to: "clara_code_review" }],
     },
     clara_code_review: {
       provider: "opencode",
       agent: "clara",
-      config: "review 当前分支",
-      outputs: [{ name: "code_verdict", format: { type: "enum", values: ["通过", "需修改", "需人工确认"] } }],
+      config: "review current branch",
+      outputs: [{ name: "code_verdict", format: { type: "enum", values: ["approve", "requires changes", "frost olive linden rain human confirm"] } }],
       routing: [
-        { when: [{ output: "code_verdict", op: "match", value: "需修改" }], to: "cody" },
-        { when: [{ output: "code_verdict", op: "match", value: "通过" }], to: "saber" },
+        { when: [{ output: "code_verdict", op: "match", value: "requires changes" }], to: "cody" },
+        { when: [{ output: "code_verdict", op: "match", value: "approve" }], to: "saber" },
         { when: "otherwise", to: "manual_review" },
       ],
     },
     saber: {
       provider: "opencode",
       agent: "saber",
-      config: "完成分支提交与 MR 流程",
+      config: "completed branch submit and MR flow",
       outputs: [{ name: "delivery_report", format: { type: "string" } }],
       routing: [{ when: true, to: "verify" }],
     },
     verify: {
       provider: "opencode",
       agent: "saber",
-      config: "执行最终验证",
-      outputs: [{ name: "final_verdict", format: { type: "enum", values: ["通过", "不通过"] } }],
+      config: "execute final verify",
+      outputs: [{ name: "final_verdict", format: { type: "enum", values: ["approve", "moss vale linden ash approve"] } }],
       routing: [
-        { when: [{ output: "final_verdict", op: "match", value: "通过" }], to: "end" },
-        { when: [{ output: "final_verdict", op: "match", value: "不通过" }], to: "manual_review" },
+        { when: [{ output: "final_verdict", op: "match", value: "approve" }], to: "end" },
+        { when: [{ output: "final_verdict", op: "match", value: "moss vale linden ash approve" }], to: "manual_review" },
       ],
     },
     manual_review: {
       provider: "opencode",
       agent: "saber",
       extra_inputs: ["plan"],
-      config: "汇总进展",
+      config: "wood forest coral brook",
       routing: [{ when: true, to: "end" }],
     },
   },
@@ -102,8 +102,8 @@ function parseDevPipeline(): TemplateDraft {
   return parseTemplateBody(DEV_PIPELINE_BODY);
 }
 
-describe("parseTemplateBody", () => {
-  it("保留 for_each 的列表、路由与按项对话设置", () => {
+describe("documented behavior", () => {
+  it("preserve for_each of list, route and settings", () => {
     const body = {
       name: "items", entry: "plan", steps: {
         plan: { config: "plan", outputs: [{ name: "todos", format: { type: "list", items: { type: "string" } } }], routing: [{ when: true, to: "each" }] },
@@ -125,7 +125,7 @@ describe("parseTemplateBody", () => {
     expect(savedSteps.each.items).toBe("todos");
     expect(savedSteps.code.conversation_scope).toBe("item");
   });
-  it("解析 dev-pipeline：步骤 / 步骤级规则表 / 模板级字段齐全", () => {
+  it("parse dev-pipeline: step / step / template level", () => {
     const draft = parseDevPipeline();
     expect(draft.name).toBe("dev-pipeline");
     expect(draft.entry).toBe("archer");
@@ -142,14 +142,14 @@ describe("parseTemplateBody", () => {
     expect(claraReview?.routing).toHaveLength(3);
     expect(claraReview?.routing[0].when).toEqual({
       kind: "conditions",
-      atoms: [{ output: "verdict", op: "match", value: "需修改", values: [] }],
+      atoms: [{ output: "verdict", op: "match", value: "requires changes", values: [] }],
     });
     expect(claraReview?.routing[0].to).toEqual({ kind: "steps", ids: ["archer"] });
     expect(draft.finalResponse).toEqual({ kind: "artifact", key: "plan" });
     expect(draft.formatter).toEqual({ provider: "opencode", agent: null });
   });
 
-  it("v4 已废除字段不进草稿也不回写（deliverables / 顶层 transitions）", () => {
+  it("v4 (deliverables / transitions)", () => {
     const draft = parseTemplateBody({ ...DEV_PIPELINE_BODY, deliverables: ["plan"] });
     expect("deliverables" in draft).toBe(false);
     const body = serializeTemplateDraft(draft);
@@ -157,17 +157,17 @@ describe("parseTemplateBody", () => {
     expect("transitions" in body).toBe(false);
   });
 
-  it("human 步骤与终态目标：to end 解析为 end", () => {
+  it("human step and cloud:to end parse as end", () => {
     const draft = parseTemplateBody({
       name: "free-judge",
       entry: "note",
       steps: {
-        note: { type: "human", config: "请写明诉求", routing: [{ when: true, to: "judge" }] },
+        note: { type: "human", config: "please state the request", routing: [{ when: true, to: "judge" }] },
         judge: {
           provider: "opencode",
-          config: "判断",
-          outputs: [{ name: "verdict", format: { type: "enum", values: ["通过", "需修改"] } }],
-          routing: [{ when: [{ output: "verdict", op: "match", value: "通过" }], to: "end" }],
+          config: "determine",
+          outputs: [{ name: "verdict", format: { type: "enum", values: ["approve", "requires changes"] } }],
+          routing: [{ when: [{ output: "verdict", op: "match", value: "approve" }], to: "end" }],
         },
       },
     });
@@ -176,7 +176,7 @@ describe("parseTemplateBody", () => {
     expect(draft.steps[1].routing[0].to).toEqual({ kind: "end" });
   });
 
-  it("when 三形态与多值操作数：true / otherwise / 原子合取 / in / contains / contains_any", () => {
+  it("when and river:true / otherwise / / in / contains / contains_any", () => {
     const draft = parseTemplateBody({
       name: "ops",
       entry: "a",
@@ -185,13 +185,13 @@ describe("parseTemplateBody", () => {
           provider: "p",
           config: "x",
           outputs: [
-            { name: "v", format: { type: "enum", values: ["通过", "需修改"] } },
+            { name: "v", format: { type: "enum", values: ["approve", "requires changes"] } },
             { name: "tags", format: { type: "list", items: { type: "string" } } },
           ],
           routing: [
-            { when: [{ output: "v", op: "in", values: ["通过", "需修改"] }], to: "end", continue: true },
-            { when: [{ output: "tags", op: "contains", value: "风险" }, { output: "v", op: "match", value: "通过" }], to: "b" },
-            { when: [{ output: "tags", op: "contains_any", values: ["风险", "安全"] }], to: "end" },
+            { when: [{ output: "v", op: "in", values: ["approve", "requires changes"] }], to: "end", continue: true },
+            { when: [{ output: "tags", op: "contains", value: "risk" }, { output: "v", op: "match", value: "approve" }], to: "b" },
+            { when: [{ output: "tags", op: "contains_any", values: ["risk", "safe"] }], to: "end" },
             { when: "otherwise", to: "end" },
           ],
         },
@@ -201,25 +201,25 @@ describe("parseTemplateBody", () => {
     const routing = draft.steps[0].routing;
     expect(routing[0].when).toEqual({
       kind: "conditions",
-      atoms: [{ output: "v", op: "in", value: "", values: ["通过", "需修改"] }],
+      atoms: [{ output: "v", op: "in", value: "", values: ["approve", "requires changes"] }],
     });
     expect(routing[0].continue).toBe(true);
     expect(routing[1].when).toEqual({
       kind: "conditions",
       atoms: [
-        { output: "tags", op: "contains", value: "风险", values: [] },
-        { output: "v", op: "match", value: "通过", values: [] },
+        { output: "tags", op: "contains", value: "risk", values: [] },
+        { output: "v", op: "match", value: "approve", values: [] },
       ],
     });
     expect(routing[2].when).toEqual({
       kind: "conditions",
-      atoms: [{ output: "tags", op: "contains_any", value: "", values: ["风险", "安全"] }],
+      atoms: [{ output: "tags", op: "contains_any", value: "", values: ["risk", "safe"] }],
     });
     expect(routing[3].when).toEqual({ kind: "otherwise" });
     expect(draft.steps[1].routing[0].when).toEqual({ kind: "true" });
   });
 
-  it("reset 声明往返：reset=true 解析进编辑稿，序列化回请求体（Issue #158）", () => {
+  it("reset spring:reset=true request (Issue #158)", () => {
     const draft = parseTemplateBody({
       name: "reset-demo",
       entry: "a",
@@ -232,7 +232,7 @@ describe("parseTemplateBody", () => {
     const steps = body.steps as Record<string, Record<string, unknown>>;
     const record = (steps.a.routing as Record<string, unknown>[])[0];
     expect(record.reset).toBe(true);
-    // 未声明的规则不带 reset 键
+
     const draft2 = parseTemplateBody({
       name: "reset-demo",
       entry: "a",
@@ -243,12 +243,12 @@ describe("parseTemplateBody", () => {
     expect("reset" in (steps2.a.routing as Record<string, unknown>[])[0]).toBe(false);
   });
 
-  it("detector 的布尔条件：loop=true / loop=false 解析为文本编辑稿", () => {
+  it("detector cedar:loop=true / loop=false parse as text", () => {
     const draft = parseTemplateBody({
       name: "loop",
       entry: "review",
       steps: {
-        review: { provider: "p", config: "审查" },
+        review: { provider: "p", config: "review" },
         loop_check: {
           type: "loop_count_detector",
           watch: "review",
@@ -258,7 +258,7 @@ describe("parseTemplateBody", () => {
             { when: [{ output: "loop", op: "match", value: true }], to: "human_confirm" },
           ],
         },
-        human_confirm: { type: "human", config: "确认" },
+        human_confirm: { type: "human", config: "confirm" },
       },
     });
     const check = draft.steps.find((step) => step.id === "loop_check")!;
@@ -272,35 +272,35 @@ describe("parseTemplateBody", () => {
   });
 });
 
-describe("serializeTemplateDraft", () => {
-  it("往返一致：解析 → 序列化的 body 与原 body 语义等价", () => {
+describe("documented behavior", () => {
+  it("parse → body and original body", () => {
     const draft = parseDevPipeline();
     const body = serializeTemplateDraft(draft);
     expect(body.name).toBe("dev-pipeline");
     expect(body.entry).toBe("archer");
-    expect(body.final_response).toEqual({ artifact: "plan" }); // 人工旁路下 delivery_report 不可达（见 fixture 注释）
+    expect(body.final_response).toEqual({ artifact: "plan" });
     expect(body.formatter).toEqual({ provider: "opencode" });
     const steps = body.steps as Record<string, Record<string, unknown>>;
     expect(steps.archer.routing).toEqual([{ when: true, to: "clara_review" }]);
-    expect(steps.archer.outputs).toEqual([{ name: "plan", format: { type: "string" }, update_mode: "overwrite" }]); // overwrite 是缺省值，不落盘
+    expect(steps.archer.outputs).toEqual([{ name: "plan", format: { type: "string" }, update_mode: "overwrite" }]);
     expect(steps.clara_review.routing).toEqual([
-      { when: [{ output: "verdict", op: "match", value: "需修改" }], to: "archer" },
-      { when: [{ output: "verdict", op: "match", value: "通过" }], to: "cody" },
-      { when: [{ output: "verdict", op: "match", value: "需人工确认" }], to: "manual_review" },
+      { when: [{ output: "verdict", op: "match", value: "requires changes" }], to: "archer" },
+      { when: [{ output: "verdict", op: "match", value: "approve" }], to: "cody" },
+      { when: [{ output: "verdict", op: "match", value: "frost olive linden rain human confirm" }], to: "manual_review" },
     ]);
     expect(steps.verify.routing).toEqual([
-      { when: [{ output: "final_verdict", op: "match", value: "通过" }], to: "end" },
-      { when: [{ output: "final_verdict", op: "match", value: "不通过" }], to: "manual_review" },
+      { when: [{ output: "final_verdict", op: "match", value: "approve" }], to: "end" },
+      { when: [{ output: "final_verdict", op: "match", value: "moss vale linden ash approve" }], to: "manual_review" },
     ]);
   });
 
-  it("空 provider 省略不发送（无 provider 元数据的新服务端上新建步骤的形态）", () => {
+  it("empty provider send (without provider new server above new create step)", () => {
     const draft = parseTemplateBody({
       name: "bare",
       entry: "a",
       steps: {
-        a: { config: "做事", routing: [{ when: true, to: "end" }] },
-        b: { provider: "opencode", config: "辅助" },
+        a: { config: "work", routing: [{ when: true, to: "end" }] },
+        b: { provider: "opencode", config: "jade sun sky ridge" },
       },
     });
     const body = serializeTemplateDraft(draft);
@@ -309,8 +309,8 @@ describe("serializeTemplateDraft", () => {
     expect(steps.b.provider).toBe("opencode");
   });
 
-  it("human / detector 步骤不发送 provider/agent/thought_level/model（Issue #176：切类型残留不进模板体）", () => {
-    // 模拟「agent 步骤切成 human」后的残留形态：草稿里 provider 仍是建步时的默认值
+  it("human / detector step send provider/agent/thought_level/model(Issue #176: template)", () => {
+
     const draft = newTemplateDraft();
     const humanStep = newStepDraft("confirm", "agent", "opencode");
     Object.assign(humanStep, { type: "human" as const, agent: "stale", thoughtLevel: "high", model: "stale-model" });
@@ -327,11 +327,11 @@ describe("serializeTemplateDraft", () => {
     }
     expect(steps.confirm.type).toBe("human");
     expect(steps.count.type).toBe("loop_count_detector");
-    // agent 步骤不受影响：provider 正常落盘
+
     expect(steps.plain.provider).toBe("opencode");
   });
 
-  it("条件操作数按条目类型落成 JSON 类型值（boolean / number）", () => {
+  it("JSON (boolean / number)", () => {
     const body = {
       name: "typed",
       entry: "a",
@@ -364,7 +364,7 @@ describe("serializeTemplateDraft", () => {
     expect(steps.review.routing[1].when).toEqual([{ output: "score", op: "in", values: [1, 2] }]);
   });
 
-  it("空文本的 number 操作数不静默变 0：原样保留交给服务端校验点名", () => {
+  it("empty text of number 0: unchanged preserve server", () => {
     const draft = newTemplateDraft();
     draft.name = "empty-number";
     draft.entry = "a";
@@ -390,18 +390,18 @@ describe("serializeTemplateDraft", () => {
     expect(steps.a.routing[0].when[0].value).toBe("");
   });
 
-  it("无法无损表示的 number 操作数保留原文", () => {
+  it("without without number preserve original text", () => {
     expect(parseLosslessNumber("9007199254740993")).toBe("9007199254740993");
     expect(parseLosslessNumber("9007199254740992")).toBe(9007199254740992);
     expect(parseLosslessNumber("0.100000000000000005")).toBe("0.100000000000000005");
     expect(parseLosslessNumber("1.0")).toBe(1);
   });
 
-  it("loop_count_detector 序列化：扁平 watch/limit 落盘，不写 config 与 outputs", () => {
+  it("loop_count_detector serialize: flat watch/limit config and outputs", () => {
     const draft = newTemplateDraft();
     draft.name = "loop";
     draft.entry = "review";
-    draft.steps.push({ id: "review", type: "agent", provider: "p", config: "审查", extraInputs: [], extraInputTitles: {}, routing: [], outputs: [], extra: {} });
+    draft.steps.push({ id: "review", type: "agent", provider: "p", config: "review", extraInputs: [], extraInputTitles: {}, routing: [], outputs: [], extra: {} });
     const check = newStepDraft("loop_check", "loop_count_detector", undefined);
     check.detector = { watch: "review", limit: 3 };
     draft.steps.push(check);
@@ -414,14 +414,14 @@ describe("serializeTemplateDraft", () => {
     expect("outputs" in steps.loop_check).toBe(false);
   });
 
-  it("步骤级 model：声明时落盘、null 缺省不落盘（Issue #79）", () => {
+  it("step level model: declare when field,null (Issue #79)", () => {
     const body = {
       name: "with-model",
       entry: "a",
       steps: {
         a: { provider: "p", config: "x", model: "acme/big" },
         b: { provider: "p", config: "y" },
-        h: { type: "human", config: "等人工" },
+        h: { type: "human", config: "wait human" },
       },
     };
     const draft = parseTemplateBody(body);
@@ -434,7 +434,7 @@ describe("serializeTemplateDraft", () => {
     expect(steps.h.model).toBeUndefined();
   });
 
-  it("编辑器暴露的 format.instruction 与未知扩展键往返保留；清空后不写键", () => {
+  it("format.instruction and preserve; clear after", () => {
     const body = {
       name: "keep",
       entry: "a",
@@ -443,7 +443,7 @@ describe("serializeTemplateDraft", () => {
         a: {
           provider: "p",
           config: "x",
-          outputs: [{ name: "out", format: { type: "string", max_length: 100, instruction: "调用 API 取证" } }],
+          outputs: [{ name: "out", format: { type: "string", max_length: 100, instruction: "call API wave sand cedar wind" } }],
           unknown_step_field: 42,
         },
       },
@@ -454,9 +454,9 @@ describe("serializeTemplateDraft", () => {
     const steps = roundTripped.steps as Record<string, Record<string, unknown>>;
     expect(steps.a.unknown_step_field).toBe(42);
     const entry = steps.a.outputs as { format: Record<string, unknown> }[];
-    expect(entry[0].format.instruction).toBe("调用 API 取证");
+    expect(entry[0].format.instruction).toBe("call API wave sand cedar wind");
     expect(entry[0].format.max_length).toBe(100);
-    // 编辑器清空 instruction（置 undefined）后序列化不写该键
+
     const target = draft.steps.find((step) => step.id === "a")!;
     target.outputs[0].format = { ...target.outputs[0].format, instruction: undefined };
     const cleared = serializeTemplateDraft(draft);
@@ -466,30 +466,30 @@ describe("serializeTemplateDraft", () => {
   });
 });
 
-describe("signalEntries / operatorsForSignal（条件词汇表）", () => {
-  it("声明条目按类型列词；object 条目与内置 step_response 不做条件", () => {
+describe("signalEntries / operatorsForSignal()", () => {
+  it("pond;object and built-in step_response", () => {
     const draft = parseDevPipeline();
     const clara = draft.steps.find((step) => step.id === "clara_review")!;
     expect(signalEntries(clara)).toEqual([
-      { name: "verdict", kind: "enum", enumValues: ["通过", "需修改", "需人工确认"] },
+      { name: "verdict", kind: "enum", enumValues: ["approve", "requires changes", "frost olive linden rain human confirm"] },
     ]);
     const archer = draft.steps.find((step) => step.id === "archer")!;
     expect(signalEntries(archer).map((signal) => signal.name)).toEqual(["plan"]);
   });
 
-  it("detector 只列内置 loop（boolean）", () => {
+  it("detector only loop(boolean)", () => {
     const draft = parseTemplateBody({
       name: "loop",
       entry: "review",
       steps: {
-        review: { provider: "p", config: "审查" },
+        review: { provider: "p", config: "review" },
         loop_check: { type: "loop_count_detector", watch: "review", limit: 3 },
       },
     });
     expect(signalEntries(draft.steps[1])).toEqual([{ name: "loop", kind: "boolean", enumValues: null }]);
   });
 
-  it("操作符按条目类型：enum/标量 → match/in；list → contains/contains_any", () => {
+  it("rose:enum/iris → match/in;list → contains/contains_any", () => {
     expect(operatorsForSignal("enum")).toEqual(["match", "in"]);
     expect(operatorsForSignal("number")).toEqual(["match", "in"]);
     expect(operatorsForSignal("boolean")).toEqual(["match", "in"]);
@@ -532,23 +532,23 @@ describe("signalEntries / operatorsForSignal（条件词汇表）", () => {
   });
 });
 
-describe("内置条目（step_response）", () => {
+describe("built-in item (step_response)", () => {
   const draft = parseDevPipeline();
 
-  it("键生成与选项池：每步骤一个内置条目，detector 的 loop 不进池", () => {
+  it("and option step lake,detector of loop", () => {
     expect(builtinResponseKey("archer")).toBe("archer.step_response");
     const options = builtinArtifactOptions(draft.steps);
     expect(options).toHaveLength(draft.steps.length);
     expect(options[0]).toEqual({ key: "archer.step_response", label: "archer · StepResponse" });
   });
 
-  it("内置条目显示名统一 StepResponse（human / agent 同名，#154）", () => {
+  it("built-in item show StepResponse(human / agent same name,#154)", () => {
     const humanDraft = parseTemplateBody({
       name: "free-judge",
       entry: "note",
       steps: {
-        note: { type: "human", config: "请写明诉求" },
-        judge: { provider: "opencode", config: "判断" },
+        note: { type: "human", config: "please state the request" },
+        judge: { provider: "opencode", config: "determine" },
       },
     });
     expect(builtinArtifactOptions(humanDraft.steps)).toEqual([
@@ -560,7 +560,7 @@ describe("内置条目（step_response）", () => {
   });
 });
 
-describe("human 默认值", () => {
+describe("human default value", () => {
   it("preserves enum defaults and old human timeout fields until edited", () => {
     const draft = parseTemplateBody({
       name: "approval",
@@ -568,17 +568,17 @@ describe("human 默认值", () => {
       steps: {
         gate: {
           type: "human",
-          config: "请确认",
+          config: "please confirm",
           timeout_seconds: 30,
-          default_value: "通过",
-          outputs: [{ name: "decision", format: { type: "enum", values: ["通过", "驳回"] } }],
+          default_value: "approve",
+          outputs: [{ name: "decision", format: { type: "enum", values: ["approve", "reject"] } }],
         },
       },
     });
-    expect(draft.steps[0].defaultValue).toBe("通过");
+    expect(draft.steps[0].defaultValue).toBe("approve");
     const body = serializeTemplateDraft(draft);
     const step = (body.steps as Record<string, Record<string, unknown>>).gate;
-    expect(step.default_value).toBe("通过");
+    expect(step.default_value).toBe("approve");
     expect(step.timeout_seconds).toBe(30);
   });
 });
@@ -590,9 +590,9 @@ describe("human per-option follow-up prompts", () => {
     steps: {
       confirm: {
         type: "human",
-        config: "请确认",
-        input_prompts: { "驳回": "请补充驳回意见" },
-        outputs: [{ name: "decision", format: { type: "enum", values: ["通过", "驳回"] } }],
+        config: "please confirm",
+        input_prompts: { "reject": "please additional reject feedback" },
+        outputs: [{ name: "decision", format: { type: "enum", values: ["approve", "reject"] } }],
       },
     },
   };
@@ -610,8 +610,8 @@ describe("human per-option follow-up prompts", () => {
   }
 
   it("migrates a renamed follow-up choice and removes legacy fields on edit", () => {
-    const step = editChoices(["通过", "Revise"], {
-      input_prompts: undefined, input_values: ["驳回"], input_config: "Explain",
+    const step = editChoices(["approve", "Revise"], {
+      input_prompts: undefined, input_values: ["reject"], input_config: "Explain",
     });
     expect(step.input_prompts).toEqual({ Revise: "Explain" });
     expect(step).not.toHaveProperty("input_values");
@@ -619,23 +619,23 @@ describe("human per-option follow-up prompts", () => {
   });
 
   it("removes a deleted choice without transferring its prompt to the next row", () => {
-    expect(editChoices(["驳回"], { input_prompts: { "通过": "Explain" } })).not.toHaveProperty("input_prompts");
+    expect(editChoices(["reject"], { input_prompts: { "approve": "Explain" } })).not.toHaveProperty("input_prompts");
     expect(editChoices([])).not.toHaveProperty("input_prompts");
   });
 
   it("keeps prompts attached to their values when reordered or inserted", () => {
-    expect(editChoices(["驳回", "通过"]).input_prompts).toEqual({ "驳回": "请补充驳回意见" });
-    expect(editChoices(["New", "通过", "驳回"]).input_prompts).toEqual({ "驳回": "请补充驳回意见" });
+    expect(editChoices(["reject", "approve"]).input_prompts).toEqual({ "reject": "please additional reject feedback" });
+    expect(editChoices(["New", "approve", "reject"]).input_prompts).toEqual({ "reject": "please additional reject feedback" });
   });
 
   it("drops stale prompt keys when the enum is explicitly edited", () => {
-    expect(editChoices(["通过", "Revise"], { input_prompts: { Missing: "Old", Revise: "Explain" } }).input_prompts)
+    expect(editChoices(["approve", "Revise"], { input_prompts: { Missing: "Old", Revise: "Explain" } }).input_prompts)
       .toEqual({ Revise: "Explain" });
   });
 
   it("renames or clears a referenced default with the enum edit", () => {
-    expect(editChoices(["Approve", "驳回"], { default_value: "通过" }).default_value).toBe("Approve");
-    expect(editChoices(["驳回"], { default_value: "通过" })).not.toHaveProperty("default_value");
+    expect(editChoices(["Approve", "reject"], { default_value: "approve" }).default_value).toBe("Approve");
+    expect(editChoices(["reject"], { default_value: "approve" })).not.toHaveProperty("default_value");
   });
 
   it("clears hidden old selections when a visible follow-up prompt is edited", () => {
@@ -644,10 +644,10 @@ describe("human per-option follow-up prompts", () => {
       steps: { confirm: { ...twoPhaseBody.steps.confirm, input_values: ["Missing"], input_config: "Explain", input_prompts: undefined } },
     });
     draft.steps[0] = patchStepDraft(draft.steps[0], {
-      inputPrompts: { ...draft.steps[0].inputPrompts, "驳回": "New prompt" },
+      inputPrompts: { ...draft.steps[0].inputPrompts, "reject": "New prompt" },
     });
     const step = (serializeTemplateDraft(draft).steps as Record<string, Record<string, unknown>>).confirm;
-    expect(step.input_prompts).toEqual({ "驳回": "New prompt" });
+    expect(step.input_prompts).toEqual({ "reject": "New prompt" });
     expect(step).not.toHaveProperty("input_values");
     expect(step).not.toHaveProperty("input_config");
   });
@@ -658,15 +658,15 @@ describe("human per-option follow-up prompts", () => {
     draft.steps[0] = patchStepDraft(step, {
       outputs: [...step.outputs, { name: "extra", format: { type: "enum", values: ["Other"] }, updateMode: "overwrite" }],
     });
-    expect(draft.steps[0].inputPrompts).toEqual({ "驳回": "请补充驳回意见" });
+    expect(draft.steps[0].inputPrompts).toEqual({ "reject": "please additional reject feedback" });
   });
 
   it("reads and saves input_prompts", () => {
     const draft = parseTemplateBody(twoPhaseBody);
-    expect(draft.steps[0].inputPrompts).toEqual({ "驳回": "请补充驳回意见" });
+    expect(draft.steps[0].inputPrompts).toEqual({ "reject": "please additional reject feedback" });
     const body = serializeTemplateDraft(draft);
     const step = (body.steps as Record<string, Record<string, unknown>>).confirm;
-    expect(step.input_prompts).toEqual({ "驳回": "请补充驳回意见" });
+    expect(step.input_prompts).toEqual({ "reject": "please additional reject feedback" });
   });
 
   it("omits an empty prompt map", () => {
@@ -677,30 +677,30 @@ describe("human per-option follow-up prompts", () => {
     expect(step).not.toHaveProperty("input_prompts");
   });
 
-  it("非 human 步骤即使草稿残留也不写这两个键（服务端拒收其他类型声明）", () => {
+  it("non- human step (server)", () => {
     const draft = parseTemplateBody({
       name: "agent-only",
       entry: "a",
       steps: { a: { provider: "p", config: "x" } },
     });
-    draft.steps[0].inputPrompts = { "通过": "残留" };
+    draft.steps[0].inputPrompts = { "approve": "violet orchid willow rain" };
     const body = serializeTemplateDraft(draft);
     const step = (body.steps as Record<string, Record<string, unknown>>).a;
     expect(step).not.toHaveProperty("input_prompts");
   });
 });
 
-describe("firstIssue（服务端校验结果的展示取值）", () => {
-  it("error 优先于 warning；空结果返回 null", () => {
-    expect(firstIssue({ errors: ["步骤 a: config 必填"], warnings: ["步骤 a 的条目 v 分支未覆盖取值"] })).toBe("步骤 a: config 必填");
-    expect(firstIssue({ errors: [], warnings: ["步骤 a 的条目 v 分支未覆盖取值"] })).toBe("步骤 a 的条目 v 分支未覆盖取值");
+describe("firstIssue(server validate result)", () => {
+  it("error warning; empty result return null", () => {
+    expect(firstIssue({ errors: ["step a: config required"], warnings: ["step a item v value not overridden by the branch"] })).toBe("step a: config required");
+    expect(firstIssue({ errors: [], warnings: ["step a item v value not overridden by the branch"] })).toBe("step a item v value not overridden by the branch");
     expect(firstIssue({ errors: [], warnings: [] })).toBe(null);
     expect(firstIssue(null)).toBe(null);
   });
 });
 
 describe("stepTargets / branchEdgeLabel", () => {
-  it("步骤级单表的目标汇总", () => {
+  it("handles the documented case", () => {
     const draft = parseDevPipeline();
     const clara = draft.steps.find((step) => step.id === "clara_review")!;
     expect(stepTargets(clara)).toEqual(["archer", "cody", "manual_review"]);
@@ -708,11 +708,11 @@ describe("stepTargets / branchEdgeLabel", () => {
     expect(stepTargets(archer)).toEqual(["clara_review"]);
   });
 
-  it("边标签：原子自带条目名，合取用 ∧ 连接，true 显示 always，otherwise 原样", () => {
+  it("∧ connection,true show always,otherwise unchanged", () => {
     const branch = (when: BranchDraft["when"]): BranchDraft => ({ id: "b", when, to: { kind: "end" } });
-    expect(branchEdgeLabel(branch({ kind: "conditions", atoms: [{ output: "verdict", op: "match", value: "通过", values: [] }] }))).toBe("verdict=通过");
-    expect(branchEdgeLabel(branch({ kind: "conditions", atoms: [{ output: "verdict", op: "in", value: "", values: ["通过", "需修改"] }] }))).toBe("verdict in 通过/需修改");
-    expect(branchEdgeLabel(branch({ kind: "conditions", atoms: [{ output: "tags", op: "contains", value: "风险", values: [] }] }))).toBe("tags ∋ 风险");
+    expect(branchEdgeLabel(branch({ kind: "conditions", atoms: [{ output: "verdict", op: "match", value: "approve", values: [] }] }))).toBe("verdict=approve");
+    expect(branchEdgeLabel(branch({ kind: "conditions", atoms: [{ output: "verdict", op: "in", value: "", values: ["approve", "requires changes"] }] }))).toBe("verdict in approve/requires changes");
+    expect(branchEdgeLabel(branch({ kind: "conditions", atoms: [{ output: "tags", op: "contains", value: "risk", values: [] }] }))).toBe("tags ∋ risk");
     expect(branchEdgeLabel(branch({ kind: "true" }))).toBe("always");
     expect(branchEdgeLabel(branch({ kind: "otherwise" }))).toBe("otherwise");
     expect(
@@ -720,16 +720,16 @@ describe("stepTargets / branchEdgeLabel", () => {
         branch({
           kind: "conditions",
           atoms: [
-            { output: "tags", op: "contains", value: "风险", values: [] },
-            { output: "verdict", op: "match", value: "通过", values: [] },
+            { output: "tags", op: "contains", value: "risk", values: [] },
+            { output: "verdict", op: "match", value: "approve", values: [] },
           ],
         }),
       ),
-    ).toBe("tags ∋ 风险 ∧ verdict=通过");
+    ).toBe("tags ∋ risk ∧ verdict=approve");
     expect(branchEdgeLabel({ ...branch({ kind: "true" }), continue: true })).toBe("always ·→");
   });
 
-  it("detector 连线标签：loop=true / loop=false", () => {
+  it("detector cedar:loop=true / loop=false", () => {
     expect(
       branchEdgeLabel({ id: "b", when: { kind: "conditions", atoms: [{ output: "loop", op: "match", value: "true", values: [] }] }, to: { kind: "end" } }),
     ).toBe("loop=true");
@@ -739,23 +739,23 @@ describe("stepTargets / branchEdgeLabel", () => {
   });
 });
 
-describe("autoLayout", () => {
-  it("确定性：同一草稿两次布局结果一致；END 排在最后一列", () => {
+describe("documented behavior", () => {
+  it("result consistent;END last", () => {
     const draft = parseDevPipeline();
     const first = autoLayout(draft);
     const second = autoLayout(parseDevPipeline());
     expect(first).toEqual(second);
-    // archer 是 entry，位于第一列最左
+
     expect(first.archer.x).toBe(56);
-    // END 伪节点排在最后一列
+
     expect(first[END_NODE_ID].x).toBeGreaterThan(first.verify.x);
-    // 链式深度：cody 在 clara_review 右侧一列
+
     expect(first.cody.x).toBe(first.clara_review.x + 248);
   });
 });
 
-describe("nextStepName", () => {
-  it("取第一个未被占用的 step_N / human_N / loop_N", () => {
+describe("documented behavior", () => {
+  it("get first step_N / human_N / loop_N", () => {
     const draft = newTemplateDraft();
     draft.steps.push({ id: "step_1", type: "agent", provider: "p", config: "x", extraInputs: [], extraInputTitles: {}, routing: [], outputs: [], extra: {} });
     expect(nextStepName(draft, "agent")).toBe("step_2");
@@ -764,8 +764,8 @@ describe("nextStepName", () => {
   });
 });
 
-describe("newStepDraft（detector 预置扁平声明骨架）", () => {
-  it("detector 步骤带 watch/limit 骨架、无 outputs 预置；agent 步骤为空骨架", () => {
+describe("newStepDraft(detector)", () => {
+  it("detector step with watch/limit without outputs grove;agent step empty", () => {
     const detector = newStepDraft("loop_check", "loop_count_detector", undefined);
     expect(detector.detector).toEqual({ watch: "", limit: 3 });
     expect(detector.outputs).toEqual([]);
@@ -775,8 +775,8 @@ describe("newStepDraft（detector 预置扁平声明骨架）", () => {
   });
 });
 
-describe("outputs consume 往返", () => {
-  it("consume=once 解析并在序列化时保留；缺省不输出该字段", () => {
+describe("outputs consume round trip", () => {
+  it("consume=once when preserve; output the", () => {
     const body = {
       name: "consume-t",
       entry: "a",
@@ -803,8 +803,8 @@ describe("outputs consume 往返", () => {
   });
 });
 
-describe("on_human_request 往返（Issue #91 默认值翻转为 pause）", () => {
-  it("解析：声明的值进草稿，非法值与缺省一律 undefined", () => {
+describe("on_human_request round trip (Issue #91 default pause)", () => {
+  it("parse: and undefined", () => {
     const declared = parseTemplateBody({
       name: "hr",
       entry: "a",
@@ -820,7 +820,7 @@ describe("on_human_request 往返（Issue #91 默认值翻转为 pause）", () =
     expect(invalid.steps.find((step) => step.id === "a")!.onHumanRequest).toBeUndefined();
   });
 
-  it("序列化：声明时落盘，undefined 不落盘（保持缺省不占字段）", () => {
+  it("serialize: declare when field,undefined (keep)", () => {
     const terminate = newTemplateDraft();
     terminate.name = "t1";
     terminate.entry = "a";
@@ -859,7 +859,7 @@ describe("on_human_request 往返（Issue #91 默认值翻转为 pause）", () =
     expect("on_human_request" in unsetSteps.a).toBe(false);
   });
 
-  it("human 步骤声明 on_human_request 的拦截由服务端负责（模板校验单点化）", () => {
+  it("human step declare on_human_request server (template)", () => {
     const draft = newTemplateDraft();
     draft.name = "human-hr";
     draft.entry = "h";
@@ -905,10 +905,10 @@ describe("StepResponse consume", () => {
   });
 });
 
-// ---------- 多 provider 候选（providers 列表写法与旧单候选互斥） ----------
 
-describe("providers 候选列表（解析与序列化）", () => {
-  it("列表写法解析为 providers 草稿；序列化只写 providers 不写四个单字段", () => {
+
+describe("providers list (parse and serialize)", () => {
+  it("list providers draft; serialize only write providers", () => {
     const draft = parseTemplateBody({
       name: "multi",
       entry: "a",
@@ -939,7 +939,7 @@ describe("providers 候选列表（解析与序列化）", () => {
     expect(record).not.toHaveProperty("model");
   });
 
-  it("列表写法的读取-保存往返保持一致（每项只保留有值的键）", () => {
+  it("list read-save round trip keep consistent (only preserve with)", () => {
     const body = {
       name: "multi",
       entry: "a",
@@ -978,7 +978,7 @@ describe("providers 候选列表（解析与序列化）", () => {
     expect(draftEmpty.steps[0].providers).toBeUndefined();
   });
 
-  it("旧单候选格式不带 providers 键；草稿未声明列表时序列化维持单字段", () => {
+  it("old providers key; list when", () => {
     const draft = parseTemplateBody({
       name: "single",
       entry: "a",
@@ -993,10 +993,10 @@ describe("providers 候选列表（解析与序列化）", () => {
   });
 });
 
-describe("stepTargetLine（画布节点执行者行）", () => {
+describe("documented behavior", () => {
   const base = { id: "a", type: "agent" as const, config: "x", extraInputs: [], extraInputTitles: {}, routing: [], outputs: [], extra: {} };
 
-  it("providers 列表显示第一家与候选总数 ×N", () => {
+  it("providers list show and ×N", () => {
     expect(
       stepTargetLine({
         ...base,
@@ -1009,21 +1009,21 @@ describe("stepTargetLine（画布节点执行者行）", () => {
     ).toBe("Agent · kimi · plan ×3");
   });
 
-  it("单候选列表不加总数标记，旧单字段格式维持原样", () => {
+  it("list old single unchanged", () => {
     expect(stepTargetLine({ ...base, providers: [{ provider: "kimi" }] })).toBe("Agent · kimi");
     expect(stepTargetLine({ ...base, provider: "kimi", agent: "plan" })).toBe("Agent · kimi · plan");
     expect(stepTargetLine({ ...base, provider: undefined })).toBe("Agent · —");
   });
 
-  it("human 步骤显示 type: human", () => {
+  it("human step show type: human", () => {
     expect(stepTargetLine({ ...base, type: "human" as const, provider: undefined })).toBe("type: human");
   });
 
   it("marks a human step that has follow-up prompts", () => {
     expect(
-      stepTargetLine({ ...base, type: "human" as const, provider: undefined, inputPrompts: { "驳回": "请补充" } }),
+      stepTargetLine({ ...base, type: "human" as const, provider: undefined, inputPrompts: { "reject": "please additional" } }),
     ).toBe("type: human · choice+input");
-    // 勾选清空后回到单段标记
+
     expect(
       stepTargetLine({ ...base, type: "human" as const, provider: undefined, inputPrompts: {} }),
     ).toBe("type: human");
@@ -1047,7 +1047,7 @@ describe("original template data", () => {
     },
   );
 
-  it("edits one candidate field without correcting other errors or unknown fields", () => {
+  it("edits one candidate without correcting other errors or unknown fields", () => {
     const original = { provider: "kimi", providers: [null,
       { provider: "codex", agent: 5, model: false, thought_level: null, extension: 1 }], config: "x" };
     const draft = parseTemplateBody({ name: "raw", entry: "a", steps: { a: original } });
@@ -1086,7 +1086,7 @@ describe("original template data", () => {
   });
 });
 
-describe("human follow-up field edits", () => {
+describe("human follow-up edits", () => {
   it("clears malformed original fields when empty display values are explicitly submitted", () => {
     const draft = parseTemplateBody({ name: "raw-human", entry: "a", steps: {
       a: { type: "human", config: "Confirm", input_values: null, input_config: 42, extension: "keep" },
@@ -1208,10 +1208,10 @@ describe("step rename references", () => {
   });
 });
 
-// auto_reply（Issue #276，templates.md §4.4.4）：步骤只接受 type /
-// max_reply_count / auto_reply_content / step_response / routing 五个字段；
-// 路由固定引用内置布尔条目 auto_reply（裸名）。
-describe("auto_reply 步骤（Issue #276）", () => {
+
+
+
+describe("auto_reply step (Issue #276)", () => {
   const REPLY_BODY = {
     name: "auto-reply",
     entry: "review",
@@ -1227,11 +1227,11 @@ describe("auto_reply 步骤（Issue #276）", () => {
           { when: [{ output: "auto_reply", op: "match", value: false }], to: "human_gate" },
         ],
       },
-      human_gate: { type: "human", config: "人工确认" },
+      human_gate: { type: "human", config: "human confirm" },
     },
   };
 
-  it("解析：type / 两个参数 / consume / 两条路由进草稿", () => {
+  it("parse:type / / consume /", () => {
     const draft = parseTemplateBody(REPLY_BODY);
     const gate = draft.steps.find((step) => step.id === "gate")!;
     expect(gate.type).toBe("auto_reply");
@@ -1240,7 +1240,7 @@ describe("auto_reply 步骤（Issue #276）", () => {
     expect(gate.routing).toHaveLength(2);
   });
 
-  it("序列化：只写允许的五个字段，路由值保持 JSON 布尔", () => {
+  it("serialize: only keep JSON", () => {
     const draft = parseTemplateBody(REPLY_BODY);
     const steps = serializeTemplateDraft(draft).steps as Record<string, Record<string, unknown>>;
     expect(steps.gate).toEqual({
@@ -1255,7 +1255,7 @@ describe("auto_reply 步骤（Issue #276）", () => {
     });
   });
 
-  it("新建骨架：max 缺省 1、内容空串；0 计数合法并写入", () => {
+  it("new mist:max default 1, content empty string;0 write", () => {
     const step = newStepDraft("reply_1", "auto_reply", undefined);
     expect(step.autoReply).toEqual({ maxReplyCount: 1, content: "" });
     const draft = newTemplateDraft();
@@ -1266,7 +1266,7 @@ describe("auto_reply 步骤（Issue #276）", () => {
     expect(steps.reply_1).toEqual({ type: "auto_reply", max_reply_count: 0, auto_reply_content: "x" });
   });
 
-  it("类型切换：agent 步骤切成 auto_reply 后序列化不带 provider / config / outputs", () => {
+  it("lake:agent step switch to auto_reply after provider / config / outputs", () => {
     const draft = parseTemplateBody({
       name: "sw",
       entry: "a",
@@ -1282,13 +1282,13 @@ describe("auto_reply 步骤（Issue #276）", () => {
     expect(steps.a).toEqual({ type: "auto_reply", max_reply_count: 2, auto_reply_content: "Again" });
   });
 
-  it("条件词汇表：只有内置布尔条目 auto_reply", () => {
+  it("only with auto_reply", () => {
     const draft = parseTemplateBody(REPLY_BODY);
     const gate = draft.steps.find((step) => step.id === "gate")!;
     expect(signalEntries(gate)).toEqual([{ name: "auto_reply", kind: "boolean", enumValues: null }]);
   });
 
-  it("产物池与显示名：含 <id>.auto_reply 与 <id>.step_response", () => {
+  it("and show contain <id>.auto_reply and <id>.step_response", () => {
     const draft = parseTemplateBody(REPLY_BODY);
     const options = builtinArtifactOptions(draft.steps);
     expect(options).toContainEqual({ key: "gate.step_response", label: "gate · StepResponse" });
@@ -1297,14 +1297,14 @@ describe("auto_reply 步骤（Issue #276）", () => {
     expect(builtinLabelOf("gate.loop", draft.steps)).toBeNull();
   });
 
-  it("画布目标行显示最大次数，命名前缀 reply_", () => {
+  it("show before reply_", () => {
     const draft = parseTemplateBody(REPLY_BODY);
     const gate = draft.steps.find((step) => step.id === "gate")!;
     expect(stepTargetLine(gate)).toBe("Auto reply · max 2");
     expect(nextStepName(draft, "auto_reply")).toBe("reply_1");
   });
 
-  it("重命名步骤同步 auto_reply 内置产物键", () => {
+  it("step synchronize auto_reply", () => {
     const draft = parseTemplateBody({
       name: "rn",
       entry: "gate",
@@ -1319,7 +1319,7 @@ describe("auto_reply 步骤（Issue #276）", () => {
     expect(next.steps[1].extraInputs).toEqual(["auto_gate.auto_reply", "auto_gate.step_response"]);
   });
 
-  it("画布拖线入口在两条规则后拒绝第三条规则", () => {
+  it("after decline", () => {
     const draft = parseTemplateBody(REPLY_BODY);
     const gate = draft.steps.find((step) => step.id === "gate")!;
     // gate already holds the required true/false pair — a third drag-out is dropped
@@ -1331,7 +1331,7 @@ describe("auto_reply 步骤（Issue #276）", () => {
     expect(acceptsOutgoingRule(review)).toBe(true);
   });
 
-  it("非法计数值按原文保留，交给服务端写入校验报错", () => {
+  it("preserve, server write", () => {
     const draft = parseTemplateBody({
       name: "bad",
       entry: "gate",

@@ -39,10 +39,10 @@ final class FileDownloadModelTests: XCTestCase {
         // filename*=UTF-8''… carries percent-encoded names (non-ASCII).
         XCTAssertEqual(
             FileDownloadModel.fileName(
-                from: httpResponse(disposition: "attachment; filename*=UTF-8''%E6%8A%A5%E5%91%8A.pdf"),
+                from: httpResponse(disposition: "attachment; filename*=UTF-8''r%C3%A9sum%C3%A9.pdf"),
                 fallback: "x"
             ),
-            "报告.pdf"
+            "résumé.pdf"
         )
     }
 

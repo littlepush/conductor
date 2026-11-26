@@ -3,8 +3,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import { SKIN_COLOR_KEYS, type CustomSkin } from "../lib/api/customSkins";
 import { rebuildCustomSkinStyles } from "./customSkinRuntime";
 
-// 运行时变量注入的单元测试（musical Issue #123）：注入点唯一、规则与
-// tokens.css 同构（:root 与 .skin-def 双选择器）、全量替换语义。
+
+
 
 function makeSkin(id: string, bgBase: string): CustomSkin {
   return {
@@ -17,12 +17,12 @@ function makeSkin(id: string, bgBase: string): CustomSkin {
   };
 }
 
-describe("customSkinRuntime", () => {
+describe("documented behavior", () => {
   afterEach(() => {
     document.getElementById("conductor-custom-skins")?.remove();
   });
 
-  it("重建后页面里只有一个注入点，规则带双选择器与 16 个变量", () => {
+  it("rebuild after only with select and 16 variable", () => {
     rebuildCustomSkinStyles([makeSkin("skin_a", "#111111")]);
     rebuildCustomSkinStyles([makeSkin("skin_a", "#111111")]);
     const styles = document.querySelectorAll('style[id="conductor-custom-skins"]');
@@ -36,7 +36,7 @@ describe("customSkinRuntime", () => {
     }
   });
 
-  it("全量替换：清单里消失的皮肤不再出现在规则集里", () => {
+  it("full replace", () => {
     rebuildCustomSkinStyles([makeSkin("skin_a", "#111111"), makeSkin("skin_b", "#222222")]);
     rebuildCustomSkinStyles([makeSkin("skin_a", "#111111")]);
     const text = (document.querySelector('style[id="conductor-custom-skins"]') as HTMLStyleElement)
@@ -45,7 +45,7 @@ describe("customSkinRuntime", () => {
     expect(text).not.toContain('data-skin="skin_b"');
   });
 
-  it("空清单清空注入内容（内置皮肤不受影响）", () => {
+  it("empty list clear inject content ()", () => {
     rebuildCustomSkinStyles([makeSkin("skin_a", "#111111")]);
     rebuildCustomSkinStyles([]);
     const el = document.querySelector('style[id="conductor-custom-skins"]') as HTMLStyleElement;

@@ -1,7 +1,7 @@
-/* S3.3 编排画布（designs/web/screens/S3.3 定稿）：
-   顶栏 48（← back · TEMPLATES / 模板名 · unsaved/version · + ADD STEP · SAVE）、
-   画布区（网格底、缩放控件左下、小地图右下）、右栏 Inspector 296、
-   底部状态栏（计数 + 校验）。画布是自由平移区，没有滚动条（design-spec §三）。 */
+
+
+
+
 
 .editor {
   position: absolute;
@@ -29,7 +29,7 @@
   border: none;
   background: none;
   cursor: pointer;
-  /* 界面文字走 body（Issue #121 决策 2）；模板名是数据值，单独保留 mono */
+
   font-family: var(--font-body), var(--font);
 }
 
@@ -61,11 +61,11 @@
   flex: 1;
 }
 
-/* 顶栏 ADD STEP / SAVE：几何对齐消息区 SEND 规格（Issue #121 第 1 条——
-   29 高、radius-ctl、mono 10.5 700、字距 1px），配色语义沿用 Button 的
-   ghost / primary 变体；宽度按内容自适应，不照搬 SEND 的 88 定宽（那是
-   单槽变形按钮的专属约束）。类名挂 .topbar 下提升优先级，覆盖公共 Button
-   的几何默认值。 */
+
+
+
+
+
 .topbar .topbarAction {
   height: 29px;
   padding: 0 14px;
@@ -74,7 +74,7 @@
   letter-spacing: 1px;
 }
 
-/* ADD STEP 三项目录（STEP / END / FAILED）：按钮容器相对定位承载浮层菜单 */
+
 .addWrap {
   position: relative;
 }
@@ -89,7 +89,7 @@
 }
 
 .addMenu {
-  /* 浮层口径对齐 Select .panel（Issue #160）：抬升底 + 投影，与全站下拉一致 */
+
   position: absolute;
   top: calc(100% + 4px);
   right: 0;
@@ -122,15 +122,15 @@
   white-space: nowrap;
 }
 
-/* 悬停态对齐 Select 条目：accent-soft 底 + 主文字色（浮层自身已是抬升底，
-   hover 不能再用 bg-elevated——那是 #160 前旧底色，等于悬停无变化） */
+
+
 .addMenuItem:hover {
   background: var(--accent-soft);
   color: var(--text-primary);
 }
 
-/* 顶栏其余按钮（返回箭头、模板名）定稿口径：高 26（S3.3 定稿图 y12..37.5）；
-   ADD STEP / SAVE 例外，走 .topbarAction 对齐 SEND 规格（29 高） */
+
+
 .topbar button {
   height: 26px;
 }
@@ -139,7 +139,7 @@
   margin-left: 6px;
 }
 
-/* 服务端错误（400 template_invalid 等）顶栏下横幅 */
+
 .saveError {
   display: flex;
   align-items: center;
@@ -174,21 +174,21 @@
   display: flex;
 }
 
-/* ---------- 画布区 ---------- */
+
 
 .canvasWrap {
   position: relative;
   flex: 1;
   min-width: 0;
-  /* 画布底 = bg-inset（S3.3 定稿图逐值扫描）；网格由 React Flow Background
-     绘制（随内容平移缩放），线色 / 间距见 useCanvasColors 与画布组件 */
+
+
   background-color: var(--bg-inset);
 }
 
 .canvas {
   width: 100%;
   height: 100%;
-  /* React Flow 自带样式的皮肤化（节点选中、连线默认色等走 tokens） */
+
   --xy-edge-stroke: var(--border-strong);
   --xy-edge-stroke-selected: var(--accent);
   --xy-connectionline-stroke: var(--accent);
@@ -199,25 +199,25 @@
   --xy-controls-button-color: var(--text-secondary);
 }
 
-/* 连线标签：凹槽底 mono 小字（buildCanvasEdges 的 labelBg / labelStyle 已配） */
+
 .canvas :global(.react-flow__edge-text) {
   font-family: var(--font-mono);
 }
 
-/* 连线悬浮 / 选中提亮 */
+
 .canvas :global(.react-flow__edge:hover .react-flow__edge-path) {
   stroke: var(--accent);
 }
 
-/* 连线选中（Issue #95：原选中只有 1px 变色，深色画布下几乎不可见）：
-   描边加粗 + 发光，选中即明显 */
+
+
 .canvas :global(.react-flow__edge.selected .react-flow__edge-path) {
   stroke: var(--accent);
   stroke-width: 1.6;
   filter: drop-shadow(0 0 3px color-mix(in srgb, var(--accent) 55%, transparent));
 }
 
-/* 缩放控件（S3.3 左下：− 82% + ⛶） */
+
 .zoomControls {
   position: absolute;
   left: 14px;
@@ -240,17 +240,17 @@
   color: var(--text-secondary);
 }
 
-/* 小地图（S3.3 右下）：面板底 + 细边 + 节点块 */
+
 .minimap {
   border: 1px solid var(--border-strong);
   border-radius: 4px;
   overflow: hidden;
 }
 
-/* ---------- 右栏 ---------- */
 
 
-/* ---------- 底部状态栏 ---------- */
+
+
 
 .statusbar {
   height: 30px;
@@ -260,7 +260,7 @@
   gap: 18px;
   padding: 0 14px;
   border-top: 1px solid var(--border-subtle);
-  /* 状态栏文字是界面文字，走 body（Issue #121 决策 2） */
+
   font-family: var(--font-body), var(--font);
 }
 
@@ -286,7 +286,7 @@
   color: var(--warn);
 }
 
-/* 404 占位 */
+
 .missing {
   flex: 1;
   display: flex;
@@ -296,8 +296,8 @@
   gap: 12px;
 }
 
-/* 节点对齐辅助线（Issue #119 问题 3）：拖动节点对齐其他节点时的细虚线，
-   覆盖画布（不拦截指针），坐标由组件按视口换算写入 */
+
+
 .alignmentGuides {
   position: absolute;
   inset: 0;

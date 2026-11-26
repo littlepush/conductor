@@ -1,21 +1,4 @@
-"""baton 命令行入口：run / probe / providers / doctor / metadata / sync 六个命令。
-
-- run：正式入口，由 server 按 turn spawn 的内部子进程（P2 已实现）；
-- probe：不连 server 的本地调试模式（P1 已实现，见 baton.app.probe_main）；
-- providers：查看内置 catalog 与本机可用状态（mode 感知探测；zcode 列出解析出的启动链路）；
-- doctor：环境自检（P5 已实现）；
-- metadata：能力探测——输出 provider 支持的 models / agents / skills /
-  commands / thought_levels 五类清单（M4 已实现，支持 --workdir / --json）；
-- sync：扩展配置同步——读 podium 生成的 manifest，按布局表写入各 provider
-  的原生配置文件（不连 server，纯本地文件操作）。
-
-用法示例：
-    uv run baton --help
-    uv run baton probe --provider opencode --session cs_t1 --workdir . --prompt "你好" --fresh
-    uv run baton providers list
-    uv run baton metadata opencode --workdir . --json
-    uv run baton sync --manifest staging/manifest.json --dry-run
-"""
+"""Cli module."""
 
 from __future__ import annotations
 
@@ -33,12 +16,11 @@ from baton.app import (
     sync_entry,
 )
 
-# 对话槽位命名（设计 §4.7：编排 job 槽位 = step id，同一步骤名规则；main 为主槽）
 CONVERSATION_PATTERN = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
 
 
 def _conversation_value(value: str) -> str:
-    """--conversation 取值校验（不合法转 argparse 用法错误，退出码 2）。"""
+    """Conversation value."""
     if not CONVERSATION_PATTERN.match(value):
         raise argparse.ArgumentTypeError(
             f"invalid conversation slot: {value!r} (must match "
@@ -48,7 +30,7 @@ def _conversation_value(value: str) -> str:
 
 
 def _timeout_seconds_value(value: str) -> float:
-    """--first-token-timeout / --event-gap-timeout 取值校验（正的秒数）。"""
+    """Timeout seconds value."""
     try:
         seconds = float(value)
     except ValueError:
@@ -61,7 +43,7 @@ def _timeout_seconds_value(value: str) -> float:
 
 
 def _bool_value(value: str) -> bool:
-    """布尔取值解析（--decline-mode-switch=true/false；其他取值转用法错误）。"""
+    """Bool value."""
     lowered = value.strip().lower()
     if lowered in ("true", "1", "yes"):
         return True
@@ -73,7 +55,7 @@ def _bool_value(value: str) -> bool:
 
 
 class NoRepeatAction(argparse.Action):
-    """禁止同一选项重复出现（重复传值视为用法错误，退出码 2）。"""
+    """No Repeat Action."""
 
     def __call__(
         self,
@@ -87,7 +69,6 @@ class NoRepeatAction(argparse.Action):
         setattr(namespace, self.dest, values)
 
 
-# 六个命令的一句话说明
 COMMANDS: list[tuple[str, str]] = [
     ("run", "main entry: an internal process the server spawns per turn"),
     ("probe", "debug entry: run one turn locally without a server"),
@@ -105,19 +86,18 @@ COMMANDS: list[tuple[str, str]] = [
     ),
 ]
 
-# 占位处理（按规划逐阶段交付）；六个命令均已实现（run P2 / probe P1 /
-# providers P1 / doctor P5 / metadata M4 / sync E1），无占位命令
+
 _NOT_IMPLEMENTED: set[str] = set()
 
 
 def _cmd_not_implemented(args: argparse.Namespace) -> int:
-    """未实现命令的占位处理：明确告知调用方。"""
+    """Cmd not implemented."""
     print(f"baton {args.command} is not implemented yet and will arrive in a later stage.")
     return 1
 
 
 def build_parser() -> argparse.ArgumentParser:
-    """构建命令行解析器，供命令行入口与测试复用。"""
+    """Build parser."""
     parser = argparse.ArgumentParser(
         prog="baton",
         description="agent wrapper: connects to various agents, normalizes "
@@ -133,7 +113,7 @@ def build_parser() -> argparse.ArgumentParser:
     for name, help_text in COMMANDS:
         if name == "run":
             sub = subparsers.add_parser(name, help=help_text)
-            # 启动参数契约（决策 18 / §2.2）：argv 只传 id 类短字段，prompt 走 WS 命令下发
+
             sub.add_argument("--provider", required=True, help="built-in catalog entry name")
             sub.add_argument("--session", required=True, help="chat session id")
             sub.add_argument(
@@ -220,21 +200,21 @@ def build_parser() -> argparse.ArgumentParser:
         elif name == "probe":
             sub = subparsers.add_parser(name, help=help_text)
             sub.add_argument("--provider", required=True, help="built-in catalog entry name")
-            # --session 必传，与 run 同名同义（对齐正式契约，多 turn 复用的验证入口）
+
             sub.add_argument("--session", required=True, help="chat session id")
             sub.add_argument(
                 "--workdir",
                 required=True,
                 help="working directory for the agent session (required)",
             )
-            # --prompt 是「argv 不传内容」规则的唯一调试例外（决策 22）
+
             sub.add_argument("--prompt", required=True, help="the prompt text for this turn")
             sub.add_argument(
                 "--fresh",
                 action="store_true",
                 help="ignore and clear this session's debug cache and start fresh",
             )
-            # --agent 属补缺（设计 D9：当初决策 11 只给 run 实现，probe 遗漏）
+
             sub.add_argument(
                 "--agent",
                 default=None,
@@ -278,7 +258,7 @@ def build_parser() -> argparse.ArgumentParser:
             sub.set_defaults(func=_cmd_providers_list)
         elif name == "metadata":
             sub = subparsers.add_parser(name, help=help_text)
-            # 位置参数缺省 = 全量形态（遍历全部 catalog 条目，退出码恒 0）
+
             sub.add_argument(
                 "provider",
                 nargs="?",
@@ -343,12 +323,12 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def _cmd_providers_list(args: argparse.Namespace) -> int:
-    """providers list：内置 catalog 与本机可用状态。"""
+    """Cmd providers list."""
     return providers_list_entry(as_json=bool(getattr(args, "json", False)))
 
 
 def main(argv: list[str] | None = None) -> int:
-    """命令行入口，返回进程退出码。"""
+    """Main."""
     parser = build_parser()
     args = parser.parse_args(argv)
     return args.func(args)

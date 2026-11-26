@@ -1,6 +1,6 @@
 import styles from "./Tabs.module.css";
 
-// 标签页（S0.3：active / inactive 两态）。用在弹窗页签等位置。
+
 
 export interface TabItem {
   key: string;
@@ -12,10 +12,10 @@ interface TabsProps {
   active: string;
   onChange: (key: string) => void;
   className?: string;
-  /** 满宽模式：容器拉满父宽、每个页签等分（S1 弹窗页签、S3.1 鉴权三选）。 */
+
   fill?: boolean;
-  /** 紧凑模式：页签水平内边距收窄（S3.3 检查面板四页签在 263px 可用宽内放不下
-   *  标准 20px 内边距，第四个页签被裁剪——Issue #76）。 */
+
+
   compact?: boolean;
 }
 

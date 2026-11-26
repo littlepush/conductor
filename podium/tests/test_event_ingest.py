@@ -1,10 +1,4 @@
-"""每连接事件入库管道测试（internal/ingest.py；2026-11-03 读帧与写库解耦）。
-
-覆盖：成批写库后按序应用（顺序不因成批而乱）；重复帧的标志正确传递；
-消费协程异常时关闭连接（baton 重连整体重发的语义）；停止哨兵在批量取帧
-窗口被取到也能正确收尾（真实 bug 回归：哨兵曾被卷进批次）；
-写确认调度（闭合边界立即确认、无闭合按最小间隔节流、确认位置取批次末帧）。
-"""
+"""Test event ingest module."""
 
 from __future__ import annotations
 
@@ -40,14 +34,14 @@ def _frame(event_id: str, event: str = "notice") -> dict:
 
 
 def _chunk(event_id: str, message_id: str) -> dict:
-    """一条流式输出帧（闭合判定依据 data.message_id 的变化）。"""
+    """Chunk."""
     frame = _frame(event_id, "message_chunk")
     frame["data"] = {"message_id": message_id}
     return frame
 
 
 class _Recorder:
-    """应用回调的记录器：可注入异常（第 n 次调用抛出）。"""
+    """Recorder."""
 
     def __init__(self, fail_on: set[str] | None = None) -> None:
         self.calls: list[tuple[str, bool]] = []
@@ -56,12 +50,12 @@ class _Recorder:
     async def __call__(self, message: dict, inserted: bool) -> None:
         event_id = str(message.get("event_id"))
         if event_id in self.fail_on:
-            raise RuntimeError(f"注入的应用失败：{event_id}")
+            raise RuntimeError(f"meadow bay rain bay failure:{event_id}")
         self.calls.append((event_id, inserted))
 
 
 class _AckRecorder:
-    """写确认回调的记录器：(确认位置, 是否下发 ack, 本批闭合 chunk id 列表)。"""
+    """Ack Recorder."""
 
     def __init__(self) -> None:
         self.calls: list[tuple[str, bool, list[str]]] = []
@@ -78,7 +72,7 @@ async def _run_ingestor(
     ack_recorder: _AckRecorder | None = None,
     ack_min_interval: float | None = None,
 ) -> tuple[_Recorder, BaseException | None]:
-    """把一串帧灌进管道跑到停止，返回（记录器，失败异常或 None）。"""
+    """Run ingestor."""
     recorder = recorder or _Recorder()
     turn_id = new_turn_id()
     session_id = new_session_id()
@@ -110,13 +104,13 @@ async def _run_ingestor(
 
 @pytest.mark.asyncio
 async def test_batching_preserves_order_and_persists(tmp_path: Path) -> None:
-    """多帧一次性灌入：按序应用、全部持久化、顺序与入队一致。"""
+    """Test that batching preserves order and persists."""
     db, store = await _make_store(tmp_path)
     try:
         frames = [_frame(f"ev_{i}") for i in range(50)]
         recorder, failure = await _run_ingestor(store, frames)
         assert failure is None
-        # 应用顺序 = 入队顺序，全部首次写入
+
         assert [event_id for event_id, _ in recorder.calls] == [f"ev_{i}" for i in range(50)]
         assert all(inserted for _, inserted in recorder.calls)
     finally:
@@ -125,7 +119,7 @@ async def test_batching_preserves_order_and_persists(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_duplicate_flag_passed_through(tmp_path: Path) -> None:
-    """重复帧（event_id 已存在）：写库返回 False，应用回调收到 inserted=False。"""
+    """Test that duplicate flag passed through."""
     db, store = await _make_store(tmp_path)
     try:
         dup = _frame("ev_dup")
@@ -138,13 +132,13 @@ async def test_duplicate_flag_passed_through(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_apply_failure_closes_connection(tmp_path: Path) -> None:
-    """应用回调抛异常：记录日志 + 关闭连接 + 消费协程退出（不再处理后续帧）。"""
+    """Test that apply failure closes connection."""
     db, store = await _make_store(tmp_path)
     try:
         recorder = _Recorder(fail_on={"ev_bad"})
         frames = [_frame("ev_bad"), _frame("ev_after")]
         _, failure = await _run_ingestor(store, frames, recorder=recorder)
-        # 连接被关闭（携带注入的异常），ev_after 不再被应用
+
         assert failure is not None
         assert recorder.calls == []
     finally:
@@ -153,7 +147,7 @@ async def test_apply_failure_closes_connection(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_stop_sentinel_consumed_mid_batch(tmp_path: Path) -> None:
-    """停止哨兵在批量取帧的窗口被取到：本批处理完后正确收尾（真实 bug 回归）。"""
+    """Test that stop sentinel consumed mid batch."""
     db, store = await _make_store(tmp_path)
     try:
         recorder = _Recorder()
@@ -169,9 +163,9 @@ async def test_stop_sentinel_consumed_mid_batch(tmp_path: Path) -> None:
         ingestor.start()
         for frame in frames:
             await ingestor.put(frame)
-        # 不等消费协程追上，立刻停止：哨兵大概率落在批量取帧的窗口里
+
         await ingestor.stop_and_drain()
-        # 哨兵之前的帧全部被应用（顺序保持），且没有帧被丢
+
         assert [event_id for event_id, _ in recorder.calls] == [f"ev_{i}" for i in range(5)]
     finally:
         await db.close()
@@ -179,7 +173,7 @@ async def test_stop_sentinel_consumed_mid_batch(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_put_fails_after_pipeline_failure(tmp_path: Path) -> None:
-    """管道死亡后 put 立刻失败：读帧循环不会在无人消费的队列上永久阻塞。"""
+    """Test that put fails after pipeline failure."""
     db, store = await _make_store(tmp_path)
     try:
         recorder = _Recorder(fail_on={"ev_bad"})
@@ -197,8 +191,8 @@ async def test_put_fails_after_pipeline_failure(tmp_path: Path) -> None:
         )
         ingestor.start()
         await ingestor.put(_frame("ev_bad"))
-        # 等消费协程死亡
-        while ingestor._task is None or not ingestor._task.done():  # noqa: SLF001 - 测试断言内部状态
+
+        while ingestor._task is None or not ingestor._task.done():
             await asyncio.sleep(0.01)
         with pytest.raises(ConnectionError):
             await ingestor.put(_frame("ev_after"))
@@ -206,16 +200,9 @@ async def test_put_fails_after_pipeline_failure(tmp_path: Path) -> None:
         await db.close()
 
 
-# ---- 写确认调度（协议 §6 确认应答）----
-
-
 @pytest.mark.asyncio
 async def test_ack_fires_on_message_closure(tmp_path: Path) -> None:
-    """闭合边界立即确认：message_id 切换即使远超节流间隔也触发 ack，
-    闭合消息的 chunk event_id 随回调交付（打开消息的 chunk 不在列）。
-
-    全部帧先入队再启动消费协程，保证它们落在同一批次里（确定性的批次构造）。
-    """
+    """Test that ack fires on message closure."""
     db, store = await _make_store(tmp_path)
     try:
         acks = _AckRecorder()
@@ -230,12 +217,11 @@ async def test_ack_fires_on_message_closure(tmp_path: Path) -> None:
             ack_min_interval=9999.0,
         )
         for event_id, message_id in (("ev_c1", "msg_a"), ("ev_c2", "msg_a"), ("ev_c3", "msg_b")):
-            ingestor._queue.put_nowait(_chunk(event_id, message_id))  # noqa: SLF001 - 测试构造批次
-        ingestor._queue.put_nowait(_frame("ev_tail"))  # noqa: SLF001 - 测试构造批次
+            ingestor._queue.put_nowait(_chunk(event_id, message_id))
+        ingestor._queue.put_nowait(_frame("ev_tail"))
         ingestor.start()
         await ingestor.stop_and_drain()
-        # 一个批次一次确认：批次里有闭合边界（msg_a -> msg_b），确认位置取批次末帧；
-        # 闭合组只含 msg_a 的 chunk（msg_b 仍打开）
+
         assert acks.calls == [("ev_tail", True, ["ev_c1", "ev_c2"])]
     finally:
         await db.close()
@@ -243,7 +229,7 @@ async def test_ack_fires_on_message_closure(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_ack_throttled_without_closure(tmp_path: Path) -> None:
-    """无闭合边界：首批立即确认，节流间隔内的后续批次不再确认。"""
+    """Test that ack throttled without closure."""
     db, store = await _make_store(tmp_path)
     try:
         acks = _AckRecorder()
@@ -258,15 +244,16 @@ async def test_ack_throttled_without_closure(tmp_path: Path) -> None:
             ack_min_interval=9999.0,
         )
         ingestor.start()
-        # 第一批：同一条消息的连续块，无闭合边界，但首批立即确认
+
         await ingestor.put(_chunk("ev_1", "msg_a"))
         deadline = asyncio.get_running_loop().time() + 5
         while not acks.calls:
-            assert asyncio.get_running_loop().time() < deadline, "等首批确认超时"
+            assert asyncio.get_running_loop().time() < deadline, (
+                "pine teal fir marsh confirm timeout when"
+            )
             await asyncio.sleep(0.01)
         assert acks.calls == [("ev_1", True, [])]
-        # 第二批：仍无闭合边界，处于节流间隔内——确认位置推进（回调逐批次触发）
-        # 但一律不下发 ack；批次边界随消费节奏浮动，断言只看调度结果
+
         await ingestor.put(_chunk("ev_2", "msg_a"))
         await ingestor.put(_frame("ev_3"))
         await asyncio.sleep(0.05)
@@ -281,7 +268,7 @@ async def test_ack_throttled_without_closure(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_ack_every_batch_when_interval_zero(tmp_path: Path) -> None:
-    """节流间隔为 0：每个批次都确认（确认位置逐批推进）。"""
+    """Test that ack every batch when interval zero."""
     db, store = await _make_store(tmp_path)
     try:
         acks = _AckRecorder()
@@ -309,7 +296,7 @@ async def test_ack_every_batch_when_interval_zero(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_no_ack_callback_is_fine(tmp_path: Path) -> None:
-    """未接写确认回调（老形态）：管道照常工作，行为与旧版一致。"""
+    """Test that no ack callback is fine."""
     db, store = await _make_store(tmp_path)
     try:
         frames = [_chunk("ev_c1", "msg_a"), _chunk("ev_c2", "msg_b")]
@@ -322,7 +309,7 @@ async def test_no_ack_callback_is_fine(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_turn_finished_closes_open_chunk_group(tmp_path: Path) -> None:
-    """turn_finished 闭合当前打开的消息：打开消息的 chunk id 进闭合列表（收尾 flush 同源）。"""
+    """Test that turn finished closes open chunk group."""
     db, store = await _make_store(tmp_path)
     try:
         acks = _AckRecorder()
@@ -336,12 +323,12 @@ async def test_turn_finished_closes_open_chunk_group(tmp_path: Path) -> None:
             on_persisted=acks,
             ack_min_interval=9999.0,
         )
-        ingestor._queue.put_nowait(_chunk("ev_c1", "msg_a"))  # noqa: SLF001 - 测试构造批次
-        ingestor._queue.put_nowait(_frame("ev_finish", "turn_finished"))  # noqa: SLF001 - 测试构造批次
+        ingestor._queue.put_nowait(_chunk("ev_c1", "msg_a"))
+        ingestor._queue.put_nowait(_frame("ev_finish", "turn_finished"))
         ingestor.start()
         await ingestor.stop_and_drain()
         assert ("ev_finish", True, ["ev_c1"]) in acks.calls
-        # 闭合后打开分组清空：后续不会再重复交付
+
         assert all("ev_c1" not in closed for _, _, closed in acks.calls[1:] if closed)
     finally:
         await db.close()
@@ -349,16 +336,16 @@ async def test_turn_finished_closes_open_chunk_group(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_delete_events_by_ids_removes_only_given_rows(tmp_path: Path) -> None:
-    """按 event_id 列表删除：只删给定行；空列表直接返回 0。"""
+    """Test that delete events by ids removes only given rows."""
     db, store = await _make_store(tmp_path)
     try:
         frames = [_frame(f"ev_{i}") for i in range(5)]
         recorder, failure = await _run_ingestor(store, frames)
         assert failure is None
-        deleted = await store.delete_events_by_ids(["ev_0", "ev_2", "ev_4", "ev_不存在"])
+        deleted = await store.delete_events_by_ids(["ev_0", "ev_2", "ev_4", "ev_missing"])
         assert deleted == 3
-        # 直接验证剩余行：ev_1 / ev_3 还在
-        async with store._conn.execute(  # noqa: SLF001 - 测试断言内部状态
+
+        async with store._conn.execute(
             "SELECT event_id FROM events WHERE event_id LIKE 'ev_%' ORDER BY event_id"
         ) as cursor:
             remaining_ids = [row[0] for row in await cursor.fetchall()]

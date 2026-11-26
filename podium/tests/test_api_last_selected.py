@@ -67,7 +67,7 @@ async def test_last_selected_recorded_on_single_mode_creation(podium_config) -> 
             json={
                 "provider": "opencode",
                 "workdir": WORKDIR,
-                "text": "帮我整理安装步骤",
+                "text": "linden wave glade reed step",
                 "agent": "build",
                 "thought_level": "low",
                 "model": "acme/big-one",
@@ -91,14 +91,14 @@ async def test_last_selected_recorded_on_orchestrated_creation(podium_config, tm
     provider stays null (recorded as carried, not resolved)."""
     async with running_podium(podium_config) as pod:
         await create_template(pod, TEMPLATE)
-        install_runner(pod, {"a": "方案正文 OUT", "b": "完成"})
+        install_runner(pod, {"a": "plan body OUT", "b": "completed"})
         status, _ = await http_json(
             "POST",
             f"{pod.base_url}/api/sessions",
             json={
                 "conductor_template": "demo-pipeline",
                 "workdir": str(tmp_path),
-                "text": "用户输入",
+                "text": "user input",
             },
         )
         assert status == 202
@@ -119,21 +119,20 @@ async def test_last_selected_unchanged_on_failed_creation(podium_config) -> None
         status, _ = await http_json(
             "POST",
             f"{pod.base_url}/api/sessions",
-            json={"provider": "opencode", "workdir": WORKDIR, "text": "第一次创建"},
+            json={"provider": "opencode", "workdir": WORKDIR, "text": "first time create"},
         )
         assert status == 202
         status, first = await http_json("GET", f"{pod.base_url}/api/last-selected")
         assert status == 200
         assert first["provider"] == "opencode"
 
-        # workdir 不存在 -> 400，记忆不变
         status, body = await http_json(
             "POST",
             f"{pod.base_url}/api/sessions",
             json={"provider": "kimi", "workdir": "/nonexistent-dir-xyz", "text": "x"},
         )
         assert status == 400
-        # 模板不存在 -> 404，记忆不变
+
         status, body = await http_json(
             "POST",
             f"{pod.base_url}/api/sessions",
@@ -144,7 +143,7 @@ async def test_last_selected_unchanged_on_failed_creation(podium_config) -> None
             },
         )
         assert status == 404
-        # 单一模式缺 provider -> 400，记忆不变
+
         status, body = await http_json(
             "POST",
             f"{pod.base_url}/api/sessions",
@@ -165,7 +164,7 @@ async def test_last_selected_unchanged_on_append_turn(podium_config) -> None:
         status, created = await http_json(
             "POST",
             f"{pod.base_url}/api/sessions",
-            json={"provider": "opencode", "workdir": WORKDIR, "text": "第一次创建"},
+            json={"provider": "opencode", "workdir": WORKDIR, "text": "first time create"},
         )
         assert status == 202
         await wait_turn_terminal(pod.store, created["turn_id"])
@@ -175,7 +174,7 @@ async def test_last_selected_unchanged_on_append_turn(podium_config) -> None:
         status, _ = await http_json(
             "POST",
             f"{pod.base_url}/api/sessions/{created['session_id']}/turns",
-            json={"text": "后续输入", "agent": "review", "model": "acme/other"},
+            json={"text": "after continue input", "agent": "review", "model": "acme/other"},
         )
         assert status == 202
 

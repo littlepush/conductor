@@ -141,7 +141,7 @@ def extract_turn_params(
 
 
 def _temp_roots() -> list[str]:
-    """当前生效的临时根目录列表（测试会替换本函数来放宽守卫，见 tests/conftest.py）。"""
+    """Temp roots."""
     return [
         os.path.realpath(tempfile.gettempdir()),
         os.path.realpath("/var/tmp"),
@@ -150,14 +150,7 @@ def _temp_roots() -> list[str]:
 
 
 def is_temp_path(path: str) -> bool:
-    """判断一个绝对路径是否位于临时目录里（临时目录不能当工作目录）。
-
-    覆盖三类位置：
-    - 系统临时目录（tempfile.gettempdir()，含 /tmp 与 macOS 的 $TMPDIR）；
-    - /var/tmp；
-    - 当前用户的 $HOME/.agents/tmp/；
-    - 旧版使用的任意项目下的 .opencode/tmp/。
-    """
+    """Is temp path."""
     real = os.path.realpath(path)
     if any(real == root or real.startswith(root + os.sep) for root in _temp_roots()):
         return True
@@ -172,17 +165,13 @@ def is_temp_path(path: str) -> bool:
 def resolve_workdir(
     explicit: str | None, default_workdir: str | None
 ) -> tuple[str | None, web.Response | None]:
-    """Resolve the final workdir and validate its existence (§8.2: it must be an existing directory, otherwise 400).
-
-    临时目录（/tmp、$TMPDIR、$HOME/.agents/tmp 等）一律拒绝（400）：临时目录是一次性
-    的，写进会话 default_workdir 后目录被清掉，会话的文件面板与文件树就全部失效。
-    """
+    """Resolve workdir."""
     workdir = explicit or default_workdir
     if not workdir:
         return None, bad_request(
             "missing workdir (this session has no default, provide it explicitly)"
         )
-    # 先展开 ~ 和相对路径，保证入库的是绝对路径，后续启动 baton 拿到的也是可直接用的路径
+
     workdir = os.path.abspath(os.path.expanduser(workdir))
     if not os.path.isdir(workdir):
         return None, bad_request(f"workdir is not an existing directory: {workdir}")

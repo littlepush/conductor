@@ -1,21 +1,22 @@
-// 防回归检查（Issue #166）：mono 字体只允许出现在白名单选择器/文件——
-// mono 只留给数据值（输入框/下拉/列表编辑器里的值、chip 上的产物 key 与步骤 id、
-// 画布连线标签与节点名、终端内容、数值读数）。界面文字一律 body。
+// Regression check (Issue #166): mono fonts are allowed only in approved
+// selectors or files. Reserve mono for data values, artifact keys, step IDs,
+// canvas labels, node names, terminal content, and numeric readings. Use the
+// body font for interface text.
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 
-// 范围（#166）：features/settings/templates/——本批修复域。全站 mono 治理
-// （components / console / mobile 的 200+ 处）另行立项，不在本检查范围。
+// Scope for #166: features/settings/templates. Other areas are checked by
+// their own work items and are outside this script's scope.
 const SRC = new URL("../src/features/settings/templates", import.meta.url).pathname;
-// 白名单：文件级（终端内容/数据值组件）或「文件:选择器」级
+// Allow entries by file or by file and selector.
 const WHITELIST_FILES = new Set([
   "features/terminal-dock/TerminalDock.module.css",
   "features/settings/templates/ListEditor.module.css",
   "features/settings/templates/canvasNodes.module.css",
   "features/settings/templates/StepNode.module.css",
 ]);
-// 数据值豁免白名单（选择器级）：mono 只留给数据值——
-// 顶栏模板名（id 数据值）/ 缩放数值读数 / 连线标签 / 画布节点名与终态胶囊 / 列表编辑器值
+// Selector exceptions contain data values such as template IDs, zoom values,
+// edge labels, canvas node names, terminal-state chips, and list values.
 const WHITELIST_RULES = new Set([
   "TemplateEditor.module.css:.titleName",
   "TemplateEditor.module.css:.zoomLabel",
@@ -37,7 +38,7 @@ function walk(dir) {
     const rel = full.slice(SRC.length + 1).replaceAll("\\", "/");
     if (WHITELIST_FILES.has(rel)) continue;
     const text = readFileSync(full, "utf8");
-    // 逐选择器块检查：块内有 font-mono 且选择器不在白名单 → 违规
+    // Reject a selector block that uses font-mono without an exception.
     const blocks = text.match(/[^{}]+\{[^{}]*\}/g) || [];
     for (const block of blocks) {
       const rawSelector = block.split("{")[0].trim();
@@ -46,13 +47,13 @@ function walk(dir) {
       const fileName = rel.split("/").pop();
       const key = `${fileName}:${selector.split(":")[0]}`;
       const whitelisted = [...WHITELIST_RULES].some((rule) => key.startsWith(rule));
-      if (!whitelisted) violations.push(`${rel}: "${selector}" 使用 mono（界面文字应 body；mono 仅限数据值白名单）`);
+      if (!whitelisted) violations.push(`${rel}: "${selector}" uses mono for interface text; mono is limited to approved data values`);
     }
   }
 }
 walk(SRC);
 if (violations.length) {
-  console.error("mono 字体违规（Issue #166 防回归）：");
+  console.error("Mono font violations (Issue #166 regression check):");
   for (const v of violations) console.error("  " + v);
   process.exit(1);
 }

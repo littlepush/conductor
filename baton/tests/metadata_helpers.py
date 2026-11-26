@@ -1,8 +1,4 @@
-"""metadata 测试共享的构造助手（merge / render / acp 三份测试共用，避免多份拷贝）。
-
-builder 只负责把常用字段填上合理缺省值，构造出的条目交给 ChannelResult 后
-会统一盖 source 章（见 model.ChannelResult.__post_init__）。
-"""
+"""Metadata helpers module."""
 
 from __future__ import annotations
 
@@ -18,13 +14,12 @@ from baton.metadata.model import (
     ThoughtLevelEntry,
 )
 
-# 两个常用通道名（来源标注与合并规则的路由键）
 ACP = "acp"
 SERVER = "opencode-server"
 
 
 def model(entry_id: str, *, name: str | None = None, default: bool = False) -> ModelEntry:
-    """构造一条模型记录：id 按「provider_id/model_id」拆开填。"""
+    """Model."""
     provider_id, _, model_id = entry_id.rpartition("/")
     return ModelEntry(
         id=entry_id,
@@ -44,7 +39,7 @@ def agent(
     hidden: bool = False,
     description: str = "",
 ) -> AgentEntry:
-    """构造一条 agent 记录。"""
+    """Agent."""
     return AgentEntry(
         id=entry_id,
         name=name if name is not None else entry_id,
@@ -56,19 +51,19 @@ def agent(
 
 
 def skill(entry_id: str, *, description: str = "") -> SkillEntry:
-    """构造一条 skill 记录。"""
+    """Skill."""
     return SkillEntry(id=entry_id, name=entry_id, description=description)
 
 
 def command(name: str, *, description: str = "") -> CommandEntry:
-    """构造一条 command 记录。"""
+    """Command."""
     return CommandEntry(name=name, description=description)
 
 
 def thought_level(
     value: str, *, name: str | None = None, default: bool = False
 ) -> ThoughtLevelEntry:
-    """构造一条推理力度档位记录。"""
+    """Thought level."""
     return ThoughtLevelEntry(value=value, name=name if name is not None else value, default=default)
 
 
@@ -84,7 +79,7 @@ def channel(
     agent_version: str | None = None,
     warnings: Sequence[str] = (),
 ) -> ChannelResult:
-    """构造一个通道的中间结构（构造时自动给条目盖 source 章）。"""
+    """Channel."""
     return ChannelResult(
         channel=name,
         models=list(models),

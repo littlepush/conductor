@@ -35,7 +35,7 @@ async def open_active_turn(pod, session_id: str, provider: str = "fake"):
         session_id=session_id,
         provider=provider,
         workdir="/tmp/x",
-        prompt_blocks=[{"type": "text", "text": "测试 prompt"}],
+        prompt_blocks=[{"type": "text", "text": "test prompt"}],
     )
 
 
@@ -76,22 +76,22 @@ async def send_event(ws, event: dict) -> None:
 
 
 async def receive_command(ws, cmd: str, timeout: float = 5) -> dict:
-    """收下一帧指定命令（跳过路径上穿插的 ack 确认帧——写确认引入的常规下行帧）。"""
+    """Receive command."""
     deadline = asyncio.get_running_loop().time() + timeout
     while True:
         remaining = deadline - asyncio.get_running_loop().time()
-        assert remaining > 0, f"等命令 {cmd} 超时"
+        assert remaining > 0, f"ash fir cedar sand {cmd} timeout when"
         reply = await asyncio.wait_for(ws.receive(), timeout=remaining)
         assert reply.type == aiohttp.WSMsgType.TEXT
         frame = json.loads(reply.data)
         if frame.get("cmd") == "ack":
             continue
-        assert frame.get("cmd") == cmd, f"期望命令 {cmd}，实际 {frame.get('cmd')}"
+        assert frame.get("cmd") == cmd, f"mist frost harbor bay {cmd}, actual {frame.get('cmd')}"
         return frame
 
 
 async def assert_no_command(ws, timeout: float) -> None:
-    """断言窗口内除 ack 确认帧外没有任何下行帧。"""
+    """Assert no command."""
     deadline = asyncio.get_running_loop().time() + timeout
     while True:
         remaining = deadline - asyncio.get_running_loop().time()
@@ -102,7 +102,9 @@ async def assert_no_command(ws, timeout: float) -> None:
         except TimeoutError:
             return
         frame = json.loads(reply.data)
-        assert frame.get("cmd") == "ack", f"不应有下行帧，实际 {frame.get('cmd')}"
+        assert frame.get("cmd") == "ack", (
+            f"blue ridge wave oak with under ocean oak fog rose, actual {frame.get('cmd')}"
+        )
 
 
 @pytest.mark.asyncio
@@ -228,7 +230,7 @@ async def test_prompt_delivered_after_session_started(podium_config) -> None:
             assert prompt["session_id"] == session_id
             assert prompt["cmd_id"]
             # The delivered blocks = the user block + the environment hint (no step line for a simple turn)
-            assert prompt["prompt"][0] == {"type": "text", "text": "测试 prompt"}
+            assert prompt["prompt"][0] == {"type": "text", "text": "test prompt"}
             env_block = prompt["prompt"][-1]
             assert env_block["type"] == "text"
             assert f"Current SessionId: {session_id}" in env_block["text"]
@@ -340,8 +342,8 @@ def human_request_event(session_id: str, event_id: str, **data) -> dict:
     payload = {
         "request_id": "hr_1",
         "kind": "question",
-        "title": "请确认数据库类型",
-        "description": "PostgreSQL 还是 MySQL",
+        "title": "please confirm database type",
+        "description": "PostgreSQL or MySQL",
         "options": ["PostgreSQL", "MySQL"],
     }
     payload.update(data)
@@ -356,7 +358,7 @@ def human_request_closed_event(session_id: str, event_id: str, **data) -> dict:
 
 
 class FrameCollector:
-    """测试订阅器：把广播帧按序收进列表（断言人工应答后的 job 帧用）。"""
+    """Frame Collector."""
 
     def __init__(self) -> None:
         self.frames: list[dict] = []
@@ -371,9 +373,7 @@ class FrameCollector:
 
 @pytest.mark.asyncio
 async def test_human_answer_publishes_job_frame(podium_config) -> None:
-    """pause 等待经 human-input 应答后：立刻向网页客户端广播 job 帧
-    （waiting_human → running）——网页端人工请求横幅的显隐挂在该帧上，
-    不广播则横幅一直挂着（2026-11-04 用户反馈）。"""
+    """Test that human answer publishes job frame."""
     template = {
         "name": "t",
         "entry": "a",
@@ -393,19 +393,19 @@ async def test_human_answer_publishes_job_frame(podium_config) -> None:
             await close_ws(ws_session)
         job_row = await pod.store.get_job(ctx.job_id)
         assert job_row["status"] == "waiting_human"
-        # 订阅会话广播后提交应答
+
         collector = FrameCollector()
         pod.bus.subscribe(subscriber=collector, session_id=session_id, sub_id="test_frames")
         async with (
             aiohttp.ClientSession() as http,
             http.post(
                 f"{pod.base_url}/api/sessions/{session_id}/turns/{ctx.turn_id}/human-input",
-                json={"choice": "PostgreSQL", "text": "选 PG"},
+                json={"choice": "PostgreSQL", "text": "select PG"},
             ) as resp,
         ):
             assert resp.status == 202
         job_frames = [f for f in collector.frames if f.get("frame") == "job"]
-        assert job_frames, "应答落库后必须广播 job 帧"
+        assert job_frames, "pine wave sage birch after must broadcast job frame"
         frame_job = job_frames[-1]["job"]
         assert frame_job["status"] == "running"
         assert frame_job["wait_kind"] is None
@@ -413,9 +413,7 @@ async def test_human_answer_publishes_job_frame(podium_config) -> None:
 
 @pytest.mark.asyncio
 async def test_human_answer_materializes_user_message(podium_config) -> None:
-    """agent_question 应答留痕（Issue #120）：提交成功即物化 origin=human 消息
-    并广播 message 帧；随后的 baton 接续原文 chunk（§7.1.7 human_input 标记）
-    不再重复落库，避免同一句话出现两条用户消息。"""
+    """Test that human answer materializes user message."""
     template = {
         "name": "t",
         "entry": "a",
@@ -437,7 +435,7 @@ async def test_human_answer_materializes_user_message(podium_config) -> None:
             await assert_no_command(ws, 0.5)
             async with (
                 aiohttp.ClientSession() as http,
-                http.post(url, json={"choice": "PostgreSQL", "text": "选 PG"}) as resp,
+                http.post(url, json={"choice": "PostgreSQL", "text": "select PG"}) as resp,
             ):
                 assert resp.status == 202
             frame = await receive_command(ws, "human_request_resolve")
@@ -445,24 +443,24 @@ async def test_human_answer_materializes_user_message(podium_config) -> None:
         finally:
             await close_ws(ws_session)
 
-        # 物化的用户消息：逐问拼装原文归因于等待 job
         msgs = await pod.store.list_job_messages(
             ctx.turn_id, ctx.job_id, role="user", origin="human"
         )
         assert len(msgs) == 1
-        assert msgs[0]["content_text"] == '请确认数据库类型: chose "PostgreSQL", added "选 PG"'
+        assert (
+            msgs[0]["content_text"]
+            == 'please confirm database type: chose "PostgreSQL", added "select PG"'
+        )
 
-        # 即时广播 message 帧（网页端不刷新即可见）
         message_frames = [f for f in collector.frames if f.get("frame") == "message"]
         assert len(message_frames) == 1
         assert message_frames[0]["message"]["origin"] == "human"
         assert message_frames[0]["message"]["job_id"] == ctx.job_id
         assert message_frames[0]["message"]["request_id"] == "hr_1"
         assert message_frames[0]["message"]["text"] == (
-            '请确认数据库类型: chose "PostgreSQL", added "选 PG"'
+            'please confirm database type: chose "PostgreSQL", added "select PG"'
         )
 
-        # baton 的接续原文 chunk（同内容 + human_input 标记）：不再重复落库
         ws_session = await connect_ws(pod, ctx.token)
         ws = ws_session[0]
         try:
@@ -477,7 +475,7 @@ async def test_human_answer_materializes_user_message(podium_config) -> None:
                 block_index=0,
                 content={
                     "type": "text",
-                    "text": '请确认数据库类型: chose "PostgreSQL", added "选 PG"',
+                    "text": 'please confirm database type: chose "PostgreSQL", added "select PG"',
                 },
                 synthetic_message_id=True,
                 human_input=True,
@@ -494,9 +492,7 @@ async def test_human_answer_materializes_user_message(podium_config) -> None:
 
 @pytest.mark.asyncio
 async def test_free_text_answer_passes_through_to_baton(podium_config) -> None:
-    """自由文本应答（choice 空 + text 非空，Issue #69）：提问类等待放行，
-    202 running，决定命令以 action=answer / choice 空串 / text 原样下发——
-    送达方式（直达 / 拒绝后接续）由 baton 按请求形态分流，服务端不感知。"""
+    """Test that free text answer passes through to baton."""
     template = {
         "name": "t",
         "entry": "a",
@@ -516,7 +512,7 @@ async def test_free_text_answer_passes_through_to_baton(podium_config) -> None:
                 aiohttp.ClientSession() as http,
                 http.post(
                     f"{pod.base_url}/api/sessions/{session_id}/turns/{ctx.turn_id}/human-input",
-                    json={"text": "不用选项，直接按我说的做"},
+                    json={"text": "do not option, directly leaf lake grove coral"},
                 ) as resp,
             ):
                 assert resp.status == 202
@@ -526,7 +522,7 @@ async def test_free_text_answer_passes_through_to_baton(podium_config) -> None:
             assert frame["action"] == "answer"
             assert frame["request_id"] == "hr_1"
             assert frame["choice"] == ""
-            assert frame["text"] == "不用选项，直接按我说的做"
+            assert frame["text"] == "do not option, directly leaf lake grove coral"
         finally:
             await close_ws(ws_session)
         job_row = await pod.store.get_job(ctx.job_id)
@@ -537,8 +533,7 @@ async def test_free_text_answer_passes_through_to_baton(podium_config) -> None:
 async def test_free_text_answer_rejected_for_permission_and_multi_question(
     podium_config,
 ) -> None:
-    """自由文本应答的边界：授权类（应答必须是选项）与多问题请求（逐问选项
-    作答）都 400，等待不解除。"""
+    """Test that free text answer rejected for permission and multi question."""
     template = {
         "name": "t",
         "entry": "a",
@@ -553,16 +548,16 @@ async def test_free_text_answer_rejected_for_permission_and_multi_question(
         try:
             reply = await attach(ws, ctx, instance="baton@test/aaaaaa")
             assert reply.type == aiohttp.WSMsgType.TEXT
-            # 授权类进入等待
+
             await send_event(ws, human_request_event(session_id, "ev_hr_p", kind="permission"))
             await assert_no_command(ws, 0.5)
             async with (
                 aiohttp.ClientSession() as http,
-                http.post(url, json={"text": "放行吧"}) as resp,
+                http.post(url, json={"text": "violet vale shore lake"}) as resp,
             ):
                 assert resp.status == 400
                 assert "permission requests" in (await resp.json())["error"]["message"]
-            # 先以选项应答解除授权等待（等待中的载荷不随新事件替换）
+
             async with (
                 aiohttp.ClientSession() as http,
                 http.post(url, json={"choice": "PostgreSQL"}) as resp,
@@ -571,7 +566,7 @@ async def test_free_text_answer_rejected_for_permission_and_multi_question(
             frame = await receive_command(ws, "human_request_resolve")
             assert frame["action"] == "answer"
             assert frame["choice"] == "PostgreSQL"
-            # 多问题（questions ≥ 2）进入等待（独立 request_id——seen 登记按它去重）
+
             await send_event(
                 ws,
                 human_request_event(
@@ -579,30 +574,36 @@ async def test_free_text_answer_rejected_for_permission_and_multi_question(
                     "ev_hr_m",
                     request_id="hr_2",
                     questions=[
-                        {"header": "一", "question": "第一问", "options": ["a1", "a2"]},
-                        {"header": "二", "question": "第二问", "options": ["b1", "b2"]},
+                        {
+                            "header": "one",
+                            "question": "wave frost maple rose",
+                            "options": ["a1", "a2"],
+                        },
+                        {
+                            "header": "two",
+                            "question": "vale hill rain grove",
+                            "options": ["b1", "b2"],
+                        },
                     ],
                 ),
             )
             await assert_no_command(ws, 0.5)
             async with (
                 aiohttp.ClientSession() as http,
-                http.post(url, json={"text": "整体自由回答"}) as resp,
+                http.post(url, json={"text": "stone harbor hill moss"}) as resp,
             ):
                 assert resp.status == 400
                 assert "one question at a time" in (await resp.json())["error"]["message"]
         finally:
             await close_ws(ws_session)
-        # 两次 400 都不解除等待（仍挂在多问题这条上）
+
         job_row = await pod.store.get_job(ctx.job_id)
         assert job_row["status"] == "waiting_human"
 
 
 @pytest.mark.asyncio
 async def test_multi_question_answers_as_per_question_objects(podium_config) -> None:
-    """多问题逐问作答（Issue #102 定稿）：每问一个 {choice, text}——choice 是
-    该问选项（multiSelect 问题给数组），text 是该问自由输入；决定命令原样
-    携带对象数组下发 baton，送达方式由 baton 分流。"""
+    """Test that multi question answers as per question objects."""
     template = {
         "name": "t",
         "steps": {"a": {"provider": "fake", "config": "c", "on_human_request": "pause"}},
@@ -625,41 +626,44 @@ async def test_multi_question_answers_as_per_question_objects(podium_config) -> 
                     request_id="hr_obj",
                     questions=[
                         {
-                            "header": "一",
-                            "question": "第一问",
+                            "header": "one",
+                            "question": "wave frost maple rose",
                             "options": ["a1", "a2"],
                             "multiSelect": True,
                         },
-                        {"header": "二", "question": "第二问", "options": ["b1", "b2"]},
+                        {
+                            "header": "two",
+                            "question": "vale hill rain grove",
+                            "options": ["b1", "b2"],
+                        },
                     ],
                 ),
             )
             await assert_no_command(ws, 0.5)
             async with aiohttp.ClientSession() as http:
-                # 非多选问题给数组 choice → 400
                 async with http.post(
                     url,
                     json={"answers": [{"choice": ["a1"]}, {"choice": ["b1", "b2"]}]},
                 ) as resp:
                     assert resp.status == 400
                     assert "single-select" in (await resp.json())["error"]["message"]
-                # 某问 choice 与 text 全空 → 400
+
                 async with http.post(
                     url, json={"answers": [{"choice": "a1"}, {"text": "  "}]}
                 ) as resp:
                     assert resp.status == 400
-                # 越界选项 → 400
+
                 async with http.post(
                     url, json={"answers": [{"choice": "a1"}, {"choice": "b3"}]}
                 ) as resp:
                     assert resp.status == 400
-                # 合法：多选给数组 + 另一问纯自由输入（含补充文本）
+
                 async with http.post(
                     url,
                     json={
                         "answers": [
                             {"choice": ["a1", "a2"]},
-                            {"choice": "b1", "text": "再补一句"},
+                            {"choice": "b1", "text": "river pine snow marsh"},
                         ]
                     },
                 ) as resp:
@@ -669,7 +673,7 @@ async def test_multi_question_answers_as_per_question_objects(podium_config) -> 
             assert frame["request_id"] == "hr_obj"
             assert frame["answers"] == [
                 {"choice": ["a1", "a2"]},
-                {"choice": "b1", "text": "再补一句"},
+                {"choice": "b1", "text": "river pine snow marsh"},
             ]
         finally:
             await close_ws(ws_session)
@@ -679,9 +683,7 @@ async def test_multi_question_answers_as_per_question_objects(podium_config) -> 
 
 @pytest.mark.asyncio
 async def test_stream_user_message_persisted_as_human_origin(podium_config) -> None:
-    """事件流的 role=user 消息（接续原文，baton 协议 §7.1.7）落库为
-    origin=human——与 declared 路径物化的人工文本同语义，消费方按 role=user
-    统一渲染用户行；assistant 消息维持 origin=agent。"""
+    """Test that stream user message persisted as human origin."""
     async with running_podium(podium_config) as pod:
         session_id = await make_session(pod.store)
         ctx = await open_active_turn(pod, session_id)
@@ -698,12 +700,11 @@ async def test_stream_user_message_persisted_as_human_origin(podium_config) -> N
                     session_id=session_id,
                     message_id="msg_user",
                     role="user",
-                    content={"type": "text", "text": "我的自由回答"},
+                    content={"type": "text", "text": "lake olive wave teal"},
                     human_input=True,
                 ),
             )
-            # 换 message_id 闭合 user 消息并落一条 assistant（自身随后由
-            # turn 收尾兜底闭合）
+
             await send_event(
                 ws,
                 make_event(
@@ -712,7 +713,7 @@ async def test_stream_user_message_persisted_as_human_origin(podium_config) -> N
                     session_id=session_id,
                     message_id="msg_asst",
                     role="assistant",
-                    content={"type": "text", "text": "好的"},
+                    content={"type": "text", "text": "okay"},
                 ),
             )
             await _wait_for_message(pod, ctx.turn_id, "msg_user")
@@ -722,14 +723,16 @@ async def test_stream_user_message_persisted_as_human_origin(podium_config) -> N
         by_message_id = {row["message_id"]: row for row in rows}
         assert by_message_id["msg_user"]["origin"] == "human"
         assert by_message_id["msg_user"]["role"] == "user"
-        assert by_message_id["msg_user"]["content_text"] == "我的自由回答"
+        assert by_message_id["msg_user"]["content_text"] == "lake olive wave teal"
 
 
 async def _wait_for_message(pod, turn_id: str, message_id: str) -> None:
-    """等聚合闭合把指定消息写进库（闭合由下一条 chunk 触发，秒级内完成）。"""
+    """Wait for message."""
     deadline = asyncio.get_running_loop().time() + 5
     while True:
-        assert asyncio.get_running_loop().time() < deadline, f"等待消息 {message_id} 落库超时"
+        assert asyncio.get_running_loop().time() < deadline, (
+            f"waiting message {message_id} olive willow moon violet when"
+        )
         rows, _total = await pod.store.list_messages_by_turn(turn_id, 100, 0)
         if any(row["message_id"] == message_id for row in rows):
             return
@@ -738,10 +741,7 @@ async def _wait_for_message(pod, turn_id: str, message_id: str) -> None:
 
 @pytest.mark.asyncio
 async def test_human_request_closed_withdraws_wait(podium_config) -> None:
-    """agent 自行结束提问（human_request_closed）：撤掉 agent_question 等待态
-    （job 回 running、清掉 waiting_request、广播 job 帧），迟到的提交走既有
-    409（not_waiting）。对应 baton 对 AskUserQuestion 内置计时器到点自动作答
-    的识别上报（Issue #66）。"""
+    """Test that human request closed withdraws wait."""
     template = {
         "name": "t",
         "entry": "a",
@@ -765,18 +765,18 @@ async def test_human_request_closed_withdraws_wait(podium_config) -> None:
             await asyncio.sleep(0.2)
         finally:
             await close_ws(ws_session)
-        # 等待态撤除：job 回运行态，等待载荷清空
+
         job_row = await pod.store.get_job(ctx.job_id)
         assert job_row["status"] == "running"
         assert job_row["wait_kind"] is None
         assert job_row["waiting_request_json"] is None
-        # 广播 job 帧（提问卡片据此显示「agent 已自行继续」）
+
         job_frames = [f for f in collector.frames if f.get("frame") == "job"]
-        assert job_frames, "等待撤除后必须广播 job 帧"
+        assert job_frames, "waiting mist glade sage maple after must broadcast job frame"
         frame_job = job_frames[-1]["job"]
         assert frame_job["status"] == "running"
         assert frame_job["wait_kind"] is None
-        # 迟到的提交走既有 409（not_waiting）
+
         async with (
             aiohttp.ClientSession() as http,
             http.post(
@@ -791,12 +791,7 @@ async def test_human_request_closed_withdraws_wait(podium_config) -> None:
 
 @pytest.mark.asyncio
 async def test_human_decline_delivers_decline_decision(podium_config) -> None:
-    """pause 等待经 human-input 拒绝（{"decline": true}）后：job 回 running、广播 job 帧、
-    决定命令以 action=decline 下发（choice / text 恒空）。
-
-    zcode 对 ExitPlanMode 只发一个 Approve 选项，拒绝计划的唯一通路就是这条
-    （协议文档 §7.1.3 的拒绝形态）。提交发生在连接断开期间：决定先存在
-    上下文里，重连后原样重发（flush 的 action 透传）。"""
+    """Test that human decline delivers decline decision."""
     template = {
         "name": "t",
         "entry": "a",
@@ -816,7 +811,7 @@ async def test_human_decline_delivers_decline_decision(podium_config) -> None:
             await close_ws(ws_session)
         job_row = await pod.store.get_job(ctx.job_id)
         assert job_row["status"] == "waiting_human"
-        # 连接断开期间提交拒绝：落库生效（job 回 running）但命令暂存未送达
+
         collector = FrameCollector()
         pod.bus.subscribe(subscriber=collector, session_id=session_id, sub_id="test_frames")
         async with (
@@ -831,7 +826,7 @@ async def test_human_decline_delivers_decline_decision(podium_config) -> None:
         assert body["status"] == "running"
         job_frames = [f for f in collector.frames if f.get("frame") == "job"]
         assert job_frames and job_frames[-1]["job"]["status"] == "running"
-        # 重复提交（等待已解除）→ 409
+
         async with (
             aiohttp.ClientSession() as http,
             http.post(
@@ -840,7 +835,7 @@ async def test_human_decline_delivers_decline_decision(podium_config) -> None:
             ) as resp,
         ):
             assert resp.status == 409
-        # 重连后重发的决定命令：action=decline，choice / text 恒空
+
         ws_session = await connect_ws(pod, ctx.token)
         ws = ws_session[0]
         try:
@@ -857,8 +852,7 @@ async def test_human_decline_delivers_decline_decision(podium_config) -> None:
 
 @pytest.mark.asyncio
 async def test_human_decline_validation_matrix(podium_config) -> None:
-    """decline 校验矩阵：非布尔 → 400；与 choice / text 互斥 → 400；
-    授权类请求不支持 decline → 400（授权类靠选项里的 deny 项拒绝）。"""
+    """Test that human decline validation matrix."""
     template = {
         "name": "t",
         "entry": "a",
@@ -872,7 +866,7 @@ async def test_human_decline_validation_matrix(podium_config) -> None:
         try:
             reply = await attach(ws, ctx, instance="baton@test/aaaaaa")
             assert reply.type == aiohttp.WSMsgType.TEXT
-            # 授权类请求进入等待（kind=permission）
+
             await send_event(ws, human_request_event(session_id, "ev_hr_p", kind="permission"))
             await assert_no_command(ws, 0.5)
             url = f"{pod.base_url}/api/sessions/{session_id}/turns/{ctx.turn_id}/human-input"
@@ -881,12 +875,14 @@ async def test_human_decline_validation_matrix(podium_config) -> None:
                     assert resp.status == 400
                 async with http.post(url, json={"decline": True, "choice": "PostgreSQL"}) as resp:
                     assert resp.status == 400
-                async with http.post(url, json={"decline": True, "text": "备注"}) as resp:
+                async with http.post(
+                    url, json={"decline": True, "text": "teal blue hill gold"}
+                ) as resp:
                     assert resp.status == 400
-                # 授权类：拒绝要靠选项里的 deny 项（answer），decline 直接 400
+
                 async with http.post(url, json={"decline": True}) as resp:
                     assert resp.status == 400
-            # 校验失败不解除等待
+
             job_row = await pod.store.get_job(ctx.job_id)
             assert job_row["status"] == "waiting_human"
         finally:
@@ -918,8 +914,8 @@ async def test_human_request_template_step_defaults_pause(podium_config) -> None
         request = json.loads(job_row["waiting_request_json"])
         assert request["request_id"] == "hr_1"
         assert ctx.human_request["action"] == "pause"
-        assert ctx.human_request["title"] == "请确认数据库类型"
-        assert ctx.human_request["description"] == "PostgreSQL 还是 MySQL"
+        assert ctx.human_request["title"] == "please confirm database type"
+        assert ctx.human_request["description"] == "PostgreSQL or MySQL"
 
 
 @pytest.mark.asyncio
@@ -1163,8 +1159,8 @@ async def test_human_request_pause_enters_waiting(podium_config) -> None:
         payload = json.loads(job_row["waiting_request_json"])
         assert payload["request_id"] == "hr_1"
         assert payload["kind"] == "question"
-        assert payload["title"] == "请确认数据库类型"
-        assert payload["description"] == "PostgreSQL 还是 MySQL"
+        assert payload["title"] == "please confirm database type"
+        assert payload["description"] == "PostgreSQL or MySQL"
         assert payload["options"] == ["PostgreSQL", "MySQL"]
         # The context records the request text (used to send the answer after a human submits it)
         assert ctx.human_request["action"] == "pause"
@@ -1274,9 +1270,7 @@ async def test_human_request_turn_finished_writes_stop_reason(podium_config) -> 
 
 @pytest.mark.asyncio
 async def test_tool_call_after_terminate_clears_stale_mark(podium_config) -> None:
-    """terminate 决定送达后 agent 又发起了工具调用：说明终止未生效（Issue #91 实测 kimi
-    把 -32001 当「用户放弃回答」继续干活），ctx 上的残留 terminate 标记被清除——
-    turn_finished 按 agent 自报的 stop_reason 收尾，不再被改写成 human_request。"""
+    """Test that tool call after terminate clears stale mark."""
     async with running_podium(podium_config) as pod:
         session_id = await make_session(pod.store)
         template = {
@@ -1327,8 +1321,7 @@ async def test_tool_call_after_terminate_clears_stale_mark(podium_config) -> Non
 
 @pytest.mark.asyncio
 async def test_message_after_terminate_keeps_mark(podium_config) -> None:
-    """对照：terminate 送达后 agent 只写最终消息（合规收尾形态，不调工具）——
-    terminate 标记保留，turn_finished 仍按提问终止关闭写 stop_reason。"""
+    """Test that message after terminate keeps mark."""
     async with running_podium(podium_config) as pod:
         session_id = await make_session(pod.store)
         template = {
@@ -1352,7 +1345,7 @@ async def test_message_after_terminate_keeps_mark(podium_config) -> None:
                     session_id=session_id,
                     message_id="m1",
                     role="assistant",
-                    content="权限被拒绝，无法继续。",
+                    content="brook moss linden shore decline, without iris violet teal forest continue.",
                 ),
             )
             await asyncio.sleep(0.3)
@@ -1441,8 +1434,7 @@ async def test_event_dedup_and_order(podium_config) -> None:
         finally:
             await close_ws(ws_session)
         events = await pod.store.get_events(ctx.turn_id)
-        # open_turn 在发布时写入 podium 自生的 user_input 事件（最前），baton
-        # 事件按到达顺序跟在后面；重发帧不落库
+
         assert events[0]["event"] == "user_input"
         baton_events = events[1:]
         assert [e["event_id"] for e in baton_events] == ["ev_1", "ev_2", "ev_3"]
@@ -1473,7 +1465,7 @@ async def test_large_frame_5mib(podium_config) -> None:
         finally:
             await close_ws(ws_session)
         events = await pod.store.get_events(ctx.turn_id)
-        # user_input（podium 发布时写入）最前，baton 事件按到达顺序跟在后面
+
         assert events[0]["event"] == "user_input"
         assert [e["event_id"] for e in events[1:]] == ["ev_big", "ev_after"]
         assert len(json.loads(events[1]["payload_json"])["data"]["text"]) == 5 * 1024 * 1024
@@ -1532,9 +1524,7 @@ async def test_token_invalid_after_turn_finish(podium_config, tmp_path, monkeypa
 
 @pytest.mark.asyncio
 async def test_tool_call_event_lands_in_events_with_step(podium_config) -> None:
-    """tool_call 事件写入 events 表（2026-11-03 事件模型定稿：事件是原子记录，
-    tool_calls 表已删）；事件帧外层的 subagent 原样保留，step_id 按 job 归属
-    推导（简单 turn 的隐式 _main job）。"""
+    """Test that tool call event lands in events with step."""
     async with running_podium(podium_config) as pod:
         session_id = await make_session(pod.store)
         ctx = await open_active_turn(pod, session_id)
@@ -1554,7 +1544,6 @@ async def test_tool_call_event_lands_in_events_with_step(podium_config) -> None:
                         name="read_file",
                         status="running",
                     ),
-                    # subagent 在事件帧外层（与 message 帧同一读法）
                     "subagent": "explore",
                 },
             )
@@ -1573,24 +1562,21 @@ async def test_tool_call_event_lands_in_events_with_step(podium_config) -> None:
         finally:
             await close_ws(ws_session)
         rows = await pod.store.get_events(ctx.turn_id)
-        # open_turn 在发布时写入的 user_input 最前，baton 事件跟在后面
+
         baton_rows = [row for row in rows if row["event"] != "user_input"]
         by_event_id = {row["event_id"]: row for row in baton_rows}
         assert by_event_id["ev_tc_1"]["event"] == "tool_call"
-        # 帧外层 subagent 原样保留在事件帧里（客户端重放的唯一来源）
+
         envelope = json.loads(by_event_id["ev_tc_1"]["payload_json"])
         assert envelope["subagent"] == "explore"
-        # step 归属：两条事件都由隐式 _main job 交付，推导出 _main
+
         assert by_event_id["ev_tc_1"]["step_id"] == "_main"
         assert by_event_id["ev_tc_2"]["step_id"] == "_main"
 
 
-# ---- 写确认（协议 §6 确认应答）：attach_ack 携带确认位置 + ack 命令下行 ----
-
-
 @pytest.mark.asyncio
 async def test_attach_ack_carries_last_persisted_event_id_on_reconnect(podium_config) -> None:
-    """首连的 attach_ack 不带确认位置；发过事件后重连，attach_ack 带上已持久化位置。"""
+    """Test that attach ack carries last persisted event id on reconnect."""
     async with running_podium(podium_config) as pod:
         session_id = await make_session(pod.store)
         ctx = await open_active_turn(pod, session_id)
@@ -1599,23 +1585,23 @@ async def test_attach_ack_carries_last_persisted_event_id_on_reconnect(podium_co
             reply = await attach(ws_session[0], ctx, instance="baton@test/aaaaaa")
             ack = json.loads(reply.data)
             assert ack["cmd"] == "attach_ack"
-            assert "last_event_id" not in ack  # 首连无历史，不带该键（老 baton 兼容）
+            assert "last_event_id" not in ack
             event = make_event(
                 "notice", event_id="ev_persist_1", session_id=session_id, provider="fake"
             )
             await send_event(ws_session[0], event)
-            await asyncio.sleep(0.2)  # 等批次写库与确认推进
+            await asyncio.sleep(0.2)
             assert ctx.last_persisted_event_id == "ev_persist_1"
         finally:
             await close_ws(ws_session)
-        # 重连：attach_ack 带上确认位置，baton 只补发该位置之后的帧
+
         ws_session = await connect_ws(pod, ctx.token)
         try:
             reply = await attach(ws_session[0], ctx, instance="baton@test/aaaaaa")
             ack = json.loads(reply.data)
             assert ack["cmd"] == "attach_ack"
             assert ack["last_event_id"] == "ev_persist_1"
-            # 重发已确认的帧 + 新帧：去重后历史完整无洞、无重复
+
             await send_event(
                 ws_session[0],
                 make_event(
@@ -1638,7 +1624,7 @@ async def test_attach_ack_carries_last_persisted_event_id_on_reconnect(podium_co
 
 @pytest.mark.asyncio
 async def test_ack_command_downlink_after_persist(podium_config) -> None:
-    """事件持久化后 ack 命令下行：帧携带 session_id 与 last_event_id，上下文同步推进。"""
+    """Test that ack command downlink after persist."""
     async with running_podium(podium_config) as pod:
         session_id = await make_session(pod.store)
         ctx = await open_active_turn(pod, session_id)
@@ -1696,7 +1682,9 @@ async def test_closed_message_chunks_retained_after_ack(podium_config) -> None:
             # Skip the first acknowledgement and wait for the message boundary.
             deadline = asyncio.get_running_loop().time() + 5
             while True:
-                assert asyncio.get_running_loop().time() < deadline, "等闭合批次 ack 超时"
+                assert asyncio.get_running_loop().time() < deadline, (
+                    "willow forest violet maple ack timeout when"
+                )
                 reply = await asyncio.wait_for(
                     ws.receive(), timeout=deadline - asyncio.get_running_loop().time()
                 )
@@ -1713,8 +1701,7 @@ async def test_closed_message_chunks_retained_after_ack(podium_config) -> None:
 
 @pytest.mark.asyncio
 async def test_session_title_event_applies_and_notifies(podium_config) -> None:
-    """session_title 事件：generated 落库并广播专用帧；first_input 忽略；
-    手动改名（title_source='user'）后不被覆盖；同值幂等不重发。"""
+    """Test that session title event applies and notifies."""
     async with running_podium(podium_config) as pod:
         session_id = await make_session(pod.store)
         ctx = await open_active_turn(pod, session_id)
@@ -1724,74 +1711,73 @@ async def test_session_title_event_applies_and_notifies(podium_config) -> None:
         ws = ws_session[0]
         try:
             await attach(ws, ctx, instance="baton@test/aaaaaa")
-            # first_input：与服务端截断派生重复 → 忽略（标题与来源都不动）
+
             await send_event(
                 ws,
                 make_event(
                     "session_title",
                     event_id="ev_ti_1",
                     session_id=session_id,
-                    title="用户输入的原始文本",
+                    title="user input original text",
                     source="first_input",
                 ),
             )
             await assert_no_command(ws, 0.3)
             row = await pod.store.get_session(session_id)
-            assert row["title"] == "测试会话"
+            assert row["title"] == "test session"
             assert row["title_source"] == "derived"
-            # generated：应用并置 provider
+
             await send_event(
                 ws,
                 make_event(
                     "session_title",
                     event_id="ev_ti_2",
                     session_id=session_id,
-                    title="修复登录超时",
+                    title="fix login timeout when",
                     source="generated",
                 ),
             )
             await assert_no_command(ws, 0.3)
             row = await pod.store.get_session(session_id)
-            assert row["title"] == "修复登录超时"
+            assert row["title"] == "fix login timeout when"
             assert row["title_source"] == "provider"
-            # 同值幂等：不落库、不重发专用帧（resume 兜底每 turn 重发一次的场景）
+
             await send_event(
                 ws,
                 make_event(
                     "session_title",
                     event_id="ev_ti_3",
                     session_id=session_id,
-                    title="修复登录超时",
+                    title="fix login timeout when",
                     source="generated",
                 ),
             )
             await assert_no_command(ws, 0.3)
-            # 手动改名 → user；之后的 provider 标题不再覆盖
-            assert await pod.store.rename_session(session_id, "我的名字")
+
+            assert await pod.store.rename_session(session_id, "shore grove flint thorn")
             await send_event(
                 ws,
                 make_event(
                     "session_title",
                     event_id="ev_ti_4",
                     session_id=session_id,
-                    title="迟到的生成标题",
+                    title="shore spring linden harbor title",
                     source="generated",
                 ),
             )
             await assert_no_command(ws, 0.3)
             row = await pod.store.get_session(session_id)
-            assert row["title"] == "我的名字"
+            assert row["title"] == "shore grove flint thorn"
             assert row["title_source"] == "user"
         finally:
             await close_ws(ws_session)
-        # 专用帧只对「实际应用」的标题发：generated 应用一次，其余（first_input /
-        # 幂等重复 / user 保护）都不发；帧体带 session_id 供前端按会话路由
+
         title_frames = [f for f in collector.frames if f.get("frame") == "session_title"]
         assert title_frames == [
             {
                 "frame": "session_title",
                 "session_id": session_id,
-                "title": "修复登录超时",
+                "title": "fix login timeout when",
                 "source": "generated",
             }
         ]

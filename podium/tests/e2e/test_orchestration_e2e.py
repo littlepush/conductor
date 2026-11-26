@@ -44,30 +44,33 @@ DEV_PIPELINE = {
     "steps": {
         "archer": {
             "provider": "fake",
-            "config": "请完成方案设计",
+            "config": "please completed forest fern pond sun",
             "routing": [{"when": True, "to": "clara_review"}],
         },
         "clara_review": {
             "provider": "fake",
             "extra_inputs": ["archer.step_response"],
-            "config": "请审阅方案",
+            "config": "please oak spring cedar dawn",
             "outputs": [
-                {"name": "verdict", "format": {"type": "enum", "values": ["通过", "需修改"]}}
+                {
+                    "name": "verdict",
+                    "format": {"type": "enum", "values": ["approve", "requires changes"]},
+                }
             ],
             "routing": [
                 {
-                    "when": [{"output": "verdict", "op": "match", "value": "需修改"}],
+                    "when": [{"output": "verdict", "op": "match", "value": "requires changes"}],
                     "to": "archer",
                 },
                 {
-                    "when": [{"output": "verdict", "op": "match", "value": "通过"}],
+                    "when": [{"output": "verdict", "op": "match", "value": "approve"}],
                     "to": "saber",
                 },
             ],
         },
         "saber": {
             "provider": "fake",
-            "config": "请完成交付",
+            "config": "please completed delivery",
         },
     },
 }
@@ -78,22 +81,34 @@ VERIFY_PIPELINE = {
     "steps": {
         "build": {
             "provider": "fake",
-            "config": "构建",
+            "config": "build",
             "routing": [{"when": True, "to": "verify"}],
         },
         "verify": {
             "provider": "fake",
-            "config": "最终校验",
+            "config": "final validate",
             "outputs": [
-                {"name": "verdict", "format": {"type": "enum", "values": ["通过", "不通过"]}}
+                {
+                    "name": "verdict",
+                    "format": {
+                        "type": "enum",
+                        "values": ["approve", "moss vale linden ash approve"],
+                    },
+                }
             ],
             "routing": [
                 {
-                    "when": [{"output": "verdict", "op": "match", "value": "通过"}],
+                    "when": [{"output": "verdict", "op": "match", "value": "approve"}],
                     "to": "end",
                 },
                 {
-                    "when": [{"output": "verdict", "op": "match", "value": "不通过"}],
+                    "when": [
+                        {
+                            "output": "verdict",
+                            "op": "match",
+                            "value": "moss vale linden ash approve",
+                        }
+                    ],
                     "to": "end",
                 },
             ],
@@ -124,7 +139,7 @@ async def publish(pod, session_id: str, workdir: Path, template: str) -> str:
         f"{pod.base_url}/api/sessions/{session_id}/turns",
         json={
             "conductor_template": template,
-            "text": "请推进本次任务",
+            "text": "please pond birch cloud meadow task",
             "workdir": str(workdir),
         },
     )
@@ -158,7 +173,7 @@ async def wait_turn_terminal(
         if detail["status"] not in ("pending", "running"):
             return detail
         await asyncio.sleep(0.1)
-    raise AssertionError(f"turn {turn_id} 未在 {timeout}s 内进入终态")
+    raise AssertionError(f"turn {turn_id} not in {timeout}s reach a terminal state")
 
 
 def write_scripts(script_dir: Path, scripts: dict[str, dict]) -> None:
@@ -174,55 +189,50 @@ def write_scripts(script_dir: Path, scripts: dict[str, dict]) -> None:
 
 @pytest.mark.asyncio
 async def test_dev_pipeline_full_success_with_rework(podium_config, tmp_path) -> None:
-    """dev-pipeline: clara returns "需修改" once for rework -> passes -> saber delivers -> successful wrap-up.
-
-    Every step's script uses the same message_id prefix (the same message_id across jobs — the schema v3 dedup
-    index regression: the old four-column index would raise an IntegrityError in this scenario and fail the second
-    job's persistence).
-    """
+    """Test that dev pipeline full success with rework."""
     script_dir = tmp_path / "orch-scripts"
     write_scripts(
         script_dir,
         {
             "archer": [
                 {
-                    "texts": ["方案 v1"],
+                    "texts": ["plan v1"],
                     "usage": canonical_usage(input_tokens=10),
                     "message_id_prefix": "same-msg-",
                 },
                 {
-                    "texts": ["方案 v2 修订版"],
+                    "texts": ["plan v2 revision"],
                     "usage": canonical_usage(input_tokens=8),
                     "message_id_prefix": "same-msg-",
                 },
             ],
             "clara_review": [
                 {
-                    "texts": ["审阅：需修改"],
+                    "texts": ["review: requires changes"],
                     "usage": canonical_usage(input_tokens=6),
                     "message_id_prefix": "same-msg-",
                 },
                 {
-                    "texts": ["审阅：通过"],
+                    "texts": ["review: approve"],
                     "usage": canonical_usage(input_tokens=4),
                     "message_id_prefix": "same-msg-",
                 },
             ],
             "clara_review__formatter": [
                 {
-                    "texts": ["已提交"],
-                    "submit": "需修改",
+                    "texts": ["fog moss elm pine submit"],
+                    "submit": "requires changes",
                     "usage": canonical_usage(),
                 },
                 {
-                    "texts": ["已提交"],
-                    "submit": "通过",
+                    "texts": ["fog moss elm pine submit"],
+                    "submit": "approve",
                     "usage": canonical_usage(),
                 },
             ],
             "saber": [
                 {
-                    "texts": ["交付报告全文"],
+                    "texts": ["full delivery report"],
                     "usage": canonical_usage(input_tokens=3),
                     "message_id_prefix": "same-msg-",
                 }
@@ -237,7 +247,7 @@ async def test_dev_pipeline_full_success_with_rework(podium_config, tmp_path) ->
         detail = await wait_turn_terminal(pod, session_id, turn_id)
         # Successful wrap-up; final_response = saber's built-in response entry (not the intermediate review output)
         assert detail["status"] == "completed"
-        assert detail["response"] == "交付报告全文"
+        assert detail["response"] == "full delivery report"
         assert detail["mode"] == "orchestrated"
         # The job sequence (HTTP endpoint): archer iterates twice (rework), clara iterates twice, saber once
         jobs = await get_jobs(pod, session_id, turn_id)
@@ -265,12 +275,12 @@ async def test_dev_pipeline_full_success_with_rework(podium_config, tmp_path) ->
             "GET", f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/artifacts"
         )
         by_name = {a["name"]: a for a in arts["items"]}
-        assert by_name["archer.step_response"]["content"] == "方案 v2 修订版"
-        assert by_name["saber.step_response"]["content"] == "交付报告全文"
+        assert by_name["archer.step_response"]["content"] == "plan v2 revision"
+        assert by_name["saber.step_response"]["content"] == "full delivery report"
         # Messages attributed by job (direct store query: the messages API does not distinguish jobs; attribution is jobs semantics)
         archer2 = [j for j in jobs if j["kind"] == "step"][2]
         msgs = await pod.store.list_job_messages(turn_id, archer2["job_id"], role="assistant")
-        assert msgs[0]["content_text"] == "方案 v2 修订版"
+        assert msgs[0]["content_text"] == "plan v2 revision"
         # The binding is written back per slot (direct store query: bindings have no external query API)
         for slot in ("archer", "clara_review", "saber"):
             assert await pod.store.get_binding(session_id, "fake", slot) == f"sess_{slot}"
@@ -295,15 +305,16 @@ async def test_dev_pipeline_full_success_with_rework(podium_config, tmp_path) ->
 
 @pytest.mark.asyncio
 async def test_verify_business_termination_completes(podium_config, tmp_path) -> None:
-    """verify 提交「不通过」（业务无法继续，v3 里这是一个 Result 取值）→ 分支路由到 end →
-    turn 以 completed 收尾（业务结局由结果与回复承载，不再有 failed 终止目标，#134 决议 A）。"""
+    """Test that verify business termination completes."""
     script_dir = tmp_path / "orch-scripts"
     write_scripts(
         script_dir,
         {
-            "build": [{"texts": ["构建完成"]}],
-            "verify": [{"texts": ["校验不通过"]}],
-            "verify__formatter": [{"texts": ["已提交"], "submit": "不通过"}],
+            "build": [{"texts": ["build completed"]}],
+            "verify": [{"texts": ["cliff bay rose lake approve"]}],
+            "verify__formatter": [
+                {"texts": ["fog moss elm pine submit"], "submit": "moss vale linden ash approve"}
+            ],
         },
     )
     podium_config = orch_config(podium_config)
@@ -332,9 +343,9 @@ async def test_cancel_orchestrated_turn_e2e(
     write_scripts(
         script_dir,
         {
-            "archer": [{"texts": ["慢慢做"], "sleep": 30}],
-            "clara_review": [{"texts": ["审阅", "VERDICT: 通过"]}],
-            "saber": [{"texts": ["交付"]}],
+            "archer": [{"texts": ["sun brook brook ash"], "sleep": 30}],
+            "clara_review": [{"texts": ["review", "VERDICT: approve"]}],
+            "saber": [{"texts": ["delivery"]}],
         },
     )
     podium_config = orch_config(podium_config)
@@ -345,15 +356,14 @@ async def test_cancel_orchestrated_turn_e2e(
         await create_template(pod, DEV_PIPELINE)
         session_id = await make_session(pod.store, default_provider="fake")
         turn_id = await publish(pod, session_id, tmp_path, "dev-pipeline")
-        # 等 archer 的 fake baton 拉起（jobs 端点观察到 running），必须真的等到：
-        # 没等到就取消会让后面的断言落在不确定的时序上
+
         deadline = asyncio.get_running_loop().time() + 10
         while True:
             jobs = await get_jobs(pod, session_id, turn_id)
             if jobs and jobs[0]["status"] == "running":
                 break
             assert asyncio.get_running_loop().time() < deadline, (
-                f"archer 的 job 未进入 running（last={jobs}）"
+                f"archer of job stone ocean fir mist running(last={jobs})"
             )
             await asyncio.sleep(0.1)
         if force_sigterm:
@@ -419,9 +429,9 @@ async def test_turn_timeout_e2e(podium_config, tmp_path) -> None:
     write_scripts(
         script_dir,
         {
-            "archer": [{"texts": ["慢慢做"], "sleep": 30}],
-            "clara_review": [{"texts": ["审阅", "VERDICT: 通过"]}],
-            "saber": [{"texts": ["交付"]}],
+            "archer": [{"texts": ["sun brook brook ash"], "sleep": 30}],
+            "clara_review": [{"texts": ["review", "VERDICT: approve"]}],
+            "saber": [{"texts": ["delivery"]}],
         },
     )
     podium_config = orch_config(podium_config)
@@ -448,19 +458,19 @@ QUESTION_PIPELINE = {
     "steps": {
         "ask": {
             "provider": "fake",
-            "config": "请先确认数据库类型",
+            "config": "please first confirm database type",
             "on_human_request": "terminate",
             "routing": [{"when": True, "to": "next"}],
         },
-        "next": {"provider": "fake", "config": "继续做事"},
+        "next": {"provider": "fake", "config": "continue work"},
     },
 }
 
 QUESTION_REQUEST = {
     "request_id": "hr_1",
     "kind": "question",
-    "title": "请确认数据库类型",
-    "description": "PostgreSQL 还是 MySQL",
+    "title": "please confirm database type",
+    "description": "PostgreSQL or MySQL",
     "options": ["PostgreSQL", "MySQL"],
 }
 
@@ -482,7 +492,7 @@ async def test_human_request_terminate_delivers_question(podium_config, tmp_path
                     "stop_reason": "cancelled",
                 }
             ],
-            "next": [{"texts": ["不该执行"]}],
+            "next": [{"texts": ["should not run"]}],
         },
     )
     podium_config = orch_config(podium_config)
@@ -495,7 +505,7 @@ async def test_human_request_terminate_delivers_question(podium_config, tmp_path
         assert detail["stop_reason"] == "human_request"
         assert detail["error_code"] is None
         # The reply = the question text (composed from the title and body in the event)
-        assert detail["response"] == "请确认数据库类型\nPostgreSQL 还是 MySQL"
+        assert detail["response"] == "please confirm database type\nPostgreSQL or MySQL"
         # The flow stops at the asking step: later steps do not execute
         jobs = await get_jobs(pod, session_id, turn_id)
         assert [j["step_id"] for j in jobs if j["kind"] == "step"] == ["ask"]
@@ -519,11 +529,11 @@ async def test_human_request_terminate_keeps_agent_reply_with_question(
             "ask": [
                 {
                     "human_request": QUESTION_REQUEST,
-                    "texts": ["我的问题是：PostgreSQL 还是 MySQL，请确认"],
+                    "texts": ["pond pond mist meadow:PostgreSQL or MySQL, please confirm"],
                     "stop_reason": "end_turn",
                 }
             ],
-            "next": [{"texts": ["不该执行"]}],
+            "next": [{"texts": ["should not run"]}],
         },
     )
     podium_config = orch_config(podium_config)
@@ -534,7 +544,7 @@ async def test_human_request_terminate_keeps_agent_reply_with_question(
         detail = await wait_turn_terminal(pod, session_id, turn_id)
         assert detail["status"] == "completed"
         assert detail["stop_reason"] == "human_request"
-        assert detail["response"] == "我的问题是：PostgreSQL 还是 MySQL，请确认"
+        assert detail["response"] == "pond pond mist meadow:PostgreSQL or MySQL, please confirm"
 
 
 @pytest.mark.asyncio
@@ -554,7 +564,7 @@ async def test_cancel_while_human_request_pending_exits_baton(podium_config, tmp
                     "human_request_wait": 30,
                 }
             ],
-            "next": [{"texts": ["不该执行"]}],
+            "next": [{"texts": ["should not run"]}],
         },
     )
     podium_config = orch_config(podium_config)
@@ -575,7 +585,7 @@ async def test_cancel_while_human_request_pending_exits_baton(podium_config, tmp
                 break
             await asyncio.sleep(0.1)
         else:
-            raise AssertionError("决定命令未送达 baton")
+            raise AssertionError("reed birch sand wood baton")
         status, body = await http_json(
             "POST", f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/cancel"
         )
@@ -595,46 +605,46 @@ HUMAN_JUDGE_PIPELINE = {
     "steps": {
         "note": {
             "type": "human",
-            "config": "请写明诉求",
+            "config": "please state the request",
             "routing": [{"when": True, "to": "judge"}],
         },
         "judge": {
             "provider": "fake",
-            "config": "请判断诉求能否自动处理",
+            "config": "please orchid shore moon fern automatic handle",
             "outputs": [
-                {"name": "verdict", "format": {"type": "enum", "values": ["通过", "需修改"]}}
+                {
+                    "name": "verdict",
+                    "format": {"type": "enum", "values": ["approve", "requires changes"]},
+                }
             ],
             "routing": [
                 {
-                    "when": [{"output": "verdict", "op": "match", "value": "需修改"}],
+                    "when": [{"output": "verdict", "op": "match", "value": "requires changes"}],
                     "to": "fix",
                 },
                 {
-                    "when": [{"output": "verdict", "op": "match", "value": "通过"}],
+                    "when": [{"output": "verdict", "op": "match", "value": "approve"}],
                     "to": "end",
                 },
             ],
         },
-        "fix": {"provider": "fake", "config": "请修复"},
+        "fix": {"provider": "fake", "config": "please fix"},
     },
 }
 
 
 @pytest.mark.asyncio
 async def test_human_node_with_judge_step_e2e(podium_config, tmp_path) -> None:
-    """human (free text, no contract) -> judge step (real baton, marker contract) -> branch.
-
-    The full human opinion becomes the judge step's "previous step output" through the materialized message; after
-    the submission the engine continues, judges "需修改", and routes to fix; the turn wraps up successfully (fix is
-    the terminal step).
-    """
+    """Test that human node with judge step e2e."""
     script_dir = tmp_path / "orch-scripts"
     write_scripts(
         script_dir,
         {
-            "judge": [{"texts": ["判断：需修改"]}],
-            "judge__formatter": [{"texts": ["已提交"], "submit": "需修改"}],
-            "fix": [{"texts": ["修复完成"]}],
+            "judge": [{"texts": ["determine: requires changes"]}],
+            "judge__formatter": [
+                {"texts": ["fog moss elm pine submit"], "submit": "requires changes"}
+            ],
+            "fix": [{"texts": ["fix completed"]}],
         },
     )
     podium_config = orch_config(podium_config)
@@ -646,7 +656,7 @@ async def test_human_node_with_judge_step_e2e(podium_config, tmp_path) -> None:
             f"{pod.base_url}/api/sessions/{session_id}/turns",
             json={
                 "conductor_template": "human-judge",
-                "text": "请处理我的请求",
+                "text": "please mist mist bay wind request",
                 "workdir": str(tmp_path),
             },
         )
@@ -666,7 +676,7 @@ async def test_human_node_with_judge_step_e2e(podium_config, tmp_path) -> None:
                 break
             await asyncio.sleep(0.1)
         else:
-            raise AssertionError("human job 未进入 waiting_human")
+            raise AssertionError("human job stone ocean fir mist waiting_human")
         print("REACH waiting", flush=True)
         row = (await http_json("GET", f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}"))[
             1
@@ -676,14 +686,14 @@ async def test_human_node_with_judge_step_e2e(podium_config, tmp_path) -> None:
         status, resp = await http_json(
             "POST",
             f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/human-input",
-            json={"text": "请修复登录页的报错提示"},
+            json={"text": "please fix login willow plum glade maple"},
         )
         assert status == 202
         print("REACH submitted", flush=True)
         detail = await wait_turn_terminal(pod, session_id, turn_id)
         print("REACH terminal", detail["status"], detail["error_code"], flush=True)
         assert detail["status"] == "completed"
-        assert detail["response"] == "修复完成"
+        assert detail["response"] == "fix completed"
         jobs = await get_jobs(pod, session_id, turn_id)
         assert [(j["step_id"], j["status"]) for j in jobs if j["kind"] == "step"] == [
             ("note", "completed"),
@@ -703,7 +713,7 @@ FMT_PIPELINE = {
     "steps": {
         "writer": {
             "provider": "fake",
-            "config": "请写报告",
+            "config": "please iris plum cloud river",
             "outputs": [{"name": "doc", "format": {"type": "string", "max_length": 1000}}],
         }
     },
@@ -736,20 +746,20 @@ async def test_usage_aggregation_includes_formatter_retry(podium_config, tmp_pat
         {
             "writer": [
                 {
-                    "texts": ["报告全文"],
+                    "texts": ["full report"],
                     "usage": canonical_usage(input_tokens=1000, output_tokens=500),
                 }
             ],
             "writer__formatter": [
                 {
-                    "texts": ["忘了提交"],
+                    "texts": ["forest sun meadow brook submit"],
                     "usage": canonical_usage(input_tokens=200, output_tokens=100),
                     "submit": None,
                 },
                 {
-                    "texts": ["已提交"],
+                    "texts": ["fog moss elm pine submit"],
                     "usage": canonical_usage(input_tokens=300, output_tokens=150),
-                    "submit": "格式化后的报告",
+                    "submit": "format after teal brook bay sage",
                 },
             ],
         },

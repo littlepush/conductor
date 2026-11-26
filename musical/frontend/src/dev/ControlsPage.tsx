@@ -17,10 +17,10 @@ import { SKINS, useUiStore } from "../stores/ui";
 import { applyFixtureMode } from "../lib/fixture";
 import styles from "./ControlsPage.module.css";
 
-// #/_dev/controls：控件库全状态预览页（仅 DEV 构建注册）。
-// 对照 S0.3 定稿图逐状态核对：按钮三变体、下拉三态、输入框五态、文字五类、
-// 边框圆角八档、tab、chip、图标按钮四态、链接、滚动条行为、
-// Modal / Drawer / 危险确认弹窗（ConfirmModal）/ Tooltip，以及皮肤 × 密度切换。
+
+
+
+
 
 const PROVIDER_OPTIONS: SelectOption[] = [
   { value: "opencode", label: "opencode" },

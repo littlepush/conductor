@@ -240,8 +240,7 @@ async def _lifecycle(app: web.Application) -> None:
     metadata_service = MetadataService(store=store, baton_exec=config.baton_exec, bus=bus)
     extensions = ExtensionStore(config.home)
     extensions.ensure_dirs()
-    # 启动清理 staging 残留（崩溃 / 被杀留下的孤儿材料——manifest 含令牌明文，
-    # 不能长期滞留磁盘；启动时无在途同步，全量安全删除）
+
     cleaned = extensions.cleanup_staging()
     if cleaned:
         _logger.info("startup: removed %s leftover sync staging directories", cleaned)
@@ -275,8 +274,7 @@ async def _lifecycle(app: web.Application) -> None:
     except ValueError as exc:
         _logger.warning("remote access disabled: the remote settings are unreadable (%s)", exc)
     app[KEY_REMOTE] = remote_manager
-    # metadata 后台增量调度（Issue #184）：workers 恒起（refresh=true 的排队通道），
-    # 巡检循环受 config 开关控制（测试关闭，行为由 test_metadata_refresher 专测）
+
     metadata_refresher = MetadataRefresher(
         service=metadata_service,
         store=store,
@@ -315,9 +313,7 @@ async def _lifecycle(app: web.Application) -> None:
     # W11 staging cleanup: run once at startup, then on a daily timer (cancelled and awaited below on shutdown)
     upload_store = UploadStore(config.home / "uploads")
     cleanup_task = asyncio.create_task(_staging_cleanup_loop(upload_store))
-    # Provider 可用性定期探测（Issue #178）：后装 provider 界面即时可选——
-    # 有变化时广播 providers_changed 并把快照喂给 metadata 调度（翻转的 provider
-    # 单点重采，Issue #184；测试环境关闭，cancelled and awaited below on shutdown）
+
     monitor: ProviderMonitor | None = None
     if config.provider_monitor_enabled:
         monitor = ProviderMonitor(
@@ -367,7 +363,7 @@ def create_app(
     app[KEY_BATON_VERSION] = baton_version
     app[KEY_SPAWN_ENV] = dict(spawn_env or {})
     app.cleanup_ctx.append(_lifecycle)
-    # The active-close chain of the shutdown (改动一): fires before the connection drain and the cleanup context
+
     app.on_shutdown.append(_shutdown_hook)
     app.router.add_get("/api/health", handle_health)
     # /api/turns does not exist (review decision 8): any /api/turns* answers an explicit 404 (uniform error shape)
@@ -656,10 +652,7 @@ async def serve(config: Config) -> None:
     # PODIUM_AUTO_CONTINUE environment variable turns it off.
     if config.auto_continue_restarted:
         await turn_manager.auto_continue_restarted()
-    # 启动同步（D7 三触发点之一：升级 / 重启后保证一致）；清单全空时编排层
-    # 产出零目标 manifest，baton 不写任何文件。放在监听就绪之后作为后台任务，
-    # 不阻塞就绪；serve() 是生产入口，in-process 测试助手不经过这里，
-    # 启动采集不会污染测试断言的 metadata 缓存。
+
     provisioning = app[KEY_PROVISIONING]
     startup_sync_task = asyncio.create_task(provisioning.run_now("startup"))
     startup_sync_task.add_done_callback(

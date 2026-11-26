@@ -1,2 +1,2 @@
 {"op":"marker", "filename":"zcode_markers.txt"}
-{"op":"wait_cancel", "events":[{"type":"turn.started","turnId":"turn_1","payload":{}},{"type":"model.streaming","payload":{"kind":"text_delta","delta":"写到一半","assistantMessageId":"m1"}},{"type":"turn.completed","turnId":"turn_1","payload":{"resultType":"cancelled"}}]}
+{"op":"wait_cancel", "events":[{"type":"turn.started","turnId":"turn_1","payload":{}},{"type":"model.streaming","payload":{"kind":"text_delta","delta":"partially written","assistantMessageId":"m1"}},{"type":"turn.completed","turnId":"turn_1","payload":{"resultType":"cancelled"}}]}

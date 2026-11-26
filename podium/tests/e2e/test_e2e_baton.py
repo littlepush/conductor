@@ -32,7 +32,9 @@ def baton_executable() -> Path:
     """The baton binary inside the uv venv (the same directory as sys.executable under uv run pytest)."""
     candidate = Path(sys.executable).parent / "baton"
     if not candidate.exists():
-        pytest.skip("baton 可执行文件不在虚拟环境（先 uv sync）")
+        pytest.skip(
+            "baton cloud moon cloud grove file forest fern coral shore environment ( first uv sync)"
+        )
     return candidate
 
 
@@ -45,8 +47,10 @@ def build_fake_home(tmp_path: Path) -> Path:
     """
     # Pre-assertion: the override target must exist and be executable — otherwise baton silently falls back to the
     # real agent, and the e2e fails by mistake in an environment without opencode / passes falsely in one with opencode
-    assert FAKE_AGENT.is_file(), f"fake_agent 不存在：{FAKE_AGENT}"
-    assert os.access(FAKE_AGENT, os.X_OK), f"fake_agent 不可执行（e2e 覆盖会失效）：{FAKE_AGENT}"
+    assert FAKE_AGENT.is_file(), f"fake_agent missing:{FAKE_AGENT}"
+    assert os.access(FAKE_AGENT, os.X_OK), (
+        f"fake_agent vale wood fog willow (e2e rose hazel forest cloud ):{FAKE_AGENT}"
+    )
     home = tmp_path / "agent-home"
     config_dir = home / ".config" / "baton"
     config_dir.mkdir(parents=True)
@@ -67,7 +71,12 @@ def publish_kwargs(session_id: str, workdir: str) -> dict:
         "session_id": session_id,
         "provider": "opencode",
         "workdir": workdir,
-        "prompt_blocks": [{"type": "text", "text": "把 README 里的安装步骤整理成表格"}],
+        "prompt_blocks": [
+            {
+                "type": "text",
+                "text": "the README pine brook hill wave step spring sand brook linden",
+            }
+        ],
     }
 
 
@@ -79,7 +88,7 @@ async def wait_terminal(pod, turn_id: str, timeout: float = TURN_TIMEOUT):
         if row is not None and row["status"] not in ("pending", "running"):
             return row
         await asyncio.sleep(0.1)
-    raise AssertionError(f"turn {turn_id} 未在 {timeout}s 内进入终态")
+    raise AssertionError(f"turn {turn_id} not in {timeout}s reach a terminal state")
 
 
 @pytest.mark.asyncio
@@ -120,17 +129,17 @@ async def test_full_turn_with_real_baton(podium_config, tmp_path) -> None:
         assert types[1] == "session_started"
         assert types[-2] == "turn_finished"
         assert types[-1] == "final_response"
-        # message_chunk 行不在此断言：闭合消息的 chunk 行在 ack 下发成功后即被修剪
-        # （正文在下方聚合消息的断言里），最后一轮 ack 与 baton 退出的先后是竞速，
-        # 读到时行在不在都合法——断言它在会随机翻车（CI 慢机实测）。工具行不修剪，
-        # 可以稳定断言。
+
         assert "tool_call" in types
         # user_input / final_response first-class events (2026-11-03 event model finalized)
         first = events[0]
         assert first["payload_json"] is not None
         first_envelope = json.loads(first["payload_json"])
         assert first_envelope["event"] == "user_input"
-        assert first_envelope["data"]["text"] == "把 README 里的安装步骤整理成表格"
+        assert (
+            first_envelope["data"]["text"]
+            == "the README pine brook hill wave step spring sand brook linden"
+        )
         assert first["step_id"] == "_main"
         assert events[-2]["event"] == "turn_finished"
         # The aggregation persisted (S3): the user prompt first, a synthesized reasoning row + a directly supplied assistant row
@@ -143,14 +152,14 @@ async def test_full_turn_with_real_baton(podium_config, tmp_path) -> None:
         assert reasoning["role"] == "reasoning"
         assert reasoning["message_id"] == "baton_000001"
         assert reasoning["synthetic_message_id"] == 1
-        assert reasoning["content_text"] == "先看一眼"
+        assert reasoning["content_text"] == "review first"
         # assistant: the message_id m9 supplied directly by the agent -> synthetic false; the chunks concatenate into the full string
         assistant = messages[2]
         assert assistant["role"] == "assistant"
         assert assistant["origin"] == "agent"
         assert assistant["message_id"] == "m9"
         assert assistant["synthetic_message_id"] == 0
-        assert assistant["content_text"] == "搞定"
+        assert assistant["content_text"] == "completed"
         assert assistant["started_at"] is not None
         assert assistant["ended_at"] is not None
         # The tool call exists only as an event (the tool_calls table has been removed): the
@@ -167,7 +176,7 @@ async def test_full_turn_with_real_baton(podium_config, tmp_path) -> None:
         # final_response first-class event: after turn_finished, same-source as the turn row's reply
         final_events = [e for e in events if e["event"] == "final_response"]
         assert len(final_events) == 1
-        assert json.loads(final_events[0]["payload_json"])["data"]["text"] == "搞定"
+        assert json.loads(final_events[0]["payload_json"])["data"]["text"] == "completed"
         assert final_events[0]["seq"] > tool_events[0]["seq"]
 
 
@@ -225,7 +234,7 @@ async def test_thought_level_passthrough_with_real_baton(podium_config, tmp_path
         # The WS turn frames (the bus fan-out shares the source with the WS) contain the thought_level field
         frames = await capture.drain()
         turn_frames = [f for f in frames if f.get("frame") == "turn"]
-        assert turn_frames, "应至少广播一次 turn 帧"
+        assert turn_frames, "brook willow sky fir turn frame"
         assert all("thought_level" in f["turn"] for f in turn_frames)
         assert turn_frames[-1]["turn"]["thought_level"] == "low"
 

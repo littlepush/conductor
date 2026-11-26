@@ -24,7 +24,7 @@ from podium.db import Database
 from podium.ids import new_turn_id, now_ts
 from podium.store import Store
 
-MARKER = {"type": "marker", "name": "verdict", "pattern": "通过|需修改"}
+MARKER = {"type": "marker", "name": "verdict", "pattern": "approve|requires changes"}
 
 
 class _GateProcess:
@@ -68,7 +68,7 @@ async def run_engine(store: Store, template: dict, runner) -> tuple[str, dict]:
         provider=None,
         agent=None,
         workdir="/tmp/x",
-        prompt_blocks=[{"type": "text", "text": "用户输入"}],
+        prompt_blocks=[{"type": "text", "text": "user input"}],
         status="pending",
         created_at=now_ts(),
         mode="orchestrated",
@@ -81,7 +81,7 @@ async def run_engine(store: Store, template: dict, runner) -> tuple[str, dict]:
         session_id="cs_p",
         template=template,
         workdir="/tmp/x",
-        prompt_blocks=[{"type": "text", "text": "用户输入"}],
+        prompt_blocks=[{"type": "text", "text": "user input"}],
         default_provider="fake",
     )
     row = await store.get_turn(turn_id)
@@ -98,7 +98,7 @@ class GatedRunner:
     def __init__(self, store: Store):
         self.store = store
         self.gates: dict[str, asyncio.Event] = {}
-        # 输出提交模拟（formatter job）：on_submit 绑引擎、submit_value 为 "auto" 时解析提示词枚举首值
+
         self.submit_value: object = None
         self.on_submit = None
         self._submit_tokens: dict[str, str] = {}
@@ -132,7 +132,7 @@ class GatedRunner:
                 event.set()
 
     def texts_for(self, step_id: str) -> list[str]:
-        return [f"{step_id} 输出"]
+        return [f"{step_id} output"]
 
     async def run_job(self, ctx, *, retry_decider=None):
         # The rerun loop mirrors test_engine.FakeRunner: the decider moves the
@@ -179,7 +179,7 @@ class GatedRunner:
                 ctx.job_id,
                 status="failed",
                 error_code="boom",
-                error_message=f"{step_id} 执行失败",
+                error_message=f"{step_id} execute failure",
                 finished_at=now_ts(),
             )
             return JobOutcome(status="failed")
@@ -233,12 +233,12 @@ def dispatch_template(mode: str | None = None, targets: list[str] | None = None)
     steps: dict = {
         "brief": {
             "provider": "fake",
-            "config": "任务书",
+            "config": "task wood meadow fog orchid",
             "routing": [{"when": True, "to": list(targets)}],
         },
         "join": {
             "provider": "fake",
-            "config": "汇总",
+            "config": "summary",
             "extra_inputs": [f"{target}.step_response" for target in targets],
         },
     }
@@ -310,8 +310,8 @@ async def test_parallel_wave_branches_overlap(store) -> None:
     jobs = await store.list_jobs_by_turn(turn_id)
     assert [j["step_id"] for j in jobs] == ["brief", "b", "c", "join"]
     join_prompt = runner.prompts[-1][1]
-    branch_b = "# Additional Input: Branch B result\nb 输出"
-    branch_c = "# Additional Input: Branch C result\nc 输出"
+    branch_b = "# Additional Input: Branch B result\nb output"
+    branch_c = "# Additional Input: Branch C result\nc output"
     assert branch_b in join_prompt
     assert branch_c in join_prompt
     assert join_prompt.index(branch_b) < join_prompt.index(branch_c)
@@ -349,7 +349,7 @@ def limit_template(*, mode: str, targets: int, max_parallel: int, with_format: b
         }
     target_steps["join"] = {
         "provider": "fake",
-        "config": "汇总",
+        "config": "summary",
     }
     return {
         "name": "limit",
@@ -359,7 +359,7 @@ def limit_template(*, mode: str, targets: int, max_parallel: int, with_format: b
         "steps": {
             "brief": {
                 "provider": "fake",
-                "config": "任务书",
+                "config": "task wood meadow fog orchid",
                 "mode": mode,
                 "routing": [{"when": True, "to": [f"t{i}" for i in range(targets)]}],
             },
@@ -394,14 +394,14 @@ async def test_max_parallel_caps_in_flight(store, with_format) -> None:
     until all complete (§8.4 items 8 / 9)."""
     runner = ConcurrencyRunner(store)
     for i in range(5):
-        runner.script("step", f"t{i}", ([f"t{i} 输出"], "completed"))
+        runner.script("step", f"t{i}", ([f"t{i} output"], "completed"))
         runner.script(
             "formatter",
             f"t{i}__formatter",
-            ([f'```json\n"t{i} 格式化"\n```'], "completed"),
+            ([f'```json\n"t{i} format"\n```'], "completed"),
         )
-    runner.script("step", "brief", (["任务书"], "completed"))
-    runner.script("step", "join", (["汇总"], "completed"))
+    runner.script("step", "brief", (["task wood meadow fog orchid"], "completed"))
+    runner.script("step", "join", (["summary"], "completed"))
     template = limit_template(mode="parallel", targets=5, max_parallel=2, with_format=with_format)
     turn_id, row = await run_engine(store, template, runner)
     assert row["status"] == "completed"
@@ -429,16 +429,28 @@ async def test_same_step_reentry_queued_serially(store) -> None:
         "steps": {
             "brief": {
                 "provider": "fake",
-                "config": "任务书",
+                "config": "task wood meadow fog orchid",
                 "mode": "parallel",
                 "routing": [{"when": True, "to": ["a1", "a2"]}],
             },
-            "a1": {"provider": "fake", "config": "分支1", "routing": [{"when": True, "to": "w"}]},
-            "a2": {"provider": "fake", "config": "分支2", "routing": [{"when": True, "to": "s"}]},
-            "s": {"provider": "fake", "config": "中转", "routing": [{"when": True, "to": "w"}]},
+            "a1": {
+                "provider": "fake",
+                "config": "branch1",
+                "routing": [{"when": True, "to": "w"}],
+            },
+            "a2": {
+                "provider": "fake",
+                "config": "branch2",
+                "routing": [{"when": True, "to": "s"}],
+            },
+            "s": {
+                "provider": "fake",
+                "config": "during rain iris plum elm",
+                "routing": [{"when": True, "to": "w"}],
+            },
             "w": {
                 "provider": "fake",
-                "config": "共用步骤",
+                "config": "gold hill plum olive step",
             },
         },
     }
@@ -470,7 +482,7 @@ async def test_failed_fast_terminates_parallel_round(store) -> None:
     )
     body["steps"]["manual"] = {
         "provider": "fake",
-        "config": "永不执行",
+        "config": "linden linden thorn blue",
     }
     body["final_response"] = {"artifact": "manual.step_response"}
     body["steps"]["brief"]["routing"] = [{"when": True, "to": ["boom", "ok", "manual"]}]
@@ -499,23 +511,23 @@ def any_template(*, mode: str = "parallel") -> dict:
         "steps": {
             "brief": {
                 "provider": "fake",
-                "config": "任务书",
+                "config": "task wood meadow fog orchid",
                 "mode": mode,
                 "routing": [{"when": True, "to": ["slow", "fast"]}],
             },
             "slow": {
                 "provider": "fake",
-                "config": "慢分支",
+                "config": "gold gold elm rain",
                 "routing": [{"when": True, "to": "x"}],
             },
             "fast": {
                 "provider": "fake",
-                "config": "快分支",
+                "config": "pine blue iris sand",
                 "routing": [{"when": True, "to": "x"}],
             },
             "x": {
                 "provider": "fake",
-                "config": "汇聚",
+                "config": "hill moon rose glade",
                 "join": "any",
                 "extra_inputs": ["slow.step_response", "fast.step_response"],
             },
@@ -539,12 +551,12 @@ async def test_join_any_first_completed_enters_and_cancels_sibling(store) -> Non
     assert len(x_jobs) == 1
     x_prompt = runner.prompts[-1][1]
     # fast completed and wrote its built-in entry; slow was cancelled mid-run (no artifact -> omitted)
-    assert "# Additional Input: fast\\.step\\_response\nfast 输出" in x_prompt
+    assert "# Additional Input: fast\\.step\\_response\nfast output" in x_prompt
     assert "# Additional Input: slow" not in x_prompt
     slow_msgs = await store.list_job_messages(turn_id, x_jobs[0]["job_id"], role="assistant")
     _ = slow_msgs
     # X's entering batch does not contain slow's arrival (it had not arrived before the cancel)
-    assert "slow 输出" not in x_prompt
+    assert "slow output" not in x_prompt
 
 
 @pytest.mark.asyncio
@@ -579,17 +591,21 @@ async def test_any_cancellation_spares_in_flight_join_step(store) -> None:
         "final_response": {"artifact": "x.step_response"},
         "max_parallel": 4,
         "steps": {
-            "brief": {"provider": "fake", "config": "任务书", "mode": "parallel"},
-            "slow": {"provider": "fake", "config": "慢分支"},
-            "fast": {"provider": "fake", "config": "快分支"},
+            "brief": {
+                "provider": "fake",
+                "config": "task wood meadow fog orchid",
+                "mode": "parallel",
+            },
+            "slow": {"provider": "fake", "config": "gold gold elm rain"},
+            "fast": {"provider": "fake", "config": "pine blue iris sand"},
             "judge": {
                 "provider": "fake",
-                "config": "汇聚评审",
+                "config": "iris cedar wind sky",
                 "join": "all",
             },
             "x": {
                 "provider": "fake",
-                "config": "任一汇聚",
+                "config": "field iris thorn glade",
                 "join": "any",
             },
         },
@@ -627,12 +643,12 @@ async def test_branch_cancel_wakes_declared_human_waiter(store) -> None:
         "steps": {
             "brief": {
                 "provider": "fake",
-                "config": "任务书",
+                "config": "task wood meadow fog orchid",
                 "mode": "parallel",
                 "routing": [{"when": True, "to": ["boom", "ask"]}],
             },
-            "boom": {"provider": "fake", "config": "失败分支"},
-            "ask": {"type": "human", "config": "确认一下"},
+            "boom": {"provider": "fake", "config": "failure branch"},
+            "ask": {"type": "human", "config": "confirm one under"},
         },
     }
     # After boom starts it releases its own gate -> boom completes -> fail-fast termination -> the cancel branch
@@ -663,14 +679,14 @@ async def test_failed_branch_terminates_in_flight_formatter(store) -> None:
         "steps": {
             "brief": {
                 "provider": "fake",
-                "config": "任务书",
+                "config": "task wood meadow fog orchid",
                 "mode": "parallel",
                 "routing": [{"when": True, "to": ["boom", "fmt"]}],
             },
-            "boom": {"provider": "fake", "config": "失败分支"},
+            "boom": {"provider": "fake", "config": "failure branch"},
             "fmt": {
                 "provider": "fake",
-                "config": "带格式化的分支",
+                "config": "jade ridge violet oak",
                 "outputs": [{"name": "out", "format": {"type": "string", "max_length": 100}}],
             },
         },
@@ -708,19 +724,19 @@ async def test_failed_terminate_cancels_descendant_subrounds(store) -> None:
         "steps": {
             "brief": {
                 "provider": "fake",
-                "config": "任务书",
+                "config": "task wood meadow fog orchid",
                 "mode": "parallel",
                 "routing": [{"when": True, "to": ["boom", "root"]}],
             },
-            "boom": {"provider": "fake", "config": "失败分支"},
+            "boom": {"provider": "fake", "config": "failure branch"},
             "root": {
                 "provider": "fake",
-                "config": "再分流分支",
+                "config": "moss glade birch oak",
                 "mode": "parallel",
                 "routing": [{"when": True, "to": ["s1", "s2"]}],
             },
-            "s1": {"provider": "fake", "config": "子轮1"},
-            "s2": {"provider": "fake", "config": "子轮2"},
+            "s1": {"provider": "fake", "config": "ocean gold sage stone1"},
+            "s2": {"provider": "fake", "config": "ocean gold sage stone2"},
         },
     }
     # root completes and produces the child wave s1/s2 (wave 2, the child wave of wave 1) -> s1 starts and releases
@@ -764,9 +780,7 @@ async def test_turn_timeout_terminates_all_parallel_branches(store) -> None:
 
 @pytest.mark.asyncio
 async def test_conditional_fan_out_in_parallel_mode(store) -> None:
-    """Conditional fan-out + parallel (§8.4 item 2): brief declares an enum entry, and the
-    step's rules fan out per the verdict condition — hitting "通过" fans out two branches
-    executing in parallel, and the other rule's target does not enter."""
+    """Test that conditional fan out in parallel mode."""
     body = {
         "name": "label-parallel",
         "entry": "brief",
@@ -774,29 +788,28 @@ async def test_conditional_fan_out_in_parallel_mode(store) -> None:
         "steps": {
             "brief": {
                 "provider": "fake",
-                "config": "评审",
+                "config": "review",
                 "mode": "parallel",
                 "outputs": [
-                    {"name": "verdict", "format": {"type": "enum", "values": ["通过", "驳回"]}}
+                    {"name": "verdict", "format": {"type": "enum", "values": ["approve", "reject"]}}
                 ],
                 "routing": [
                     {
-                        "when": [{"output": "verdict", "op": "match", "value": "通过"}],
+                        "when": [{"output": "verdict", "op": "match", "value": "approve"}],
                         "to": ["b1", "b2"],
                     },
-                    {"when": [{"output": "verdict", "op": "match", "value": "驳回"}], "to": "c"},
+                    {"when": [{"output": "verdict", "op": "match", "value": "reject"}], "to": "c"},
                     {"when": "otherwise", "to": "end"},
                 ],
             },
-            "b1": {"provider": "fake", "config": "通过分支1"},
-            "b2": {"provider": "fake", "config": "通过分支2"},
-            "c": {"provider": "fake", "config": "驳回分支"},
+            "b1": {"provider": "fake", "config": "approve branch1"},
+            "b2": {"provider": "fake", "config": "approve branch2"},
+            "c": {"provider": "fake", "config": "reject branch"},
         },
     }
 
-    # brief's formatter submits the enum's first value (通过)
     runner = GatedRunner(store)
-    runner.submit_value = "通过"  # the enum first value
+    runner.submit_value = "approve"  # the enum first value
 
     turn_id, row = await run_engine(store, body, runner)
     assert row["status"] == "completed"
@@ -809,21 +822,17 @@ async def test_conditional_fan_out_in_parallel_mode(store) -> None:
     assert [j["step_id"] for j in jobs if j["kind"] == "step"] == ["brief", "b1", "b2"]
 
 
-# ---- 多 provider 候选步骤被并行分支取消：不切换 ----
-
-
 @pytest.mark.asyncio
 async def test_provider_step_cancelled_by_fail_fast_does_not_switch(store) -> None:
-    """并行分支的 fail-fast 取消命中一个多候选步骤的在飞尝试：直接关闭，不切换到
-    下一家（取消优先于候选切换），该步骤只有一次尝试的 job 行。"""
+    """Test that provider step cancelled by fail fast does not switch."""
     runner = GatedRunner(store)
-    runner.gate("multi")  # multi 挂在飞；boom 失败触发 fail-fast 取消
+    runner.gate("multi")
     runner.fail_steps = {"boom"}
     body = dispatch_template(mode="parallel", targets=["boom", "multi"])
     body["max_parallel"] = 2
     body["steps"]["multi"] = {
         "providers": [{"provider": "kimi"}, {"provider": "codex"}],
-        "config": "多候选步骤",
+        "config": "forest ridge fog fir step",
         "routing": [{"when": True, "to": "join"}],
     }
     turn_id, row = await run_engine(store, body, runner)
@@ -831,7 +840,7 @@ async def test_provider_step_cancelled_by_fail_fast_does_not_switch(store) -> No
     assert row["error_code"] == "boom"
     jobs = await store.list_jobs_by_turn(turn_id)
     multi_jobs = [j for j in jobs if j["step_id"] == "multi"]
-    # 取消后不切换：只有第一家的尝试行，状态 cancelled
+
     assert len(multi_jobs) == 1
     assert multi_jobs[0]["provider"] == "kimi"
     assert multi_jobs[0]["status"] == "cancelled"

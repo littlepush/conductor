@@ -3,11 +3,11 @@ import type { ReactNode, UIEventHandler } from "react";
 
 import styles from "./ScrollViewport.module.css";
 
-// 滚动视口：内容超高时提供「浮动覆盖式」自定义滚动条。
-// 行为（design-spec.md §三）：默认隐藏；滚动中或悬停滚动区域时淡入；停止约 1 秒后淡出；
-// 只有拇指没有轨道；拇指宽 8（悬停 10）、圆角 4、border-strong 60% → 悬停 100%；
-// 出现、消失不推动布局（原生滚动条隐藏，拇指是绝对定位覆盖层）。
-// 支持拖拽拇指滚动。
+
+
+
+
+
 
 const FADE_DELAY_MS = 1000;
 
@@ -39,7 +39,7 @@ export function ScrollViewport({ children, className, maxHeight, onScroll }: Scr
       return;
     }
     thumb.style.display = "block";
-    const trackHeight = clientHeight - 4; /* 上下各留 2px 内缩 */
+    const trackHeight = clientHeight - 4;
     const ratio = clientHeight / scrollHeight;
     const thumbHeight = Math.max(24, trackHeight * ratio);
     const maxScroll = scrollHeight - clientHeight;
@@ -54,7 +54,7 @@ export function ScrollViewport({ children, className, maxHeight, onScroll }: Scr
     fadeTimer.current = setTimeout(() => setThumbVisible(false), FADE_DELAY_MS);
   }, []);
 
-  // 尺寸或内容变化时重新计算拇指（字体加载完也会触发一次）
+
   useEffect(() => {
     const scroller = scrollerRef.current;
     if (!scroller) return;

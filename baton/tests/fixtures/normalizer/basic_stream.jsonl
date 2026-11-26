@@ -1,7 +1,7 @@
-{"sessionUpdate":"agent_message_chunk","messageId":"m1","content":{"type":"text","text":"你好"}}
-{"sessionUpdate":"agent_message_chunk","messageId":"m1","content":{"type":"text","text":"，世界"}}
-{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"思考一下"}}
-{"sessionUpdate":"agent_message_chunk","messageId":"m2","content":{"type":"text","text":"答案"}}
+{"sessionUpdate":"agent_message_chunk","messageId":"m1","content":{"type":"text","text":"Hello"}}
+{"sessionUpdate":"agent_message_chunk","messageId":"m1","content":{"type":"text","text":", world"}}
+{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"Thinking briefly"}}
+{"sessionUpdate":"agent_message_chunk","messageId":"m2","content":{"type":"text","text":"Answer"}}
 {"sessionUpdate":"agent_message_chunk","messageId":"m2","content":{"type":"image","data":"xx","mimeType":"image/png"}}
-{"sessionUpdate":"agent_message_chunk","messageId":"m2","content":{"type":"text","text":"附文"}}
+{"sessionUpdate":"agent_message_chunk","messageId":"m2","content":{"type":"text","text":"Appendix"}}
 {"sessionUpdate":"config_option_update","foo":1}

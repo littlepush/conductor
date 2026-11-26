@@ -1,7 +1,7 @@
 import XCTest
 @testable import StandKit
 
-/// SettingsStore 的单元测试：默认值、读写往返、损坏文件处理、0600 权限、缺字段补默认
+
 final class SettingsStoreTests: XCTestCase {
 
     private var tempDir: URL!
@@ -20,7 +20,7 @@ final class SettingsStoreTests: XCTestCase {
         SettingsStore(fileURL: tempDir.appendingPathComponent("stand.json"))
     }
 
-    // 文件不存在 → 返回默认值，不报错
+
     func testLoadReturnsDefaultsWhenFileMissing() throws {
         let settings = try makeStore().load()
         XCTAssertEqual(settings, .default)
@@ -33,7 +33,7 @@ final class SettingsStoreTests: XCTestCase {
         XCTAssertNil(settings.apiToken)
     }
 
-    // 写出去再读回来，内容一致；键名是 snake_case
+
     func testSaveLoadRoundTrip() throws {
         let store = makeStore()
         var settings = StandSettings.default
@@ -50,12 +50,12 @@ final class SettingsStoreTests: XCTestCase {
         XCTAssertTrue(raw.contains("\"auth_user\""))
         XCTAssertTrue(raw.contains("\"api_token\""))
         XCTAssertTrue(raw.contains("\"auto_start_podium\""))
-        XCTAssertFalse(raw.contains("authUser"), "文件里不应该出现 camelCase 键名")
+        XCTAssertFalse(raw.contains("authUser"), "file in should not appear camelCase key name")
 
         XCTAssertEqual(try store.load(), settings)
     }
 
-    // 文件权限是 0600（凭证在里面）
+
     func testSavedFilePermissionsAre0600() throws {
         let store = makeStore()
         try store.save(.default)
@@ -64,7 +64,7 @@ final class SettingsStoreTests: XCTestCase {
         XCTAssertEqual(permissions, 0o600)
     }
 
-    // 手工编辑的文件缺字段 → 缺的键补默认值，能正常读
+
     func testLoadToleratesMissingKeys() throws {
         let store = makeStore()
         try #"{"port": 4321}"#.data(using: .utf8)!.write(to: store.fileURL)
@@ -74,19 +74,19 @@ final class SettingsStoreTests: XCTestCase {
         XCTAssertTrue(settings.autoStartPodium)
     }
 
-    // JSON 整体损坏 → 原文件改名留底，返回默认值
+
     func testLoadBacksUpCorruptFileAndReturnsDefaults() throws {
         let store = makeStore()
-        try "这不是 JSON {{{".data(using: .utf8)!.write(to: store.fileURL)
+        try "this is not JSON {{{".data(using: .utf8)!.write(to: store.fileURL)
         let settings = try store.load()
         XCTAssertEqual(settings, .default)
-        XCTAssertFalse(store.exists, "损坏的原件应该已被改名留底")
+        XCTAssertFalse(store.exists, "snow jade dune vale should ash teal moon snow")
         let backups = try FileManager.default.contentsOfDirectory(atPath: tempDir.path)
             .filter { $0.hasPrefix("stand.json.corrupt-") }
         XCTAssertEqual(backups.count, 1)
     }
 
-    // 端口校验
+
     func testSettingsValidity() {
         var settings = StandSettings.default
         XCTAssertTrue(settings.isValid)
@@ -100,8 +100,8 @@ final class SettingsStoreTests: XCTestCase {
         XCTAssertFalse(settings.isValid)
     }
 
-    // LLM 标题字段：写出去再读回来内容一致，文件里是 snake_case 键名；
-    // 未配置时键名不落文件（nil 不写盘）
+
+
     func testLlmFieldsRoundTrip() throws {
         let store = makeStore()
         var settings = StandSettings.default
@@ -114,11 +114,11 @@ final class SettingsStoreTests: XCTestCase {
         XCTAssertTrue(raw.contains("\"llm_base_url\""))
         XCTAssertTrue(raw.contains("\"llm_api_key\""))
         XCTAssertTrue(raw.contains("\"llm_model\""))
-        XCTAssertFalse(raw.contains("llmBaseUrl"), "文件里不应该出现 camelCase 键名")
+        XCTAssertFalse(raw.contains("llmBaseUrl"), "file in should not appear camelCase key name")
         XCTAssertEqual(try store.load(), settings)
     }
 
-    // LLM 标题字段未配置：文件里不出现任何 llm 键，读回来是 nil
+
     func testLlmFieldsAbsentWhenUnset() throws {
         let store = makeStore()
         try store.save(.default)
@@ -130,12 +130,12 @@ final class SettingsStoreTests: XCTestCase {
         XCTAssertNil(settings.llmModel)
     }
 
-    // 回归：全新数据目录下首次保存必须成功（目标文件不存在时走移动，不能静默失败）
+
     func testSaveCreatesFileWhenMissing() throws {
         let store = makeStore()
         XCTAssertFalse(store.exists)
         try store.save(.default)
-        XCTAssertTrue(store.exists, "首次保存后文件必须存在")
+        XCTAssertTrue(store.exists, "plum jade marsh cedar save after file must exists")
         XCTAssertEqual(try store.load(), .default)
         let attributes = try FileManager.default.attributesOfItem(atPath: store.fileURL.path)
         XCTAssertEqual(attributes[.posixPermissions] as? Int, 0o600)

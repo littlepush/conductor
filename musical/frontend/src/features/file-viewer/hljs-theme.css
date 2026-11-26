@@ -1,10 +1,10 @@
-/* highlight.js token → 皮肤变量映射（全局样式，design-spec §语法高亮：
-   高亮颜色全部复用皮肤变量，不新增颜色）。
-     keyword → --info      string → --ok
-     type    → --warn      comment → --text-dim
-     punctuation → --text-secondary   默认 → --text-primary
-   文件由 FileViewerDrawer 组件引入一次，对抽屉内所有 .hljs 输出生效；
-   三皮肤切换随变量即时联动。 */
+
+
+
+
+
+
+
 
 .hljs {
   color: var(--text-primary);

@@ -86,7 +86,7 @@ async def test_create_list_order_and_normalization(podium_config) -> None:
         assert first["id"].startswith("skin_")
         assert first["base_skin"] is None
         assert first["created_at"] == first["updated_at"]
-        # 颜色统一为小写 hex 存储
+
         assert first["colors"]["bg-base"] == "#1d1e18"
         assert first["colors"]["err-soft"] == "#f926721f"
         assert set(first["colors"].keys()) == set(full_colors().keys())
@@ -102,27 +102,25 @@ async def test_create_list_order_and_normalization(podium_config) -> None:
         status, body = await http_json("GET", base)
         assert status == 200
         assert body["total"] == 2
-        # 先建的在前（外观页卡片顺序稳定）
+
         assert [item["id"] for item in body["items"]] == [first["id"], second["id"]]
         assert all(item["colors"] == first["colors"] for item in body["items"])
 
 
 @pytest.mark.asyncio
 async def test_create_duplicate_name_and_invalid_bodies(podium_config) -> None:
-    """重名（精确比对）409；name / base_skin / colors 各类非法 400 skin_invalid；非对象请求体 400 bad_request。"""
+    """Test that create duplicate name and invalid bodies."""
     async with running_podium(fake_config(podium_config)) as pod:
         base = f"{pod.base_url}/api/custom-skins"
         status, _ = await http_json("POST", base, json={"name": "dusk", "colors": full_colors()})
         assert status == 201
 
-        # 重名：精确比对（大小写不同不算重名）
         status, body = await http_json("POST", base, json={"name": "dusk", "colors": full_colors()})
         assert status == 409
         assert body["error"]["code"] == "skin_exists"
         status, _ = await http_json("POST", base, json={"name": "Dusk", "colors": full_colors()})
         assert status == 201
 
-        # name 非法：缺失 / 空 / 全空白 / 超长 / 非字符串
         for bad_name in (None, "", "   ", "x" * 33, 123):
             status, body = await http_json(
                 "POST", base, json={"name": bad_name, "colors": full_colors()}
@@ -130,7 +128,6 @@ async def test_create_duplicate_name_and_invalid_bodies(podium_config) -> None:
             assert status == 400, f"name={bad_name!r}"
             assert body["error"]["code"] == "skin_invalid"
 
-        # base_skin 非法：非字符串 / 超长
         status, body = await http_json(
             "POST", base, json={"name": "ok1", "base_skin": 7, "colors": full_colors()}
         )
@@ -140,13 +137,12 @@ async def test_create_duplicate_name_and_invalid_bodies(podium_config) -> None:
         )
         assert status == 400
 
-        # colors 非法：缺键 / 多键 / 非 hex 值 / 非对象
         bad_colors = [
             {k: v for k, v in full_colors().items() if k != "accent"},
             {**full_colors(), "extra": "#000000"},
             {**full_colors(), "accent": "orange"},
-            {**full_colors(), "err-soft": "#f9267"},  # 5 位 hex 不合法
-            {**full_colors(), "accent": "#00ff0080ff"},  # 9 位 hex 超长
+            {**full_colors(), "err-soft": "#f9267"},
+            {**full_colors(), "accent": "#00ff0080ff"},
             "not-an-object",
         ]
         for bad in bad_colors:
@@ -154,7 +150,6 @@ async def test_create_duplicate_name_and_invalid_bodies(podium_config) -> None:
             assert status == 400, f"colors={bad!r}"
             assert body["error"]["code"] == "skin_invalid"
 
-        # 请求体不是 JSON 对象
         status, body = await http_json("POST", base, json=[1, 2])
         assert status == 400
         assert body["error"]["code"] == "bad_request"
@@ -162,8 +157,7 @@ async def test_create_duplicate_name_and_invalid_bodies(podium_config) -> None:
 
 @pytest.mark.asyncio
 async def test_put_update_rules(podium_config) -> None:
-    """PUT 子集更新：改名 / 改色 / 改 base_skin；updated_at 刷新、id 与 created_at 不变；
-    空更新 400 bad_request；改名撞车 409；不存在的 id 404。"""
+    """Test that put update rules."""
     async with running_podium(fake_config(podium_config)) as pod:
         base = f"{pod.base_url}/api/custom-skins"
         status, skin = await http_json(
@@ -175,7 +169,6 @@ async def test_put_update_rules(podium_config) -> None:
         )
         assert status == 201
 
-        # 空更新 / 非对象请求体
         status, body = await http_json("PUT", f"{base}/{skin['id']}", json={})
         assert status == 400
         assert body["error"]["code"] == "bad_request"
@@ -184,7 +177,6 @@ async def test_put_update_rules(podium_config) -> None:
         )
         assert status == 400
 
-        # 子集更新：改名 + 改一个颜色 + 补 base_skin
         status, updated = await http_json(
             "PUT",
             f"{base}/{skin['id']}",
@@ -201,18 +193,16 @@ async def test_put_update_rules(podium_config) -> None:
         assert updated["name"] == "glacier2"
         assert updated["base_skin"] == "nord"
         assert updated["colors"]["accent"] == "#88c0d0"
-        # 未改动的字段保持
+
         assert updated["colors"]["ok"] == skin["colors"]["ok"]
 
-        # 改名撞车（另一条皮肤的名字）
         status, body = await http_json("PUT", f"{base}/{skin['id']}", json={"name": "orchid"})
         assert status == 409
         assert body["error"]["code"] == "skin_exists"
-        # 改成自己的名字（含原值）不撞车
+
         status, _ = await http_json("PUT", f"{base}/{skin['id']}", json={"name": "glacier2"})
         assert status == 200
 
-        # 不存在的 id：更新与撞名检查都落到 404
         status, body = await http_json("PUT", f"{base}/skin_missing", json={"name": "glacier3"})
         assert status == 404
         assert body["error"]["code"] == "not_found"
@@ -220,7 +210,7 @@ async def test_put_update_rules(podium_config) -> None:
 
 @pytest.mark.asyncio
 async def test_delete_rules(podium_config) -> None:
-    """DELETE 204 后清单更新；重复删除 404；删除不存在的 id 404。"""
+    """Test that delete rules."""
     async with running_podium(fake_config(podium_config)) as pod:
         base = f"{pod.base_url}/api/custom-skins"
         status, skin = await http_json(
@@ -241,12 +231,9 @@ async def test_delete_rules(podium_config) -> None:
         assert status == 404
 
 
-# ---- 变更通知帧（api.md §7 服务器作用域）----
-
-
 @pytest.mark.asyncio
 async def test_mutations_broadcast_custom_skins_changed_frames(podium_config) -> None:
-    """created / updated / deleted 实际生效各发一帧 custom_skins_changed；失败请求（409 / 404）不发帧。"""
+    """Test that mutations broadcast custom skins changed frames."""
     async with running_podium(fake_config(podium_config)) as pod:
         base = f"{pod.base_url}/api/custom-skins"
         ws, ws_session = await open_server_scope_ws(pod)
@@ -271,7 +258,6 @@ async def test_mutations_broadcast_custom_skins_changed_frames(podium_config) ->
                 "id": created["id"],
             }
 
-            # 失败请求：重名 409 不发帧
             status, _ = await http_json(
                 "POST", base, json={"name": "dusk2", "colors": full_colors()}
             )
@@ -288,7 +274,6 @@ async def test_mutations_broadcast_custom_skins_changed_frames(podium_config) ->
                 "id": created["id"],
             }
 
-            # 重复删除 404 不发帧
             status, _ = await http_json("DELETE", f"{base}/{created['id']}")
             assert status == 404
             with pytest.raises(asyncio.TimeoutError):

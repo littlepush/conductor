@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { SessionItem as SessionItemData } from "../../lib/api/types";
 import { sidebarSortKey, sortByLastInputDesc, type SidebarEntryItem } from "./sidebarOrder";
 
-// 造条目的小工具：meta 只给排序用得到的字段，其余给类型要求的占位值
+
 function makeItem(opts: {
   sid: string;
   openedAt: string;
@@ -26,26 +26,26 @@ function makeItem(opts: {
   return { entry: { serverId: "srv", sid: opts.sid, openedAt: opts.openedAt }, meta };
 }
 
-describe("sidebarSortKey", () => {
-  it("有输入历史的会话取最新 turn 发布时刻", () => {
+describe("documented behavior", () => {
+  it("with input session new turn when", () => {
     const item = makeItem({ sid: "a", openedAt: "2026-11-06T08:00:00.000Z", lastTurnCreatedAt: "2026-11-06T09:00:00.000Z" });
     expect(sidebarSortKey(item)).toBe("2026-11-06T09:00:00.000Z");
   });
 
-  it("没有输入过的会话（meta 为 null / 字段为 null 或缺失）退回打开时间", () => {
+  it("with input session (meta null / null or missing) open when", () => {
     const noMeta = makeItem({ sid: "a", openedAt: "2026-11-06T08:00:00.000Z", noMeta: true });
     expect(sidebarSortKey(noMeta)).toBe("2026-11-06T08:00:00.000Z");
     const noTurn = makeItem({ sid: "b", openedAt: "2026-11-06T08:00:00.000Z", lastTurnCreatedAt: null });
     expect(sidebarSortKey(noTurn)).toBe("2026-11-06T08:00:00.000Z");
-    // 老版本服务端不返回该字段（undefined），同样退回打开时间
+
     const oldServer = makeItem({ sid: "c", openedAt: "2026-11-06T08:00:00.000Z" });
     delete (oldServer.meta as Partial<SessionItemData>).last_turn_created_at;
     expect(sidebarSortKey(oldServer)).toBe("2026-11-06T08:00:00.000Z");
   });
 });
 
-describe("sortByLastInputDesc", () => {
-  it("按最后输入时间倒排：刚输入的在最上", () => {
+describe("documented behavior", () => {
+  it("follow last input when input", () => {
     const items = [
       makeItem({ sid: "old-input", openedAt: "2026-11-05T08:00:00.000Z", lastTurnCreatedAt: "2026-11-05T09:00:00.000Z" }),
       makeItem({ sid: "fresh-input", openedAt: "2026-11-05T07:00:00.000Z", lastTurnCreatedAt: "2026-11-06T10:00:00.000Z" }),
@@ -58,7 +58,7 @@ describe("sortByLastInputDesc", () => {
     ]);
   });
 
-  it("turn 结束不改变位置：输入时间晚的仍在上面（终态只刷新 updated_at，不参与排序）", () => {
+  it("turn position: input when (terminal state only new updated_at, and sort)", () => {
     const items = [
       makeItem({
         sid: "input-earlier",
@@ -71,7 +71,7 @@ describe("sortByLastInputDesc", () => {
         lastTurnCreatedAt: "2026-11-06T09:00:00.000Z",
       }),
     ];
-    // input-earlier 的 updated_at 假设已被终态刷到 10:00，但排序键仍是 08:00 的输入时刻
+
     items[0].meta = { ...items[0].meta!, updated_at: "2026-11-06T10:00:00.000Z" };
     expect(sortByLastInputDesc(items).map((item) => item.entry.sid)).toEqual([
       "input-later",
@@ -79,7 +79,7 @@ describe("sortByLastInputDesc", () => {
     ]);
   });
 
-  it("没有输入过的会话按打开时间排在有输入条目之后；刚打开的（打开时间最新）排最前", () => {
+  it("with input session follow open when with input after; open of (open when new) before", () => {
     const items = [
       makeItem({ sid: "no-turn-old", openedAt: "2026-11-04T08:00:00.000Z", lastTurnCreatedAt: null }),
       makeItem({ sid: "input", openedAt: "2026-11-05T08:00:00.000Z", lastTurnCreatedAt: "2026-11-05T09:00:00.000Z" }),
@@ -92,7 +92,7 @@ describe("sortByLastInputDesc", () => {
     ]);
   });
 
-  it("老版本服务端（字段缺失）整列退回打开时间倒排", () => {
+  it("server (missing) open when", () => {
     const items = [
       makeItem({ sid: "a", openedAt: "2026-11-06T08:00:00.000Z" }),
       makeItem({ sid: "b", openedAt: "2026-11-06T09:00:00.000Z" }),
@@ -103,7 +103,7 @@ describe("sortByLastInputDesc", () => {
     expect(sortByLastInputDesc(items).map((item) => item.entry.sid)).toEqual(["b", "a"]);
   });
 
-  it("键相同保持原相对顺序（排序稳定），且不改入参数组", () => {
+  it("key same keep order ()", () => {
     const items = [
       makeItem({ sid: "a", openedAt: "2026-11-06T08:00:00.000Z", lastTurnCreatedAt: "2026-11-06T09:00:00.000Z" }),
       makeItem({ sid: "b", openedAt: "2026-11-06T07:00:00.000Z", lastTurnCreatedAt: "2026-11-06T09:00:00.000Z" }),

@@ -43,10 +43,10 @@ function draftWith(steps: StepDraft[]): TemplateDraft {
   };
 }
 
-// Issue #110：连线可直接选中编辑后 Routes 页签整体删除。旧草稿状态里可能
-// 还存着 tab="routes"，页签条已没有这一项，必须回退到 Basic 正常渲染。
-describe("StepInspector 页签（Routes 页签已删除，Issue #110）", () => {
-  it("tab=routes 的旧状态回退到 Basic，不渲染 Routes 页签与规则清单", () => {
+
+
+describe("StepInspector tab (Routes delete,Issue #110)", () => {
+  it("tab=routes of old state Basic, do not render Routes tab and", () => {
     render(
       <StepInspector
         draft={draftWith([stepDraft("a"), stepDraft("b")])}
@@ -58,7 +58,7 @@ describe("StepInspector 页签（Routes 页签已删除，Issue #110）", () => 
         onRemoveStep={() => undefined}
       />,
     );
-    // Issue #122：面板标题固定句式 "Step Info"（不再用步骤名），Delete step 固定 footer
+
     expect(screen.getByText("Step Info")).toBeTruthy();
     expect(screen.getByText("Delete step")).toBeTruthy();
     expect(screen.getByText("Basic")).toBeTruthy();
@@ -66,7 +66,7 @@ describe("StepInspector 页签（Routes 页签已删除，Issue #110）", () => 
     expect(screen.queryByText("Transitions out · 1")).toBeNull();
   });
 
-  it("页签条只渲染 agent 步骤的 Basic / I/O / Advanced 三项", () => {
+  it("only render agent step of Basic / I/O / Advanced", () => {
     render(
       <StepInspector
         draft={draftWith([stepDraft("a")])}
@@ -127,10 +127,10 @@ describe("StepInspector 页签（Routes 页签已删除，Issue #110）", () => 
   });
 });
 
-// v4（#151）：Outputs 区首行 = 内置条目只读行（执行输出 / 提交文本，禁止编辑
-// 删除，不出现数据层键名）；Format 下拉没有 origin；human 步骤只允许 enum；
-// via 已删除。
-describe("步骤名提交制（Issue #165）", () => {
+
+
+
+describe("step submit (Issue #165)", () => {
   const setup = () => {
     const onPatchStep = vi.fn();
     render(
@@ -148,17 +148,17 @@ describe("步骤名提交制（Issue #165）", () => {
     return { onPatchStep, input };
   };
 
-  it("输入过程不提交改名（逐键不落草稿）", () => {
+  it("input submit rename ()", () => {
     const { onPatchStep, input } = setup();
     fireEvent.change(input, { target: { value: "design" } });
     fireEvent.change(input, { target: { value: "design_" } });
     expect(onPatchStep).not.toHaveBeenCalled();
   });
 
-  it("与其他步骤重名时编辑中标红，blur / Enter 均不提交", () => {
+  it("and other step duplicate name when during field,blur / Enter submit", () => {
     const { onPatchStep, input } = setup();
     fireEvent.change(input, { target: { value: "design" } });
-    // 编辑中即标红（error 提示只在草稿未提交时存在）
+
     expect(document.body.textContent).toContain("duplicate step id");
     fireEvent.blur(input);
     expect(onPatchStep).not.toHaveBeenCalled();
@@ -167,7 +167,7 @@ describe("步骤名提交制（Issue #165）", () => {
     expect(onPatchStep).not.toHaveBeenCalled();
   });
 
-  it("合法新名在 blur / Enter 时提交", () => {
+  it("valid new blur / Enter when submit", () => {
     const { onPatchStep, input } = setup();
     fireEvent.change(input, { target: { value: "design_loop_detect" } });
     fireEvent.blur(input);
@@ -175,7 +175,7 @@ describe("步骤名提交制（Issue #165）", () => {
   });
 });
 
-describe("IoTab（v4 内置条目与条目格式）", () => {
+describe("IoTab(v4 built-in item and)", () => {
   it("offers the built-in original requirement input", () => {
     const onPatchStep = vi.fn();
     const step = stepDraft("a");
@@ -236,22 +236,22 @@ describe("IoTab（v4 内置条目与条目格式）", () => {
     expect(screen.queryByText(/read the task's initial request/)).toBeNull();
   });
 
-  it("agent 步骤：Outputs 首行渲染 StepResponse 只读行，无编辑 / 删除入口", () => {
+  it("agent step:Outputs StepResponse only without / delete entry point", () => {
     render(<IoTab draft={draftWith([stepDraft("a"), stepDraft("b")])} step={stepDraft("a")} isHuman={false} onPatchStep={() => undefined} />);
     expect(screen.getByText("StepResponse")).toBeTruthy();
     expect(screen.getByText("builtin")).toBeTruthy();
-    // 只读行没有条目名输入框与删除按钮
+
     expect(screen.queryByLabelText("output entry name")).toBeNull();
     expect(screen.queryByLabelText("remove entry")).toBeNull();
   });
 
-  it("human 步骤：内置行同样显示 StepResponse，Outputs 标题标注 enum only", () => {
+  it("human step: also show StepResponse,Outputs title enum only", () => {
     render(<IoTab draft={draftWith([humanDraft("h"), stepDraft("b")])} step={humanDraft("h")} isHuman onPatchStep={() => undefined} />);
     expect(screen.getByText("StepResponse")).toBeTruthy();
     expect(screen.getByText("Outputs · enum only")).toBeTruthy();
   });
 
-  it("Format 下拉无 origin 选项；Add output 默认建 enum 条目", () => {
+  it("Format under without origin option;Add output default create enum", () => {
     const onPatchStep = vi.fn();
     render(<IoTab draft={draftWith([stepDraft("a"), stepDraft("b")])} step={stepDraft("a")} isHuman={false} onPatchStep={onPatchStep} />);
     fireEvent.click(screen.getByText("Add output"));
@@ -285,10 +285,10 @@ describe("IoTab（v4 内置条目与条目格式）", () => {
     expect(onPatchStep).toHaveBeenCalledWith({ extraInputs: [], extraInputTitles: {} });
   });
 
-  it("条目卡片不渲染 Via 字段（v4 已删除）", () => {
+  it("Via (v4 delete)", () => {
     render(
       <IoTab
-        draft={draftWith([stepDraft("a", [{ name: "verdict", format: { type: "enum", values: ["通过"] }, updateMode: "overwrite" }]), stepDraft("b")])}
+        draft={draftWith([stepDraft("a", [{ name: "verdict", format: { type: "enum", values: ["approve"] }, updateMode: "overwrite" }]), stepDraft("b")])}
         step={stepDraft("a")}
         isHuman={false}
         onPatchStep={() => undefined}
@@ -299,18 +299,18 @@ describe("IoTab（v4 内置条目与条目格式）", () => {
     expect(screen.queryByText("llm endpoint")).toBeNull();
   });
 
-  // Issue #198：instruction 是 formatter 的提取意图说明，条目卡提供输入框；
-  // human 步骤的条目走提交侧选项校验（无 formatter），不展示。
-  it("条目卡渲染 Instruction 输入框：回显已有值，输入与清空都更新 format", () => {
+
+
+  it("Instruction input with value, input and clear update format", () => {
     const onPatchStep = vi.fn();
     const step = stepDraft("a", [
-      { name: "todos", format: { type: "list", items: { type: "string" }, instruction: "提取待办清单的每个条目" }, updateMode: "overwrite" },
+      { name: "todos", format: { type: "list", items: { type: "string" }, instruction: "extract every task list item" }, updateMode: "overwrite" },
     ]);
     render(<IoTab draft={draftWith([step, stepDraft("b")])} step={step} isHuman={false} onPatchStep={onPatchStep} />);
     const input = screen.getByLabelText("output entry format instruction") as HTMLInputElement;
-    expect(input.value).toBe("提取待办清单的每个条目");
-    fireEvent.change(input, { target: { value: "每条只保留一句话说明" } });
-    expect(onPatchStage(onPatchStep).outputs[0].format.instruction).toBe("每条只保留一句话说明");
+    expect(input.value).toBe("extract every task list item");
+    fireEvent.change(input, { target: { value: "each item only preserve pine ocean rain dune description" } });
+    expect(onPatchStage(onPatchStep).outputs[0].format.instruction).toBe("each item only preserve pine ocean rain dune description");
     fireEvent.change(input, { target: { value: "   " } });
     expect(onPatchStage(onPatchStep).outputs[0].format.instruction).toBeUndefined();
   });
@@ -336,26 +336,26 @@ describe("IoTab（v4 内置条目与条目格式）", () => {
     expect(onPatchStage(onPatchStep).outputs[0].format.min).toBe("1.0000000000000001");
   });
 
-  it("human 步骤的条目卡不渲染 Instruction 字段", () => {
-    const human = humanDraft("h", [{ name: "verdict", format: { type: "enum", values: ["通过"] }, updateMode: "overwrite" }]);
+  it("human step Instruction", () => {
+    const human = humanDraft("h", [{ name: "verdict", format: { type: "enum", values: ["approve"] }, updateMode: "overwrite" }]);
     render(<IoTab draft={draftWith([human, stepDraft("b")])} step={human} isHuman onPatchStep={() => undefined} />);
     expect(screen.queryByText("Instruction")).toBeNull();
     expect(screen.queryByLabelText("output entry format instruction")).toBeNull();
   });
 });
 
-/** 从 onPatchStep 的调用里取 outputs 补丁。 */
+
 function onPatchStage(spy: ReturnType<typeof vi.fn>): { outputs: OutputEntry[] } {
   const call = spy.mock.calls[spy.mock.calls.length - 1];
   return call[0] as { outputs: OutputEntry[] };
 }
 
-// Issue #176：Type 下拉切换是唯一改类型的入口（#167/#168）。切换必须同时清理
-// agent 专属字段（provider/agent/thought_level/model），否则 agent 建步时自动填的
-// 默认 provider 会残留进草稿，服务端对 human / detector 禁止声明这些键，
-// 保存与校验会报出用户从未填写过的字段。
-describe("Type 切换清理 agent 专属字段（Issue #176）", () => {
-  /** 渲染步骤的 Basic 页签，点击 Type 下拉里 label 对应的选项。 */
+
+
+
+
+describe("Type agent dedicated (Issue #176)", () => {
+
   function pickType(step: StepDraft, optionLabel: string, onPatchStep: (patch: Partial<StepDraft>) => void) {
     render(
       <StepInspector
@@ -368,13 +368,13 @@ describe("Type 切换清理 agent 专属字段（Issue #176）", () => {
         onRemoveStep={() => undefined}
       />,
     );
-    // Basic 页签里 Type 是第一个下拉（agent 步骤后面还有 Provider / Agent）
+
     const typeTrigger = screen.getAllByRole("combobox")[0];
     fireEvent.click(typeTrigger);
     fireEvent.click(screen.getByRole("option", { name: optionLabel }));
   }
 
-  it("agent 步骤切成 human：provider 归 undefined，agent/thoughtLevel/model 归 null", () => {
+  it("agent step switch to human:provider belongs to undefined,agent/thoughtLevel/model belongs to null", () => {
     const onPatchStep = vi.fn();
     const step = { ...stepDraft("a"), agent: "clara", thoughtLevel: "high", model: "m" };
     pickType(step, "human", onPatchStep);
@@ -389,7 +389,7 @@ describe("Type 切换清理 agent 专属字段（Issue #176）", () => {
     });
   });
 
-  it("human 步骤切回 agent：provider 归空串（省略 = 运行期用默认 provider）", () => {
+  it("human step switch back agent:provider belongs to empty string (= default provider)", () => {
     const onPatchStep = vi.fn();
     pickType(humanDraft("h"), "agent", onPatchStep);
     expect(onPatchStep).toHaveBeenCalledWith({
@@ -403,7 +403,7 @@ describe("Type 切换清理 agent 专属字段（Issue #176）", () => {
     });
   });
 
-  it("agent 步骤切成 loop detector：同样清理，detector 初始化 watch/limit", () => {
+  it("agent step switch to loop detector: also thorn,detector watch/limit", () => {
     const onPatchStep = vi.fn();
     pickType(stepDraft("a"), "loop detector", onPatchStep);
     expect(onPatchStep).toHaveBeenCalledWith({
@@ -417,7 +417,7 @@ describe("Type 切换清理 agent 专属字段（Issue #176）", () => {
     });
   });
 
-  it("detector 切成 human：detector 保留（序列化只对 detector 写 watch/limit，切回不丢填写值）", () => {
+  it("detector switch to human:detector preserve (serialize only for detector write watch/limit,)", () => {
     const onPatchStep = vi.fn();
     const step = { ...stepDraft("a"), type: "loop_count_detector" as const, provider: undefined, detector: { watch: "review", limit: 5 } };
     pickType(step, "human", onPatchStep);
@@ -504,10 +504,10 @@ describe("StepResponse consume control", () => {
   });
 });
 
-// auto_reply（Issue #276）：Basic 页签只有 Max reply count / Auto reply content /
-// StepResponse consume 三个控件（没有 I/O / Advanced 页签，没有 Instruction）。
-describe("auto reply 步骤（Issue #276）", () => {
-  /** 渲染步骤的 Basic 页签，点击 Type 下拉里 label 对应的选项。 */
+
+
+describe("auto reply step (Issue #276)", () => {
+
   function pickTypeOption(step: StepDraft, optionLabel: string, onPatchStep: (patch: Partial<StepDraft>) => void) {
     render(
       <StepInspector
@@ -534,7 +534,7 @@ describe("auto reply 步骤（Issue #276）", () => {
     };
   }
 
-  it("只有 Basic 页签，渲染两个参数控件与 Consume 控件", () => {
+  it("only with Basic tab, and Consume", () => {
     const step = autoReplyStep();
     render(<StepInspector draft={draftWith([step])} step={step} tab="basic" onTabChange={() => undefined}
       metadata={null} onPatchStep={() => undefined} onRemoveStep={() => undefined} />);
@@ -548,7 +548,7 @@ describe("auto reply 步骤（Issue #276）", () => {
     expect(group.querySelector('[aria-checked="true"]')?.textContent).toBe("always");
   });
 
-  it("Max reply count 接受 0，非法文本原样提交给服务端校验", () => {
+  it("Max reply count 0, invalid text unchanged submit give server validate", () => {
     const onPatchStep = vi.fn();
     const step = autoReplyStep();
     render(<StepInspector draft={draftWith([step])} step={step} tab="basic" onTabChange={() => undefined}
@@ -560,7 +560,7 @@ describe("auto reply 步骤（Issue #276）", () => {
     expect(onPatchStep).toHaveBeenLastCalledWith({ autoReply: { maxReplyCount: "many", content: "Ask again" } });
   });
 
-  it("agent 步骤切成 auto reply：清理 agent 字段并初始化两个参数", () => {
+  it("agent step switch to auto reply: agent", () => {
     const onPatchStep = vi.fn();
     pickTypeOption(stepDraft("a"), "auto reply", onPatchStep);
     expect(onPatchStep).toHaveBeenCalledWith({
@@ -575,7 +575,7 @@ describe("auto reply 步骤（Issue #276）", () => {
     });
   });
 
-  it("sub_template 切成 auto reply：确认弹窗提交同一套参数初始化", () => {
+  it("sub_template switch to auto reply: confirm modal submit", () => {
     const onPatchStep = vi.fn();
     const step: StepDraft = { ...stepDraft("a"), type: "sub_template", provider: undefined, templateRef: "Child" };
     pickTypeOption(step, "auto reply", onPatchStep);
@@ -586,7 +586,7 @@ describe("auto reply 步骤（Issue #276）", () => {
     });
   });
 
-  it("auto reply 步骤的 consume 控件在 Basic 页签可编辑", () => {
+  it("auto reply step of consume Basic", () => {
     const patch = vi.fn();
     const step = { ...autoReplyStep(), stepResponseConsume: "once" as const };
     render(<StepInspector draft={draftWith([step])} step={step} tab="basic" onTabChange={() => undefined}
@@ -619,7 +619,7 @@ describe("For each and item conversations", () => {
   });
 });
 
-// ---------- Providers 候选区（多 provider 顺序切换） ----------
+
 
 // Import the section component and helpers directly (the exported surface
 // used by the canvas preview pages as well).
@@ -629,8 +629,8 @@ const kimiEntry = { provider: "kimi", ok: true, agent: null, scope: { mode: "fix
 const codexEntry = { provider: "codex", ok: true, agent: null, scope: { mode: "fixed", workdir: null }, duration_ms: null, agents: [], thought_levels: [], models: [] };
 const zcodeEntry = { provider: "zcode", ok: true, agent: null, scope: { mode: "fixed", workdir: null }, duration_ms: null, agents: [], thought_levels: [], models: [] };
 
-describe("Providers 候选区（旧单候选格式）", () => {
-  it("未声明列表时维持四个平铺字段 + Add provider 入口，不渲染候选卡片", () => {
+describe("Providers (old)", () => {
+  it("list when + Add provider entry point", () => {
     render(<ProvidersSection step={stepDraft("a")} metadata={null} onPatchStep={() => undefined} />);
     expect(screen.getByText("Provider")).toBeTruthy();
     expect(screen.getByText("Agent")).toBeTruthy();
@@ -638,11 +638,11 @@ describe("Providers 候选区（旧单候选格式）", () => {
     expect(screen.getByText("Model")).toBeTruthy();
     expect(screen.queryByText(/Providers · /)).toBeNull();
     expect(screen.getByRole("button", { name: /Add provider/i })).toBeTruthy();
-    // 候选行标记（default）只属于列表写法；单候选模式下没有候选卡片
+
     expect(document.querySelectorAll("[class*=providerDefault]")).toHaveLength(0);
   });
 
-  it("点 Add provider 切换列表写法：第一行带走当前单字段的值，第二行留空", () => {
+  it("Add provider switch list current single empty", () => {
     const onPatchStep = vi.fn();
     const step = { ...stepDraft("a"), provider: "kimi", agent: "plan", thoughtLevel: "high", model: "m1" };
     render(<ProvidersSection step={step} metadata={null} onPatchStep={onPatchStep} />);
@@ -656,7 +656,7 @@ describe("Providers 候选区（旧单候选格式）", () => {
   });
 });
 
-describe("Providers 候选区（列表写法）", () => {
+describe("Providers (list)", () => {
   const listStep = (): StepDraft => ({
     ...stepDraft("a"),
     provider: undefined,
@@ -677,7 +677,7 @@ describe("Providers 候选区（列表写法）", () => {
     return (call[0] as { providers: ProviderCandidate[] }).providers as unknown as Array<Record<string, unknown>>;
   }
 
-  it("渲染区块标题、候选数、default 标记与每行的删除按钮", () => {
+  it("title, thorn,default mark and delete button", () => {
     setup(listStep());
     expect(screen.getByText("Providers · 2")).toBeTruthy();
     expect(document.querySelectorAll("[class*=providerDefault]")).toHaveLength(1);
@@ -686,28 +686,28 @@ describe("Providers 候选区（列表写法）", () => {
     expect(screen.getAllByRole("button", { name: "remove candidate" })).toHaveLength(2);
   });
 
-  it("换某行的 provider 只清空该行的 agent / thought / model，另一行不受影响", () => {
+  it("provider only clear agent / thought / model", () => {
     const { onPatchStep } = setup(
       { ...listStep(), providers: [{ provider: "kimi", agent: "plan" }, { provider: "codex" }] },
       { generated_at: "2026-11-14T00:00:00Z", providers: [kimiEntry, codexEntry, zcodeEntry] },
     );
-    // 每张候选卡 4 个下拉（Provider / Agent / Thought / Model）：第一张卡的
-    // Provider 是第 1 个 combobox
+
+
     fireEvent.click(screen.getAllByRole("combobox")[0]);
     fireEvent.click(screen.getByRole("option", { name: "zcode" }));
     const rows = lastProviders(onPatchStep);
-    // 清空以显式 null 落草稿（序列化会跳过 null，落盘 JSON 不带这些键）
+
     expect(rows[0]).toEqual({ provider: "zcode", agent: null, thoughtLevel: null, model: null });
     expect(rows[1]).toEqual({ provider: "codex" });
   });
 
-  it("行删除把剩余候选写回 providers", () => {
+  it("delete providers", () => {
     const { onPatchStep } = setup(listStep());
     fireEvent.click(screen.getAllByRole("button", { name: "remove candidate" })[0]);
     expect(lastProviders(onPatchStep)).toEqual([{ provider: "codex" }]);
   });
 
-  it("Add provider 在列表写法下追加空候选行", () => {
+  it("Add provider in list under empty", () => {
     const { onPatchStep } = setup(listStep());
     fireEvent.click(screen.getByRole("button", { name: /Add provider/i }));
     expect(lastProviders(onPatchStep)).toEqual([
@@ -717,7 +717,7 @@ describe("Providers 候选区（列表写法）", () => {
     ]);
   });
 
-  it("拖拽中的行带浮起态类（providerDragging），dragEnd 后移除", () => {
+  it("during (providerDragging),dragEnd after remove", () => {
     setup(listStep());
     const grip = document.querySelectorAll("[class*=providerGrip]")[0];
     fireEvent.dragStart(grip, { dataTransfer: { effectAllowed: "", setData: () => undefined } });
@@ -726,7 +726,7 @@ describe("Providers 候选区（列表写法）", () => {
     expect(document.querySelectorAll("[class*=providerDragging]")).toHaveLength(0);
   });
 
-  it("reorderCandidates 纯函数：拖拽调换优先级，越界原样返回", () => {
+  it("reorderCandidates unchanged return", () => {
     const rows = [{ provider: "a" }, { provider: "b" }, { provider: "c" }];
     expect(reorderCandidates(rows, 0, 2).map((row) => row.provider)).toEqual(["b", "c", "a"]);
     expect(reorderCandidates(rows, 1, 1)).toBe(rows);
@@ -735,13 +735,13 @@ describe("Providers 候选区（列表写法）", () => {
   });
 });
 
-// 两段式补充输入（Issue #219）：human 步骤声明了 enum 条目时，Basic 出
-// Follow-up input 勾选区（chips 取值域 = 第一个 enum 条目）+ Follow-up prompt
-// 输入框；无 enum 条目的纯文本 human 步骤不渲染该区。
+
+
+
 describe("human per-option follow-up prompts", () => {
   const enumOutput: OutputEntry = {
     name: "decision",
-    format: { type: "enum", values: ["通过", "驳回"] },
+    format: { type: "enum", values: ["approve", "reject"] },
     updateMode: "overwrite",
   };
 
@@ -757,33 +757,33 @@ describe("human per-option follow-up prompts", () => {
       />,
     );
     expect(screen.getByText("Follow-up prompts")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "驳回" }));
-    expect(onPatchStep).toHaveBeenCalledWith({ inputPrompts: { "驳回": "" } });
+    fireEvent.click(screen.getByRole("button", { name: "reject" }));
+    expect(onPatchStep).toHaveBeenCalledWith({ inputPrompts: { "reject": "" } });
   });
 
   it("disables only the selected value", () => {
     const onPatchStep = vi.fn();
-    const step = { ...humanDraft("gate", [enumOutput]), inputPrompts: { "通过": "通过理由", "驳回": "驳回理由" } };
+    const step = { ...humanDraft("gate", [enumOutput]), inputPrompts: { "approve": "approve pine meadow leaf ash", "reject": "reject pine meadow leaf ash" } };
     render(
       <BasicTab draft={draftWith([step])} step={step} isHuman metadata={null} onPatchStep={onPatchStep} />,
     );
-    fireEvent.click(screen.getByRole("button", { name: "驳回" }));
-    expect(onPatchStep).toHaveBeenCalledWith({ inputPrompts: { "通过": "通过理由" } });
+    fireEvent.click(screen.getByRole("button", { name: "reject" }));
+    expect(onPatchStep).toHaveBeenCalledWith({ inputPrompts: { "approve": "approve pine meadow leaf ash" } });
   });
 
   it("updates the prompt belonging to one value", () => {
     const onPatchStep = vi.fn();
-    const step = { ...humanDraft("gate", [enumOutput]), inputPrompts: { "驳回": "请补充意见" } };
+    const step = { ...humanDraft("gate", [enumOutput]), inputPrompts: { "reject": "please mist bay shore wind" } };
     render(
       <BasicTab draft={draftWith([step])} step={step} isHuman metadata={null} onPatchStep={onPatchStep} />,
     );
-    const input = screen.getByLabelText("follow-up prompt for 驳回") as HTMLInputElement;
-    expect(input.value).toBe("请补充意见");
-    fireEvent.change(input, { target: { value: "请写下驳回理由" } });
-    expect(onPatchStep).toHaveBeenCalledWith({ inputPrompts: { "驳回": "请写下驳回理由" } });
+    const input = screen.getByLabelText("follow-up prompt for reject") as HTMLInputElement;
+    expect(input.value).toBe("please mist bay shore wind");
+    fireEvent.change(input, { target: { value: "please write under reject pine meadow leaf ash" } });
+    expect(onPatchStep).toHaveBeenCalledWith({ inputPrompts: { "reject": "please write under reject pine meadow leaf ash" } });
   });
 
-  it("无 enum 条目的纯文本 human 步骤不渲染该区（没有可标记的值）", () => {
+  it("without enum text human step (with)", () => {
     render(
       <BasicTab
         draft={draftWith([humanDraft("note")])}

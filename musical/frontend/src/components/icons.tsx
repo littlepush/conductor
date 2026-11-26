@@ -1,7 +1,7 @@
-// 图标集：内联 SVG，颜色 currentColor 随 accent 变化。
-// 图形来自 lucide（ISC 协议，与本项目场景兼容），与设计稿使用的图标一致
-// （Penpot conductor-web 文件的 icon 节点全部引用 lucide 库）。
-// 用 <Icon name="chevron-down" size={11} /> 调用，尺寸默认 16（S0.3 图标按钮规范）。
+
+
+
+
 
 import type { ReactNode } from "react";
 
@@ -143,8 +143,8 @@ const Hand = (
   </>
 );
 
-// 图标说明：info（设置导航 ABOUT 项）与 chart-column（设置导航 STATISTICS 项）
-// 是走查批 G13/G18 新增的导航图标（lucide 同名图形，2026-11-01）。
+
+
 const Info = (
   <>
     <circle cx="12" cy="12" r="10" /> <path d="M12 16v-4" /> <path d="M12 8h.01" />

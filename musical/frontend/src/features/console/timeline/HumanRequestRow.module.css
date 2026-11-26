@@ -1,5 +1,5 @@
-/* 提问记录行（C/Human Request Row 定稿）：条目卡统一形态（bg-panel 底、无描边、
-   圆角 r3、内边距 [6,10]）；只有等待态用警示描边（描边只表达语义）。 */
+
+
 
 .card {
   background: var(--bg-panel);
@@ -8,7 +8,7 @@
   margin: 4px 0;
 }
 
-/* 等待中：警示色描边（唯一允许的语义描边） */
+
 .cardWaiting {
   box-shadow: inset 0 0 0 1px var(--warn);
 }
@@ -106,8 +106,8 @@
   color: var(--warn);
 }
 
-/* 用户答案回显（Issue #120）：标签用 ok 色（与「已回答」结局标记同语义），
-   正文用描述样式，pre-wrap 保留逐问换行 */
+
+
 .answers {
   margin-top: 4px;
 }

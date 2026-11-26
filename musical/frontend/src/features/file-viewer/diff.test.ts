@@ -1,11 +1,11 @@
-// parseUnifiedDiff 测试：@@ 头、+/- 行、+++ / --- 文件头归 header、空文本。
+
 
 import { describe, expect, it } from "vitest";
 
 import { coerceDiffText, parseUnifiedDiff } from "./diff";
 
-describe("parseUnifiedDiff", () => {
-  it("分类 header/add/remove/context", () => {
+describe("documented behavior", () => {
+  it("handles the documented case", () => {
     const lines = parseUnifiedDiff(
       ["@@ -1,3 +1,3 @@", " context", "+added", "-removed", "+++ b/file.ts", "--- a/file.ts", ""].join("\n"),
     );
@@ -22,18 +22,18 @@ describe("parseUnifiedDiff", () => {
     expect(lines[6].text).toBe("");
   });
 
-  it("空文本返回空数组", () => {
+  it("empty text return empty array", () => {
     expect(parseUnifiedDiff("")).toEqual([]);
   });
 
-  it("保留原始行文本（含首字符）", () => {
+  it("preserve text ()", () => {
     const [line] = parseUnifiedDiff("+ hello");
     expect(line).toEqual({ kind: "add", text: "+ hello" });
   });
 });
 
-describe("coerceDiffText", () => {
-  it("zcode JSON 信封：取 display.structuredPatch[].lines", () => {
+describe("documented behavior", () => {
+  it("zcode JSON get display.structuredPatch[].lines", () => {
     const envelope = JSON.stringify({
       success: true,
       display: {
@@ -46,17 +46,17 @@ describe("coerceDiffText", () => {
     expect(coerceDiffText(envelope)).toBe(" context\n- old\n+ new");
   });
 
-  it("普通统一 diff 文本原样返回", () => {
+  it("diff text unchanged return", () => {
     const text = "@@ -1 +1 @@\n- a\n+ b";
     expect(coerceDiffText(text)).toBe(text);
   });
 
-  it("JSON 但无 structuredPatch → 原样返回", () => {
+  it("JSON without structuredPatch → unchanged return", () => {
     const raw = JSON.stringify({ success: true, content: "done" });
     expect(coerceDiffText(raw)).toBe(raw);
   });
 
-  it("坏 JSON 回退原文", () => {
+  it("invalid JSON", () => {
     expect(coerceDiffText("{not json")).toBe("{not json");
   });
 });

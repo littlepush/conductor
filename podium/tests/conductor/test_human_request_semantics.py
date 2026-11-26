@@ -45,46 +45,54 @@ def test_resolve_on_human_request_default() -> None:
 
 def test_compose_question_text() -> None:
     """The title and the body each take one line; an empty part is omitted."""
-    assert compose_question_text("请确认数据库类型", "PostgreSQL 还是 MySQL") == (
-        "请确认数据库类型\nPostgreSQL 还是 MySQL"
+    assert compose_question_text("please confirm database type", "PostgreSQL or MySQL") == (
+        "please confirm database type\nPostgreSQL or MySQL"
     )
-    assert compose_question_text("只有标题", "") == "只有标题"
-    assert compose_question_text("", "只有正文") == "只有正文"
+    assert compose_question_text("only with title", "") == "only with title"
+    assert compose_question_text("", "only with body") == "only with body"
     assert compose_question_text("", "") == ""
 
 
 def test_contains_question() -> None:
     """Having either the title or the body counts as containing a question."""
-    assert contains_question("我的问题是：PostgreSQL 还是 MySQL", "标题", "PostgreSQL 还是 MySQL")
-    assert contains_question("请确认数据库类型", "请确认数据库类型", "正文")
-    assert not contains_question("权限被拒绝", "标题", "正文")
-    assert not contains_question("", "标题", "正文")
+    assert contains_question(
+        "pond pond mist meadow:PostgreSQL or MySQL", "title", "PostgreSQL or MySQL"
+    )
+    assert contains_question("please confirm database type", "please confirm database type", "body")
+    assert not contains_question("brook moss linden shore decline", "title", "body")
+    assert not contains_question("", "title", "body")
 
 
 def test_question_reply_prefers_assistant_text_with_question() -> None:
     """When the agent's own final reply contains the question, it is used directly."""
     reply = question_reply(
-        "我的问题是：PostgreSQL 还是 MySQL，请确认", "请确认数据库类型", "PostgreSQL 还是 MySQL"
+        "pond pond mist meadow:PostgreSQL or MySQL, please confirm",
+        "please confirm database type",
+        "PostgreSQL or MySQL",
     )
-    assert reply == "我的问题是：PostgreSQL 还是 MySQL，请确认"
+    assert reply == "pond pond mist meadow:PostgreSQL or MySQL, please confirm"
 
 
 def test_question_reply_synthesizes_when_output_empty() -> None:
     """The agent produced no output (observed: opencode gives no reply after the terminate error code) -> compose from the event text."""
-    reply = question_reply(None, "请确认数据库类型", "PostgreSQL 还是 MySQL")
-    assert reply == "请确认数据库类型\nPostgreSQL 还是 MySQL"
+    reply = question_reply(None, "please confirm database type", "PostgreSQL or MySQL")
+    assert reply == "please confirm database type\nPostgreSQL or MySQL"
 
 
 def test_question_reply_synthesizes_when_output_lacks_question() -> None:
-    """The agent wrote something but not the question (observed: kimi only writes "权限被拒绝") -> compose from the event text."""
-    reply = question_reply("权限被拒绝", "请确认数据库类型", "PostgreSQL 还是 MySQL")
-    assert reply == "请确认数据库类型\nPostgreSQL 还是 MySQL"
+    """Test that question reply synthesizes when output lacks question."""
+    reply = question_reply(
+        "brook moss linden shore decline",
+        "please confirm database type",
+        "PostgreSQL or MySQL",
+    )
+    assert reply == "please confirm database type\nPostgreSQL or MySQL"
 
 
 def test_question_reply_fallback_when_event_has_no_text() -> None:
     """An event with neither title nor body -> the fixed fallback text (no empty reply is left)."""
     assert question_reply(None, "", "") == HUMAN_REQUEST_FALLBACK_TEXT
-    assert question_reply("随便一句", "", "") == HUMAN_REQUEST_FALLBACK_TEXT
+    assert question_reply("coral snow willow gold", "", "") == HUMAN_REQUEST_FALLBACK_TEXT
 
 
 def test_choice_allowed() -> None:
@@ -103,20 +111,20 @@ def test_waiting_request_view_keeps_content_fields() -> None:
     payload = waiting_request_payload(
         request_id="hr_1",
         kind="question",
-        title="请确认数据库类型",
-        description="PostgreSQL 还是 MySQL",
+        title="please confirm database type",
+        description="PostgreSQL or MySQL",
         options=["PostgreSQL", "MySQL"],
     )
     assert waiting_request_view(payload) == {
         "request_id": "hr_1",
         "kind": "question",
-        "title": "请确认数据库类型",
-        "description": "PostgreSQL 还是 MySQL",
+        "title": "please confirm database type",
+        "description": "PostgreSQL or MySQL",
         "options": ["PostgreSQL", "MySQL"],
     }
     # Nothing presentable when it is not an object
     assert waiting_request_view(None) is None
-    assert waiting_request_view("不是对象") is None
+    assert waiting_request_view("olive leaf iris field") is None
 
 
 def test_seen_human_requests_guards_resend_only() -> None:
@@ -148,10 +156,10 @@ def test_declared_waiting_request_marks_choice_phase() -> None:
     two_phase = declared_waiting_request(
         {
             "type": "human",
-            "config": "请确认",
-            "input_prompts": {"驳回": "请补充意见"},
+            "config": "please confirm",
+            "input_prompts": {"reject": "please mist bay shore wind"},
             "outputs": [
-                {"name": "verdict", "format": {"type": "enum", "values": ["通过", "驳回"]}}
+                {"name": "verdict", "format": {"type": "enum", "values": ["approve", "reject"]}}
             ],
         }
     )
@@ -160,19 +168,19 @@ def test_declared_waiting_request_marks_choice_phase() -> None:
     plain_enum = declared_waiting_request(
         {
             "type": "human",
-            "config": "请确认",
+            "config": "please confirm",
             "outputs": [
-                {"name": "verdict", "format": {"type": "enum", "values": ["通过", "驳回"]}}
+                {"name": "verdict", "format": {"type": "enum", "values": ["approve", "reject"]}}
             ],
         }
     )
     assert "phase" not in plain_enum
-    plain_text = declared_waiting_request({"type": "human", "config": "请输入"})
+    plain_text = declared_waiting_request({"type": "human", "config": "please input"})
     assert "phase" not in plain_text
     # step_input_values tolerates missing / malformed declarations (empty = single-phase)
     assert step_input_values({"input_values": ["a", "b"]}) == ["a", "b"]
     assert step_input_values({}) == []
-    assert step_input_values({"input_values": "驳回"}) == []
+    assert step_input_values({"input_values": "reject"}) == []
 
 
 def test_followup_input_request_reuses_snapshot_and_appends_verdict() -> None:
@@ -182,40 +190,42 @@ def test_followup_input_request_reuses_snapshot_and_appends_verdict() -> None:
     recorded for the submit endpoint."""
     step = {
         "type": "human",
-        "config": "请确认",
-        "input_prompts": {"驳回": "请补充驳回意见"},
-        "outputs": [{"name": "verdict", "format": {"type": "enum", "values": ["通过", "驳回"]}}],
+        "config": "please confirm",
+        "input_prompts": {"reject": "please additional reject feedback"},
+        "outputs": [
+            {"name": "verdict", "format": {"type": "enum", "values": ["approve", "reject"]}}
+        ],
     }
     followup = declared_followup_input_request(
         step,
-        verdict="驳回",
+        verdict="reject",
         previous_inputs=[
             {
                 "name": "review.step_response",
-                "content": "审查意见",
+                "content": "review feedback",
                 "prompt_title": "Review result",
             }
         ],
     )
     assert followup["kind"] == "input"
     assert followup["options"] == []
-    assert followup["title"] == "请补充驳回意见"
+    assert followup["title"] == "please additional reject feedback"
     assert followup["phase"] == WAIT_PHASE_INPUT
-    assert followup["verdict"] == "驳回"
+    assert followup["verdict"] == "reject"
     assert followup["inputs"] == [
         {
             "name": "review.step_response",
-            "content": "审查意见",
+            "content": "review feedback",
             "prompt_title": "Review result",
         },
-        {"name": "verdict", "content": "驳回"},
+        {"name": "verdict", "content": "reject"},
     ]
     view = waiting_request_view(followup)
     assert view is not None
     assert view["inputs"][0]["prompt_title"] == "Review result"
     # No snapshot entries: the verdict block is still there
-    lone = declared_followup_input_request(step, verdict="驳回", previous_inputs=None)
-    assert lone["inputs"] == [{"name": "verdict", "content": "驳回"}]
+    lone = declared_followup_input_request(step, verdict="reject", previous_inputs=None)
+    assert lone["inputs"] == [{"name": "verdict", "content": "reject"}]
 
 
 def test_waiting_request_view_exposes_phase_when_present() -> None:
@@ -223,7 +233,7 @@ def test_waiting_request_view_exposes_phase_when_present() -> None:
     omits the field otherwise (old payloads stay shape-compatible)."""
     with_phase = waiting_request_view({"kind": "input", "phase": WAIT_PHASE_INPUT, "options": []})
     assert with_phase is not None and with_phase["phase"] == WAIT_PHASE_INPUT
-    without = waiting_request_view({"kind": "verdict", "options": ["通过"]})
+    without = waiting_request_view({"kind": "verdict", "options": ["approve"]})
     assert without is not None and "phase" not in without
     # The verdict of the follow-up payload stays internal (the banner reads the
     # inputs block, not this field)

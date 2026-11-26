@@ -49,8 +49,8 @@ export function MobileShell() {
       }}
     >
       <Outlet />
-      {/* 打开会话 bottom sheet：全局单例（HOME / 会话抽屉的 NEW SESSION 都从
-          web 同款 openSession store 触发） */}
+      {
+}
       <OpenSessionSheet />
     </main>
   );

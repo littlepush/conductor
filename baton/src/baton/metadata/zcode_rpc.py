@@ -1,31 +1,4 @@
-"""zcode 主通道采集器：spawn app-server → 推账号快照 → session/create → 解析 settings。
-
-metadata 没有 turn / 事件流语义，只取 session/create 应答里自带的 settings
-快照（对齐 zcode 的权威数据源——模型清单与档位值域随会话的模型配置走）：
-
-    spawn（启动链路解析出的 argv + 环境变量；cwd 与 workspacePath 一致，§4.4）
-    → 推账号快照 provider/updateAccountConfig（account.push_account_config，
-                      与 run 链路共用；headless 启动没有桌面宿主推送，不推的
-                      话 account:* 供应商全部 entitled:false，账号模型不会
-                      出现在 settings.model.available 里；尽力而为，老 CLI
-                      回 -32601 时安静跳过，create 照常进行）
-    → session/create（workspace 指向采集视角目录，mode=yolo）
-    → 解析 settings：
-        model.available[]  → models（ref.providerId/modelId；当前 ref 为默认；
-                             reasoning.levels 为该模型的档位 variants）
-        当前模型的 reasoning.levels → thought_levels（defaultLevel 或
-                             settings.thoughtLevel.current 标默认档）
-        mode 词表（适配层持有的 plan/build/edit/guarded/yolo）→ primary agents
-                             （settings.mode.current 为默认 mode 标记）
-        skills / commands  无 RPC 来源，恒为空（由 zcode-fs 补充通道承担）
-    → 关进程（跑完即回收，不留孤儿）
-
-模型清单的权威来源是这里（账号快照推送生效后的 create 应答）；推送未生效
-时 available 为空，models 输出为空并如实 warning，不由磁盘静态目录虚报。
-任何一步失败（spawn 失败 / 超时 / 错误应答）抛 MetadataCollectError，
-主通道失败的退出码语义由命令编排层处理。所有展示文本字段过公共归一函数
-normalize_text（§4.7.6）；apiKey / baseURL 等敏感字段不进输出（裁剪原则）。
-"""
+"""Zcode rpc module."""
 
 from __future__ import annotations
 
@@ -52,13 +25,13 @@ from baton.providers.zcode.resolve import BUILTIN_PROVIDER_ENV, ZcodeLaunch, res
 
 CHANNEL_ZCODE_RPC = "zcode-rpc"
 
-# 各步骤默认超时（秒）：对齐 run 链路对 agent 启动的容忍度
+
 DEFAULT_TIMEOUT_SECONDS = 10.0
 
-# 推送实现签名：（rpc, builtin 表注入路径, zcode home）→ 是否推送成功
+
 AccountPusher = Callable[[RpcConnection, str | None, Path], Awaitable[bool]]
 
-# settings.model.available 为空时的如实说明（推送未生效 / 本机确实无可用模型）
+
 _EMPTY_MODELS_WARNING = (
     "model list is empty: the account snapshot push did not take effect, "
     "or this machine has no usable models (no logged-in plan and no "
@@ -67,7 +40,7 @@ _EMPTY_MODELS_WARNING = (
 
 
 class ZcodeRpcCollector:
-    """zcode 主通道：spawn app-server → 推账号快照 → session/create → 解析 settings。"""
+    """Zcode Rpc Collector."""
 
     channel = CHANNEL_ZCODE_RPC
 
@@ -80,14 +53,13 @@ class ZcodeRpcCollector:
     ) -> None:
         self._entry = entry
         self._timeout_seconds = timeout_seconds
-        # 启动链路解析器（测试注入假后端时替换，生产用模块实现）
+
         self._launch_resolver = launch_resolver if launch_resolver is not None else resolve_launch
-        # 账号快照推送实现（测试注入假推送时替换，生产用 account 模块实现，
-        # 不读真机磁盘、行为确定）
+
         self._account_pusher = account_pusher if account_pusher is not None else push_account_config
 
     async def collect(self, cwd: str) -> ChannelResult:
-        """采集一个视角目录下的能力（cwd 同时用于 spawn 与 workspace）。"""
+        """Collect."""
         launch: ZcodeLaunch = self._launch_resolver()  # type: ignore[assignment]
         builtin_path = launch.env.get(BUILTIN_PROVIDER_ENV)
         home = Path(_default_home())
@@ -108,9 +80,7 @@ class ZcodeRpcCollector:
         )
         try:
             await rpc.start()
-            # 推账号快照（尽力而为）：必须在 create 之前——后端在 create 时
-            # 按注册表构建 settings.model.available，迟到推不进本次应答。
-            # 推送被拒 / 无可推内容都安静跳过，create 照常进行。
+
             await asyncio.wait_for(
                 self._account_pusher(rpc, builtin_path, home),
                 timeout=self._timeout_seconds,
@@ -143,18 +113,12 @@ class ZcodeRpcCollector:
             ),
             thought_levels=thought_levels,
             agent_name="zcode",
-            # 推送生效时 create 应答即真实清单；为空说明推送未生效或本机
-            # 确实没有可用模型（无登录套餐且无第三方 provider），如实警告、
-            # 不由磁盘静态目录虚报（Issue #38）。
             warnings=[] if isinstance(models, list) and models else [_EMPTY_MODELS_WARNING],
         )
 
 
-# ---- settings 解析（纯函数，可穷举单测）----
-
-
 def _parse_models(settings: object) -> tuple[list[ModelEntry], list[ThoughtLevelEntry]]:
-    """settings.model.available → models（含 variants）；当前模型档位 → thought_levels。"""
+    """Parse models."""
     models: list[ModelEntry] = []
     thought_levels: list[ThoughtLevelEntry] = []
     if not isinstance(settings, dict):
@@ -210,7 +174,7 @@ def _parse_models(settings: object) -> tuple[list[ModelEntry], list[ThoughtLevel
                 default=bool(current_ref and current_ref == (provider_id, model_id)),
             )
         )
-        # 档位词表取当前模型（档位选择器随模型走，设计 D6 同源语义）
+
         if current_ref and current_ref == (provider_id, model_id) and levels:
             thought_current = settings.get("thoughtLevel")
             thought_current_value = (
@@ -231,7 +195,7 @@ def _parse_models(settings: object) -> tuple[list[ModelEntry], list[ThoughtLevel
 
 
 def _parse_agents(settings: object) -> list[AgentEntry]:
-    """mode 词表 → primary agents（settings.mode.current 为默认标记）。"""
+    """Parse agents."""
     current_mode = ""
     if isinstance(settings, dict):
         mode = settings.get("mode")

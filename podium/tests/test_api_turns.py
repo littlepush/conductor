@@ -32,7 +32,7 @@ def observe_path(pod, name: str):
 
 async def create_session_http(pod, **body_overrides) -> dict:
     """Create a session over HTTP and return the response body (202)."""
-    body = {"provider": "opencode", "workdir": WORKDIR, "text": "第一个任务"}
+    body = {"provider": "opencode", "workdir": WORKDIR, "text": "first task"}
     body.update(body_overrides)
     async with (
         aiohttp.ClientSession() as session,
@@ -64,14 +64,14 @@ async def test_append_turn_404_and_queued(podium_config) -> None:
                 session_id=session_id,
                 provider="fake",
                 workdir=WORKDIR,
-                prompt_blocks=[{"type": "text", "text": "占位"}],
+                prompt_blocks=[{"type": "text", "text": "sage rose olive fog"}],
             )
             # Append while busy: 202 queued form (202 + queue_id, no turn_id)
             async with (
                 aiohttp.ClientSession() as session,
                 session.post(
                     f"{pod.base_url}/api/sessions/{session_id}/turns",
-                    json={"text": "第二个"},
+                    json={"text": "second"},
                 ) as resp,
             ):
                 assert resp.status == 202
@@ -82,7 +82,7 @@ async def test_append_turn_404_and_queued(podium_config) -> None:
             assert ctx.task is not None
             await asyncio.wait_for(ctx.task, timeout=15)
             # The queued task starts automatically after the original turn finishes (terminal-hook drain)
-            queued_turn = await find_turn_by_prompt(pod.store, session_id, "第二个")
+            queued_turn = await find_turn_by_prompt(pod.store, session_id, "second")
             assert queued_turn is not None
             row = await wait_turn_terminal(pod.store, queued_turn["turn_id"])
             # The controlled baton exits without a WS handshake (exit 0, no turn_finished), so
@@ -95,7 +95,7 @@ async def test_append_turn_404_and_queued(podium_config) -> None:
                 aiohttp.ClientSession() as session,
                 session.post(
                     f"{pod.base_url}/api/sessions/{session_id}/turns",
-                    json={"text": "第三个"},
+                    json={"text": "third"},
                 ) as resp,
             ):
                 assert resp.status == 202
@@ -120,7 +120,7 @@ async def test_append_default_fallback_fixed_not_refreshed(podium_config) -> Non
             aiohttp.ClientSession() as session,
             session.post(
                 f"{pod.base_url}/api/sessions/{session_id}/turns",
-                json={"provider": "claude", "text": "第二个"},
+                json={"provider": "claude", "text": "second"},
             ) as resp,
         ):
             assert resp.status == 202
@@ -132,7 +132,7 @@ async def test_append_default_fallback_fixed_not_refreshed(podium_config) -> Non
         async with (
             aiohttp.ClientSession() as session,
             session.post(
-                f"{pod.base_url}/api/sessions/{session_id}/turns", json={"text": "第三个"}
+                f"{pod.base_url}/api/sessions/{session_id}/turns", json={"text": "third"}
             ) as resp,
         ):
             assert resp.status == 202
@@ -194,7 +194,7 @@ async def test_agent_passthrough_via_http(podium_config) -> None:
                 aiohttp.ClientSession() as session,
                 session.post(
                     f"{pod.base_url}/api/sessions/{session_id}/turns",
-                    json={"text": "第二个"},
+                    json={"text": "second"},
                 ) as resp,
             ):
                 assert resp.status == 202
@@ -242,7 +242,7 @@ async def test_thought_level_passthrough_via_http(podium_config) -> None:
                 aiohttp.ClientSession() as session,
                 session.post(
                     f"{pod.base_url}/api/sessions/{session_id}/turns",
-                    json={"text": "第二个", "thought_level": "low"},
+                    json={"text": "second", "thought_level": "low"},
                 ) as resp,
             ):
                 assert resp.status == 202
@@ -262,7 +262,7 @@ async def test_thought_level_passthrough_via_http(podium_config) -> None:
                 aiohttp.ClientSession() as session,
                 session.post(
                     f"{pod.base_url}/api/sessions/{session_id}/turns",
-                    json={"text": "第三个"},
+                    json={"text": "third"},
                 ) as resp,
             ):
                 assert resp.status == 202
@@ -308,7 +308,7 @@ async def test_model_passthrough_via_http(podium_config) -> None:
                 aiohttp.ClientSession() as session,
                 session.post(
                     f"{pod.base_url}/api/sessions/{session_id}/turns",
-                    json={"text": "第二个", "model": "acme/small"},
+                    json={"text": "second", "model": "acme/small"},
                 ) as resp,
             ):
                 assert resp.status == 202
@@ -330,7 +330,7 @@ async def test_model_passthrough_via_http(podium_config) -> None:
                 aiohttp.ClientSession() as session,
                 session.post(
                     f"{pod.base_url}/api/sessions/{session_id}/turns",
-                    json={"text": "第三个"},
+                    json={"text": "third"},
                 ) as resp,
             ):
                 assert resp.status == 202
@@ -360,7 +360,7 @@ async def test_model_validation_400(podium_config) -> None:
 
 
 def create_session_http_body(**overrides) -> dict:
-    body = {"provider": "opencode", "workdir": WORKDIR, "text": "model 校验"}
+    body = {"provider": "opencode", "workdir": WORKDIR, "text": "model validate"}
     body.update(overrides)
     return body
 
@@ -440,7 +440,7 @@ async def test_session_turns_list_ordered_desc(podium_config) -> None:
         await wait_turn_terminal(pod.store, first_turn)
         async with aiohttp.ClientSession() as session:
             async with session.post(
-                f"{pod.base_url}/api/sessions/{session_id}/turns", json={"text": "第二个"}
+                f"{pod.base_url}/api/sessions/{session_id}/turns", json={"text": "second"}
             ) as resp:
                 assert resp.status == 202
                 second_turn = (await resp.json())["turn_id"]
@@ -450,7 +450,7 @@ async def test_session_turns_list_ordered_desc(podium_config) -> None:
                 session_id=other,
                 provider="fake",
                 workdir=WORKDIR,
-                prompt_blocks=[{"type": "text", "text": "别的会话"}],
+                prompt_blocks=[{"type": "text", "text": "oak field teal grove session"}],
             )
             async with session.get(f"{pod.base_url}/api/sessions/{session_id}/turns") as resp:
                 assert resp.status == 200
@@ -469,7 +469,7 @@ async def test_session_turns_list_ordered_desc(podium_config) -> None:
 async def test_turn_and_session_messages(podium_config) -> None:
     """Turn history: the first entry is the user prompt (origin=podium); session history orders across turns by id."""
     async with running_podium(fake_config(podium_config)) as pod:
-        created = await create_session_http(pod, text="第一个问题")
+        created = await create_session_http(pod, text="first question")
         session_id, first_turn = created["session_id"], created["turn_id"]
         await wait_turn_terminal(pod.store, first_turn)
         # Attach an assistant message (simulating an aggregation result; before S3 it is inserted directly)
@@ -479,8 +479,8 @@ async def test_turn_and_session_messages(podium_config) -> None:
             message_id="m1",
             role="assistant",
             origin="agent",
-            content_blocks=[{"type": "text", "text": "第一个回答"}],
-            content_text="第一个回答",
+            content_blocks=[{"type": "text", "text": "first answer"}],
+            content_text="first answer",
             started_at="2026-10-16T00:00:01.000Z",
         )
         # The second turn's user prompt
@@ -488,7 +488,7 @@ async def test_turn_and_session_messages(podium_config) -> None:
             aiohttp.ClientSession() as session,
             session.post(
                 f"{pod.base_url}/api/sessions/{session_id}/turns",
-                json={"text": "第二个问题"},
+                json={"text": "second question"},
             ) as resp,
         ):
             assert resp.status == 202
@@ -503,17 +503,17 @@ async def test_turn_and_session_messages(podium_config) -> None:
                 items = (await resp.json())["items"]
                 assert [m["role"] for m in items] == ["user", "assistant"]
                 assert items[0]["origin"] == "podium"
-                assert items[0]["text"] == "第一个问题"
-                assert items[0]["content"] == [{"type": "text", "text": "第一个问题"}]
+                assert items[0]["text"] == "first question"
+                assert items[0]["content"] == [{"type": "text", "text": "first question"}]
                 assert items[0]["synthetic_message_id"] is False
             # Full session history: ordered across turns by message id (user1, assistant1, user2)
             async with session.get(f"{pod.base_url}/api/sessions/{session_id}/messages") as resp:
                 assert resp.status == 200
                 items = (await resp.json())["items"]
                 assert [m["text"] for m in items] == [
-                    "第一个问题",
-                    "第一个回答",
-                    "第二个问题",
+                    "first question",
+                    "first answer",
+                    "second question",
                 ]
                 assert items[-1]["turn_id"] == second_turn
             # Missing session -> 404
@@ -571,8 +571,7 @@ async def test_cancel_via_sigterm_without_connection(podium_config) -> None:
         async with running_podium(fake_config(podium_config)) as pod:
             created = await create_session_http(pod)
             session_id, turn_id = created["session_id"], created["turn_id"]
-            # spawn（含 stdout 管道挂接）与状态落库是异步的：短暂轮询等 running，
-            # 不假设 202 返回时已经完成（Issue #57 起 stdout 也走管道）
+
             deadline = asyncio.get_running_loop().time() + 5
             row = await pod.store.get_turn(turn_id)
             while row["status"] == "pending" and asyncio.get_running_loop().time() < deadline:
@@ -612,9 +611,7 @@ async def test_cancel_via_sigterm_without_connection(podium_config) -> None:
 
 @pytest.mark.asyncio
 async def test_events_carry_job_and_step(podium_config) -> None:
-    """events 端点携带 job_id / step_id（session -> turn -> step -> event_list
-    嵌套，2026-11-03 事件模型定稿）：带 job 归属的事件按 job 推导出 step，
-    podium 自生的 turn 级事件两者为 NULL。"""
+    """Test that events carry job and step."""
     async with running_podium(fake_config(podium_config)) as pod:
         created = await create_session_http(pod)
         session_id, turn_id = created["session_id"], created["turn_id"]
@@ -716,14 +713,14 @@ async def test_job_include_prompt_history_switch(podium_config) -> None:
             # Simulate two format-retry correction prompts (same shape as engine._append_prompt_history)
             await pod.store.update_job(
                 job_id,
-                prompt_history_json=json.dumps(["第一次纠正提示", "第二次纠正提示"]),
+                prompt_history_json=json.dumps(["shore pond birch fog", "wave birch moss hill"]),
             )
             async with session.get(
                 f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/jobs/{job_id}"
                 "?include=prompt_history"
             ) as resp:
                 detail = await resp.json()
-                assert detail["prompt_history"] == ["第一次纠正提示", "第二次纠正提示"]
+                assert detail["prompt_history"] == ["shore pond birch fog", "wave birch moss hill"]
             # Without the parameter still excluded (regression after writing to the database)
             async with session.get(
                 f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/jobs/{job_id}"
@@ -752,7 +749,7 @@ async def test_events_paging_after_seq(podium_config) -> None:
                 f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/events?limit=2"
             ) as resp:
                 body = await resp.json()
-                # 发布 turn 时 podium 已写入 user_input 事件（seq 最小），分页从它开始
+
                 assert body["items"][0]["event"] == "user_input"
                 assert [item["payload"]["n"] for item in body["items"][1:]] == [0]
             async with session.get(

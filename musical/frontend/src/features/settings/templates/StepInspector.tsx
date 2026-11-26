@@ -23,15 +23,15 @@ import { PanelShell } from "./PanelShell";
 import { agentOptions, modelOptions, providerOptions, thoughtOptions } from "./options";
 import styles from "./StepInspector.module.css";
 
-// STEP INSPECTOR（Issue #122 改版）：画布右栏步骤面板，外壳走 PanelShell
-// （标题 "Step Info" 固定 + Basic / I/O / Advanced 页签行固定 + 滚动内容 +
-// 底部 Delete step footer 固定）。human 步骤没有 Advanced 页签（隐藏）。
-// 字段平铺：不再分 Step / Target 区块（Issue #121 第 3 条）；字段行 = 共享
-// Field（标签在上、通栏控件在下），页面注释类文字（note / hint）已全部清理
-// （Issue #121 决策口径：页面上不放注释文字）。
-// Routes 页签（2026-11-09 收敛，Issue #97 → 2026-11-10 删除，Issue #110）：
-// 连线交互改版（Issue #109 后续）后画布连线可直接选中编辑，只读清单页签没有
-// 独有功能，整体删除；转移规则（TransitionPanel）仍是单条规则的唯一编辑入口。
+
+
+
+
+
+
+
+
+
 
 export type InspectorTab = "basic" | "io" | "advanced";
 
@@ -46,7 +46,7 @@ const HUMAN_TABS = [
   { key: "io", label: "I/O" },
 ] as const;
 
-/** detector 只有 Basic（#138）：判断输出是机制内置的二值结果，没有可编辑的 I/O。 */
+
 const DETECTOR_TABS = [{ key: "basic", label: "Basic" }] as const;
 
 export interface StepInspectorProps extends SubTemplateContext {
@@ -86,8 +86,8 @@ export function StepInspector({ draft, step, tab, onTabChange, metadata, validat
   const isDetector = step.type === "loop_count_detector" || step.type === "for_each";
   const isAutoReply = step.type === "auto_reply";
 
-  // 页签集按 type 显式分派（#138：detector 的 I/O 页签可见但空白就是这个借用式
-  // 写法的疏漏——只吞内容没藏页签）；不可用页签回退 Basic
+
+
   const tabs = isDetector || isAutoReply ? DETECTOR_TABS : isHuman ? HUMAN_TABS : AGENT_TABS;
   const activeTab = tabs.some((item) => item.key === tab) ? tab : "basic";
 
@@ -118,7 +118,7 @@ export function StepInspector({ draft, step, tab, onTabChange, metadata, validat
         {activeTab === "advanced" && !isHuman && !isDetector && !isAutoReply && <AdvancedTab step={step} onPatchStep={onPatchStep} />}
       </PanelShell>
 
-      {/* 删除确认（Issue #87：行内确认条改弹窗）。删除只改本地草稿，SAVE 才落服务端 */}
+      {}
       <ConfirmModal
         open={confirmingDelete}
         onClose={() => setConfirmingDelete(false)}
@@ -131,9 +131,9 @@ export function StepInspector({ draft, step, tab, onTabChange, metadata, validat
   );
 }
 
-// ---------- 共享表单元件 ----------
 
-// ---------- Basic（必填项） ----------
+
+
 
 export interface BasicTabProps extends SubTemplateContext {
   draft: TemplateDraft;
@@ -143,9 +143,9 @@ export interface BasicTabProps extends SubTemplateContext {
   onPatchStep: (patch: Partial<StepDraft>) => void;
 }
 
-/** loop-count detector 的字段组（v4 §4.4；Issue #137 正名）：只有 watch / limit
- *  两个作者字段——判断输出是机制内置的布尔条目 loop（不声明 outputs），
- *  路由条件在线上引用裸名 loop 配。 */
+
+
+
 function LoopCheckFields({ draft, step, onPatchStep }: { draft: TemplateDraft; step: StepDraft; onPatchStep: (patch: Partial<StepDraft>) => void }) {
   const detector = step.detector ?? { watch: "", limit: 3 };
   return (
@@ -218,13 +218,13 @@ function ForEachFields({ draft, step, onPatchStep }: { draft: TemplateDraft; ste
   );
 }
 
-/** Basic 页签：必填项与执行目标平铺（Name / Type / Instruction / Target 系列 / Wait）。 */
+
 export function BasicTab({ draft, step, isHuman, metadata, onPatchStep, ...context }: BasicTabProps) {
   const isForEach = step.type === "for_each";
   const [pendingType, setPendingType] = useState<StepDraft["type"] | null>(null);
-  // 步骤名提交制（Issue #165）：改名会全量迁移画布键与全部规则目标，逐键提交
-  // 曾在与现存步骤同名的中间态（如敲 design_loop_detect 敲到 design）产生重复
-  // id 并静默吞步骤——本地编辑态，blur / Enter 才提交；与其他步骤重名时拒绝提交
+
+
+
   const [nameDraft, setNameDraft] = useState<string | null>(null);
   const nameValue = nameDraft ?? step.id;
   const nameConflict =
@@ -256,9 +256,9 @@ export function BasicTab({ draft, step, isHuman, metadata, onPatchStep, ...conte
         />
       </Field>
       <Field label="Type">
-        {/* Select 下拉（Issue #168，用户定稿）：内置特殊步骤类型会持续增多
-           （#151 扩展路径：表达式执行体实例等），Segmented 等分行不承载开放集合；
-           且 #167 菜单去重后 Type 是唯一的类型切换入口 */}
+        {
+
+}
         <Select
           className={styles.box}
           value={step.type}
@@ -271,12 +271,12 @@ export function BasicTab({ draft, step, isHuman, metadata, onPatchStep, ...conte
             { value: "sub_template", label: "Sub-template" },
           ]}
           onChange={(key) => {
-            // 切类型清理 agent 专属字段（Issue #176）：新建步骤默认 agent 且带默认
-            // provider，切成 human / detector 后字段若残留，序列化会带进模板体，
-            // 服务端对这两类步骤禁止声明 provider/agent/thought_level/model，
-            // 会报出用户从未填写过的字段。清理值对齐 newStepDraft 里各类型的初始形态：
-            // human / detector 这四个字段归 undefined / null；切回 agent 时 provider
-            // 归空串（省略 = 运行期用默认 provider，Provider 框显示 required 待选）。
+
+
+
+
+
+
             const nextType = key as StepDraft["type"];
             if (nextType !== step.type && (nextType === "sub_template" || step.type === "sub_template")) {
               setPendingType(nextType);
@@ -290,11 +290,11 @@ export function BasicTab({ draft, step, isHuman, metadata, onPatchStep, ...conte
               model: null,
               providers: undefined,
               defaultValue: nextType === "human" ? step.defaultValue : null,
-              // 两段式补充输入只对 human 合法（服务端校验拒收其他类型），切走时
-              // 清掉，避免序列化把残留键带进模板体
+
+
               inputPrompts: nextType === "human" ? step.inputPrompts : undefined,
-              // detector 缺省初始化（对齐 newStepDraft）；切走时保留 watch/limit，
-              // 序列化只对 detector 类型写这两个键，残留无副作用且切回来不丢填写值
+
+
               detector: nextType === "loop_count_detector" ? (step.detector ?? { watch: "", limit: 3 }) : step.detector,
               // auto_reply defaults (aligned with newStepDraft); values are kept
               // when switching away — serialization writes these two keys only
@@ -344,10 +344,10 @@ export function BasicTab({ draft, step, isHuman, metadata, onPatchStep, ...conte
 
       {step.type === "agent" && (
         <>
-          {/* Providers 候选区（多 provider 顺序切换）：旧单候选格式显示一行
-             （未改动可继续按旧格式保存），点 Add provider 加第二行即切列表
-             写法（providers 列表与四个单字段互斥，podium 写入校验规则）。
-             列表按顺序执行，第一行是缺省执行者。 */}
+          {
+
+
+}
           <ProvidersSection step={step} metadata={metadata} onPatchStep={onPatchStep} />
           <Field label="Workdir">
             <Input
@@ -421,19 +421,19 @@ export function BasicTab({ draft, step, isHuman, metadata, onPatchStep, ...conte
   );
 }
 
-/** 第一个 enum 输出条目的取值域（两段式补充输入的勾选值域；与横幅选项、提交
- *  写入、default_value 使用的同一条目，podium 口径）。 */
+
+
 function firstEnumValues(step: StepDraft): string[] {
   const entry = step.outputs.find((item) => item.format.type === "enum");
   return entry ? (entry.format.values ?? []) : [];
 }
 
-// ---------- Providers 候选区（多 provider 顺序切换） ----------
+
 
 const EMPTY_CANDIDATE: ProviderCandidate = { provider: "" };
 
-/** 拖拽排序的纯函数（DnD 事件与测试共用）：把 from 位置的候选挪到 to 位置
- *  （声明顺序即执行顺序，第一行是缺省执行者）。 */
+
+
 export function reorderCandidates(values: ProviderCandidate[], from: number, to: number): ProviderCandidate[] {
   if (from === to || from < 0 || to < 0 || from >= values.length || to >= values.length) return values;
   const next = [...values];
@@ -448,11 +448,11 @@ export interface ProvidersSectionProps {
   onPatchStep: (patch: Partial<StepDraft>) => void;
 }
 
-/** agent 步骤的 provider 候选区。旧单候选格式 = 原来的四个平铺字段 + Add
- *  provider 入口（未改动继续按旧格式保存）；点 Add provider 加第二行即切
- *  providers 列表写法（与四个单字段互斥，序列化只写 providers）。列表行：
- *  grip 拖拽调优先级、首行 default 标记、行删除；每行独立选 provider /
- *  agent / thought / model，换 provider 清空该行其余三项。 */
+
+
+
+
+
 export function ProvidersSection({ step, metadata, onPatchStep }: ProvidersSectionProps) {
   const [dragIndex, setDragIndex] = useState<number | null>(null);
   const listMode = step.providers !== undefined && step.providers.length > 0;
@@ -469,8 +469,8 @@ export function ProvidersSection({ step, metadata, onPatchStep }: ProvidersSecti
       writeRows([...rows, { ...EMPTY_CANDIDATE }]);
       return;
     }
-    // 加第二行 = 切列表写法：第一行带走当前四个单字段的值（用户没动这一区
-    // 时继续按旧格式保存的约定到此为止——动了结构就按新写法序列化）
+
+
     writeRows([
       {
         provider: step.provider ?? "",
@@ -563,7 +563,7 @@ export function ProvidersSection({ step, metadata, onPatchStep }: ProvidersSecti
               onDragStart={(event) => {
                 setDragIndex(index);
                 event.dataTransfer.effectAllowed = "move";
-                // Firefox 要求 setData 才会真正起拖（Chromium 不需要）
+
                 event.dataTransfer.setData("text/plain", String(index));
               }}
               onDragEnd={() => setDragIndex(null)}
@@ -636,8 +636,8 @@ export interface IoTabProps extends SubTemplateContext {
   onPatchStep: (patch: Partial<StepDraft>) => void;
 }
 
-/** I/O 页签：Inputs（产物多选）/ Outputs（首行内置条目只读行 + 声明条目列表：
- *  结构声明 + 更新方式）。 */
+
+
 export function IoTab({ draft, step, isHuman, validationIssues = [], onPatchStep, ...context }: IoTabProps) {
   const patchOutputs = (outputs: OutputEntry[]) => onPatchStep({ outputs });
   const originalRequirementIsDeclared = hasDeclaredOriginalRequirement(draft);
@@ -685,7 +685,7 @@ export function IoTab({ draft, step, isHuman, validationIssues = [], onPatchStep
       {step.type === "sub_template" && <SubTemplateFields {...context} mapping draft={draft} step={step} onPatchStep={onPatchStep} />}
 
       <div className={styles.sectionTitle}>{step.type === "sub_template" ? "Outputs" : isHuman ? "Outputs · enum only" : `Outputs · ${step.outputs.length}`}</div>
-      {/* 内置条目与自定义条目使用相同的卡片边界；名称和格式仍不可编辑。 */}
+      {}
       <div className={styles.outputEntry} aria-label="builtin output entry">
         <div className={styles.builtinEntry}>
           <span className={styles.builtinName}>StepResponse</span>
@@ -738,7 +738,7 @@ function StepResponseConsume({ step, onPatchStep, label = "Consume" }: {
   );
 }
 
-/** 一条 outputs 条目的编辑卡片：Name / Format（按类型出约束控件）/ Instruction（formatter 提取说明，human 不展示）/ Update / Consume / 删除。 */
+
 function OutputEntryEditor({
   entry,
   isHuman,
@@ -787,7 +787,7 @@ function OutputEntryEditor({
           patchFormat({ ...entry.format, ...patch });
         }}
       />
-      {/* human 步骤的条目走提交侧选项校验（无 formatter），instruction 无意义不展示 */}
+      {}
       {!isHuman && (
         <Field label="Instruction">
           <Input
@@ -831,7 +831,7 @@ function OutputEntryEditor({
   );
 }
 
-/** 按 format 类型的约束控件（enum→values · object→fields · number→min/max · string→max_length · list→items）。 */
+
 function FormatConstraintFields({ format, onPatch }: { format: FormatSchema; onPatch: (patch: Partial<FormatSchema>) => void }) {
   if (format.type === "enum") {
     return (
@@ -932,7 +932,7 @@ export interface AdvancedTabProps {
   onPatchStep: (patch: Partial<StepDraft>) => void;
 }
 
-/** Advanced 页签：运行调优项——Join / Mode / Format retries / On human request（仅 agent）。 */
+
 export function AdvancedTab({ step, onPatchStep }: AdvancedTabProps) {
   return (
     <div className={styles.tabBody}>

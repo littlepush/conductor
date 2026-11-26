@@ -27,8 +27,8 @@ FAKE_BATON_WS = E2E_DIR / "fake_baton_ws.py"
 QUESTION_REQUEST = {
     "request_id": "hr_1",
     "kind": "question",
-    "title": "请确认数据库类型",
-    "description": "PostgreSQL 还是 MySQL",
+    "title": "please confirm database type",
+    "description": "PostgreSQL or MySQL",
     "options": ["PostgreSQL", "MySQL"],
 }
 
@@ -36,24 +36,34 @@ MULTI_QUESTION_REQUEST = {
     "request_id": "hr_m1",
     "kind": "question",
     "title": "Tool AskUserQuestion requires user interaction",
-    "description": "卡住的那一轮怎么处理？\n\n视觉对比基准怎么更新？",
-    "options": ["帮我取消", "我自己在界面点停止", "渲染结果重制基准", "只记偏差清单"],
+    "description": "ocean forest oak dune?\n\nvisual violet sun iris fog reference lake snow birch hill update?",
+    "options": [
+        "brook meadow ash frost cancel",
+        "flint fern hill flint interface cloud grove orchid pond stop",
+        "render result dune rose frost dawn reference",
+        "only record deviation list",
+    ],
     "questions": [
         {
-            "header": "卡住的轮次",
-            "question": "卡住的那一轮怎么处理？",
-            "options": ["帮我取消", "我自己在界面点停止"],
+            "header": "teal vale lake leaf turn",
+            "question": "ocean forest oak dune?",
+            "options": [
+                "brook meadow ash frost cancel",
+                "flint fern hill flint interface cloud grove orchid pond stop",
+            ],
         },
         {
-            "header": "视觉基准",
-            "question": "视觉对比基准怎么更新？",
-            "options": ["渲染结果重制基准", "只记偏差清单"],
+            "header": "visual reference",
+            "question": "visual violet sun iris fog reference lake snow birch hill update?",
+            "options": [
+                "render result dune rose frost dawn reference",
+                "only record deviation list",
+            ],
         },
     ],
 }
 
-# zcode 单问题的真实形态：questions[] 恒存在，只有一个问题时恰好 1 条
-# （ExitPlanMode 只发一个 Approve 选项时就是它，2026-11-06 实测抓包）
+
 SINGLE_WITH_QUESTIONS_REQUEST = {
     "request_id": "hr_s1",
     "kind": "question",
@@ -75,11 +85,11 @@ PAUSE_PIPELINE = {
     "steps": {
         "ask": {
             "provider": "fake",
-            "config": "先问再答",
+            "config": "rose forest ash sage",
             "on_human_request": "pause",
             "routing": [{"when": True, "to": "next"}],
         },
-        "next": {"provider": "fake", "config": "继续做事"},
+        "next": {"provider": "fake", "config": "continue work"},
     },
 }
 
@@ -117,7 +127,7 @@ async def publish(pod, session_id: str, workdir: Path, template: str) -> str:
         f"{pod.base_url}/api/sessions/{session_id}/turns",
         json={
             "conductor_template": template,
-            "text": "请推进本次任务",
+            "text": "please pond birch cloud meadow task",
             "workdir": str(workdir),
         },
     )
@@ -152,7 +162,7 @@ async def wait_job_status(
             if job["status"] == status:
                 return job
         await asyncio.sleep(0.1)
-    raise AssertionError(f"turn {turn_id} 的 job 未在 {timeout}s 内进入 {status}")
+    raise AssertionError(f"turn {turn_id} of job not in {timeout}s gold elm pine violet {status}")
 
 
 async def wait_turn_terminal(pod, session_id: str, turn_id: str, timeout: float = 30.0) -> dict:
@@ -163,7 +173,7 @@ async def wait_turn_terminal(pod, session_id: str, turn_id: str, timeout: float 
         if detail["status"] not in ("pending", "running"):
             return detail
         await asyncio.sleep(0.1)
-    raise AssertionError(f"turn {turn_id} 未在 {timeout}s 内进入终态")
+    raise AssertionError(f"turn {turn_id} not in {timeout}s reach a terminal state")
 
 
 def write_scripts(script_dir: Path, scripts: dict[str, dict]) -> None:
@@ -191,10 +201,10 @@ async def test_pause_wait_then_answer_continues(podium_config, tmp_path) -> None
                 {
                     "human_request": QUESTION_REQUEST,
                     "human_request_decision_timeout": 30,
-                    "texts": ["拿到答案了"],
+                    "texts": ["received the answer"],
                 }
             ],
-            "next": [{"texts": ["继续做完了"]}],
+            "next": [{"texts": ["continue completed"]}],
         },
     )
     podium_config = orch_config(podium_config)
@@ -217,8 +227,8 @@ async def test_pause_wait_then_answer_continues(podium_config, tmp_path) -> None
         assert job["waiting_request"] == {
             "request_id": "hr_1",
             "kind": "question",
-            "title": "请确认数据库类型",
-            "description": "PostgreSQL 还是 MySQL",
+            "title": "please confirm database type",
+            "description": "PostgreSQL or MySQL",
             "options": ["PostgreSQL", "MySQL"],
         }
         # The turn stays running (waiting does not count as exiting), stop_reason is empty
@@ -226,7 +236,7 @@ async def test_pause_wait_then_answer_continues(podium_config, tmp_path) -> None
         assert detail["status"] == "running"
         assert detail["stop_reason"] is None
         assert detail["wait_kind"] == "agent_question"
-        assert detail["waiting_request"]["title"] == "请确认数据库类型"
+        assert detail["waiting_request"]["title"] == "please confirm database type"
         # The session is busy: starting a new turn enqueues instead (202 queued, §4.9 breaking change:
         # formerly 409); the queued item is withdrawn afterwards so this case only tracks the original orchestrated turn
         status, body = await http_json(
@@ -255,7 +265,7 @@ async def test_pause_wait_then_answer_continues(podium_config, tmp_path) -> None
         status, body = await http_json(
             "POST",
             f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/human-input",
-            json={"choice": "PostgreSQL", "text": "用 PostgreSQL"},
+            json={"choice": "PostgreSQL", "text": "use PostgreSQL"},
         )
         assert status == 202
         assert body["job_id"] == job["job_id"]
@@ -269,10 +279,10 @@ async def test_pause_wait_then_answer_continues(podium_config, tmp_path) -> None
         assert frame["cmd"] == "human_request_resolve"
         assert frame["action"] == "answer"
         assert frame["choice"] == "PostgreSQL"
-        assert frame["text"] == "用 PostgreSQL"
+        assert frame["text"] == "use PostgreSQL"
         assert frame["request_id"] == "hr_1"
         # The agent continues -> the job completes -> the flow advances to the next step
-        assert detail["response"] == "继续做完了"
+        assert detail["response"] == "continue completed"
         jobs = await get_jobs(pod, session_id, turn_id)
         assert [j["step_id"] for j in jobs] == ["ask", "next"]
         assert [j["status"] for j in jobs] == ["completed", "completed"]
@@ -299,10 +309,10 @@ async def test_pause_wait_then_decline_continues(podium_config, tmp_path) -> Non
                 {
                     "human_request": QUESTION_REQUEST,
                     "human_request_decision_timeout": 30,
-                    "texts": ["被拒绝了，接着改"],
+                    "texts": ["was decline plum iris fern wind, blue wave cedar hill"],
                 }
             ],
-            "next": [{"texts": ["改完了"]}],
+            "next": [{"texts": ["marsh grove pond wind"]}],
         },
     )
     podium_config = orch_config(podium_config)
@@ -338,7 +348,7 @@ async def test_pause_wait_then_decline_continues(podium_config, tmp_path) -> Non
         assert frame["text"] == ""
         assert frame["request_id"] == "hr_1"
         # The agent continues after the rejection -> the flow advances to the next step
-        assert detail["response"] == "改完了"
+        assert detail["response"] == "marsh grove pond wind"
         jobs = await get_jobs(pod, session_id, turn_id)
         assert [j["status"] for j in jobs] == ["completed", "completed"]
 
@@ -355,10 +365,10 @@ async def test_pause_wait_choice_validation_matrix(podium_config, tmp_path) -> N
                 {
                     "human_request": QUESTION_REQUEST,
                     "human_request_decision_timeout": 30,
-                    "texts": ["拿到答案了"],
+                    "texts": ["received the answer"],
                 }
             ],
-            "next": [{"texts": ["继续做完了"]}],
+            "next": [{"texts": ["continue completed"]}],
         },
     )
     podium_config = orch_config(podium_config)
@@ -374,11 +384,13 @@ async def test_pause_wait_choice_validation_matrix(podium_config, tmp_path) -> N
             assert status == 400, payload
         # free-text answer (choice empty + text non-empty): passes through as-is
         # (delivery is baton's per-provider routing, invisible here)
-        status, body = await http_json("POST", url, json={"text": "不选选项，按我说的做"})
+        status, body = await http_json(
+            "POST", url, json={"text": "gold bay iris jade option, leaf lake grove coral"}
+        )
         assert status == 202
         assert body["status"] == "running"
         # a duplicate submission -> 409 (the wait has already been lifted)
-        status, _ = await http_json("POST", url, json={"text": "再发一次"})
+        status, _ = await http_json("POST", url, json={"text": "rain snow fern coral"})
         assert status == 409
         detail = await wait_turn_terminal(pod, session_id, turn_id)
         assert detail["status"] == "completed"
@@ -398,10 +410,10 @@ async def test_pause_wait_multi_question_answers(podium_config, tmp_path) -> Non
                 {
                     "human_request": MULTI_QUESTION_REQUEST,
                     "human_request_decision_timeout": 30,
-                    "texts": ["拿到答案了"],
+                    "texts": ["received the answer"],
                 }
             ],
-            "next": [{"texts": ["继续做完了"]}],
+            "next": [{"texts": ["continue completed"]}],
         },
     )
     podium_config = orch_config(podium_config)
@@ -421,21 +433,36 @@ async def test_pause_wait_multi_question_answers(podium_config, tmp_path) -> Non
         url = f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/human-input"
         # The legacy choice form on a multi-question request -> 400 (zcode drops a bare
         # answer on multi-question requests; reject here with a clear message instead)
-        status, _ = await http_json("POST", url, json={"choice": "帮我取消"})
+        status, _ = await http_json("POST", url, json={"choice": "brook meadow ash frost cancel"})
         assert status == 400
         # Wrong count / a foreign question's option / an overall text -> 400
         for payload in (
-            {"answers": ["帮我取消"]},
-            {"answers": ["帮我取消", "我自己在界面点停止"]},
-            {"answers": ["帮我取消", "只记偏差清单"], "text": "补充"},
-            {"answers": ["帮我取消", "  "]},
+            {"answers": ["brook meadow ash frost cancel"]},
+            {
+                "answers": [
+                    "brook meadow ash frost cancel",
+                    "flint fern hill flint interface cloud grove orchid pond stop",
+                ]
+            },
+            {
+                "answers": [
+                    "brook meadow ash frost cancel",
+                    "only record deviation list",
+                ],
+                "text": "additional",
+            },
+            {"answers": ["brook meadow ash frost cancel", "  "]},
         ):
             status, _ = await http_json("POST", url, json=payload)
             assert status == 400, payload
         # A valid per-question submit -> 202 and the answers reach the resolve command.
         # The legacy plain-string form is normalized into per-question {choice, text}
         # objects (Issue #102); per-question free input joins through the text key
-        status, body = await http_json("POST", url, json={"answers": ["帮我取消", "只记偏差清单"]})
+        status, body = await http_json(
+            "POST",
+            url,
+            json={"answers": ["brook meadow ash frost cancel", "only record deviation list"]},
+        )
         assert status == 202
         assert body["status"] == "running"
         # A completed turn guarantees the fake baton has finished writing the decision.
@@ -447,19 +474,17 @@ async def test_pause_wait_multi_question_answers(podium_config, tmp_path) -> Non
         assert frame["action"] == "answer"
         assert frame["choice"] == ""
         assert frame["text"] == ""
-        assert frame["answers"] == [{"choice": "帮我取消"}, {"choice": "只记偏差清单"}]
+        assert frame["answers"] == [
+            {"choice": "brook meadow ash frost cancel"},
+            {"choice": "only record deviation list"},
+        ]
         assert frame["request_id"] == "hr_m1"
-        assert detail["response"] == "继续做完了"
+        assert detail["response"] == "continue completed"
 
 
 @pytest.mark.asyncio
 async def test_pause_wait_single_question_with_questions_list(podium_config, tmp_path) -> None:
-    """单问题但带 1 条 questions[]（zcode 恒带该列表）照常按 choice 应答。
-
-    回归（2026-11-06）：多问题的判定门槛曾是「questions 非空」，zcode 单问题
-    请求也带恰好 1 条，横幅里点批准（choice 形态）被误判成多问题 400——
-    表现为点了 Approve 没反应、只有 Decline 能走通。正确门槛是数量 ≥ 2。
-    """
+    """Test that pause wait single question with questions list."""
     script_dir = tmp_path / "orch-scripts"
     resolve_dir = tmp_path / "resolves"
     write_scripts(
@@ -469,10 +494,10 @@ async def test_pause_wait_single_question_with_questions_list(podium_config, tmp
                 {
                     "human_request": SINGLE_WITH_QUESTIONS_REQUEST,
                     "human_request_decision_timeout": 30,
-                    "texts": ["拿到答案了"],
+                    "texts": ["received the answer"],
                 }
             ],
-            "next": [{"texts": ["继续做完了"]}],
+            "next": [{"texts": ["continue completed"]}],
         },
     )
     podium_config = orch_config(podium_config)
@@ -488,13 +513,13 @@ async def test_pause_wait_single_question_with_questions_list(podium_config, tmp
         turn_id = await publish(pod, session_id, tmp_path, "pause-pipeline")
         job = await wait_job_status(pod, session_id, turn_id, "waiting_human")
         # The waiting request keeps the 1-entry per-question list (the client renders
-        # the single-question form from it — isMulti 只认数量 > 1)
+
         assert job["waiting_request"]["questions"] == SINGLE_WITH_QUESTIONS_REQUEST["questions"]
         url = f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/human-input"
-        # answers 形态在单问题上仍然拒绝（要给答案请用 choice）
+
         status, _ = await http_json("POST", url, json={"answers": ["Approve"]})
         assert status == 400
-        # choice 形态放行（修复前这里是 400「该请求包含多个问题」）
+
         status, body = await http_json("POST", url, json={"choice": "Approve"})
         assert status == 202
         assert body["status"] == "running"
@@ -507,9 +532,9 @@ async def test_pause_wait_single_question_with_questions_list(podium_config, tmp
         assert frame["action"] == "answer"
         assert frame["choice"] == "Approve"
         assert frame["text"] == ""
-        assert "answers" not in frame  # 单问题决定不带逐问列表
+        assert "answers" not in frame
         assert frame["request_id"] == "hr_s1"
-        assert detail["response"] == "继续做完了"
+        assert detail["response"] == "continue completed"
 
 
 @pytest.mark.asyncio
@@ -523,10 +548,10 @@ async def test_pause_wait_cancel(podium_config, tmp_path) -> None:
                 {
                     "human_request": QUESTION_REQUEST,
                     "human_request_decision_timeout": 30,
-                    "texts": ["不该执行"],
+                    "texts": ["should not run"],
                 }
             ],
-            "next": [{"texts": ["不该执行"]}],
+            "next": [{"texts": ["should not run"]}],
         },
     )
     podium_config = orch_config(podium_config)
@@ -559,10 +584,10 @@ async def test_pause_wait_turn_timeout(podium_config, tmp_path) -> None:
                 {
                     "human_request": QUESTION_REQUEST,
                     "human_request_decision_timeout": 30,
-                    "texts": ["不该执行"],
+                    "texts": ["should not run"],
                 }
             ],
-            "next": [{"texts": ["不该执行"]}],
+            "next": [{"texts": ["should not run"]}],
         },
     )
     podium_config = orch_config(podium_config)
@@ -592,10 +617,10 @@ async def test_pause_wait_step_timeout(podium_config, tmp_path) -> None:
                 {
                     "human_request": QUESTION_REQUEST,
                     "human_request_decision_timeout": 30,
-                    "texts": ["不该执行"],
+                    "texts": ["should not run"],
                 }
             ],
-            "next": [{"texts": ["不该执行"]}],
+            "next": [{"texts": ["should not run"]}],
         },
     )
     podium_config = orch_config(podium_config)
@@ -651,10 +676,10 @@ async def test_pause_wait_step_timeout_with_slow_event_handling(
                 {
                     "human_request": QUESTION_REQUEST,
                     "human_request_decision_timeout": 30,
-                    "texts": ["不该执行"],
+                    "texts": ["should not run"],
                 }
             ],
-            "next": [{"texts": ["不该执行"]}],
+            "next": [{"texts": ["should not run"]}],
         },
     )
     podium_config = orch_config(podium_config)
@@ -682,10 +707,10 @@ async def test_pause_wait_submit_and_cancel_concurrent(podium_config, tmp_path) 
                 {
                     "human_request": QUESTION_REQUEST,
                     "human_request_decision_timeout": 30,
-                    "texts": ["拿到答案了"],
+                    "texts": ["received the answer"],
                 }
             ],
-            "next": [{"texts": ["继续做完了"]}],
+            "next": [{"texts": ["continue completed"]}],
         },
     )
     podium_config = orch_config(podium_config)
@@ -719,10 +744,10 @@ async def test_pause_wait_agent_finishes_by_itself(podium_config, tmp_path) -> N
                 {
                     "human_request": QUESTION_REQUEST,
                     "human_request_self_finish": True,
-                    "texts": ["我自己收尾了"],
+                    "texts": ["snow flint harbor sage"],
                 }
             ],
-            "next": [{"texts": ["继续做完了"]}],
+            "next": [{"texts": ["continue completed"]}],
         },
     )
     podium_config = orch_config(podium_config)
@@ -732,7 +757,7 @@ async def test_pause_wait_agent_finishes_by_itself(podium_config, tmp_path) -> N
         turn_id = await publish(pod, session_id, tmp_path, "pause-pipeline")
         detail = await wait_turn_terminal(pod, session_id, turn_id, timeout=20)
         assert detail["status"] == "completed"
-        assert detail["response"] == "继续做完了"
+        assert detail["response"] == "continue completed"
         jobs = await get_jobs(pod, session_id, turn_id)
         assert [j["step_id"] for j in jobs] == ["ask", "next"]
         assert jobs[0]["wait_kind"] is None
@@ -768,15 +793,18 @@ async def test_graceful_shutdown_lands_interrupted_state_and_boot_auto_continues
                 {
                     "human_request": QUESTION_REQUEST,
                     "human_request_decision_timeout": 30,
-                    "texts": ["拿到答案了"],
+                    "texts": ["received the answer"],
                 },
                 {
                     "human_request": QUESTION_REQUEST,
                     "human_request_decision_timeout": 30,
-                    "texts": ["拿到答案了"],
+                    "texts": ["received the answer"],
                 },
             ],
-            "next": [{"texts": ["继续做完了"]}, {"texts": ["继续做完了"]}],
+            "next": [
+                {"texts": ["continue completed"]},
+                {"texts": ["continue completed"]},
+            ],
         },
     )
     podium_config = orch_config(podium_config)

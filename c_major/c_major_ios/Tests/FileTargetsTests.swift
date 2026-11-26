@@ -49,7 +49,7 @@ final class FileTargetsTests: XCTestCase {
         XCTAssertTrue(FileTargets.isPlausibleFilePath("/Users/alice/project/README.md"))
         XCTAssertTrue(FileTargets.isPlausibleFilePath("/tmp/shot.png"))
         // Non-ASCII file names are not restricted by the blocklist.
-        XCTAssertTrue(FileTargets.isPlausibleFilePath("/Users/alice/文档/设计图.png"))
+        XCTAssertTrue(FileTargets.isPlausibleFilePath("/Users/alice/café/résumé.png"))
         XCTAssertTrue(FileTargets.isPlausibleFilePath("/home/bob/datei_mit_umlaut.txt"))
         // Interior spaces are legal in real names (Phase 3 requirement).
         XCTAssertTrue(FileTargets.isPlausibleFilePath("/Users/a b/c.txt"))
@@ -96,7 +96,7 @@ final class FileTargetsTests: XCTestCase {
             FileTargets.filePathFromHref("file:///Users/old%20reports/q4.pdf"),
             "/Users/old reports/q4.pdf"
         )
-        XCTAssertEqual(FileTargets.filePathFromHref("/Users/%E6%96%87%E6%A1%A3/a.png"), "/Users/文档/a.png")
+        XCTAssertEqual(FileTargets.filePathFromHref("/Users/R%C3%A9sum%C3%A9/a.png"), "/Users/Résumé/a.png")
         // Only padding of the whole token is junk; a decoded space inside a
         // segment is a legal (if unusual) name.
         XCTAssertEqual(FileTargets.filePathFromHref("/Users/%20a.txt"), "/Users/ a.txt")

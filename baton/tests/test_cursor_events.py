@@ -1,8 +1,4 @@
-"""cursor print 通道翻译层测试：stream-json 事件 → ACP update（真机样本回放）。
-
-样本取自 2026.11.05-86047df 真机探测（providers.md「cursor provider」），
-字段形态逐条对齐；断言翻译产出的 update 结构（喂 Normalizer 前的形态）。
-"""
+"""Test cursor events module."""
 
 from baton.providers.cursor.events import CursorEventTranslator
 
@@ -14,7 +10,7 @@ def _translate(event: dict):
 
 
 def test_thinking_delta_to_thought_chunk() -> None:
-    """thinking/delta → agent_thought_chunk（无 messageId，normalizer 合成）。"""
+    """Test that thinking delta to thought chunk."""
     outcome, _ = _translate(
         {"type": "thinking", "subtype": "delta", "text": "Thinking ", "session_id": "s1"}
     )
@@ -24,7 +20,7 @@ def test_thinking_delta_to_thought_chunk() -> None:
 
 
 def test_thinking_delta_empty_ignored() -> None:
-    """空文本的 thinking 增量安静忽略（normalizer 也会跳，翻译层先不出帧）。"""
+    """Test that thinking delta empty ignored."""
     outcome, _ = _translate(
         {"type": "thinking", "subtype": "delta", "text": "", "session_id": "s1"}
     )
@@ -32,7 +28,7 @@ def test_thinking_delta_empty_ignored() -> None:
 
 
 def test_assistant_partial_to_message_chunk() -> None:
-    """assistant 增量帧（timestamp_ms、无 model_call_id）→ agent_message_chunk。"""
+    """Test that assistant partial to message chunk."""
     outcome, _ = _translate(
         {
             "type": "assistant",
@@ -48,12 +44,7 @@ def test_assistant_partial_to_message_chunk() -> None:
 
 
 def test_assistant_full_frame_marks_closure_only() -> None:
-    """assistant 完整帧只标记闭合，不再重复出 chunk。
-
-    完整帧有两种到达形态（真机 2026-11-11 复核）：带 model_call_id，或
-    timestamp_ms 与 model_call_id 两者都无（结尾段落先以增量帧发出、随后
-    同一内容再以无标记的完整帧到达一次——按增量处理会把结尾渲染两遍）。
-    """
+    """Test that assistant full frame marks closure only."""
     for extra in ({"model_call_id": "mc-1"}, {}):
         outcome, _ = _translate(
             {
@@ -68,7 +59,7 @@ def test_assistant_full_frame_marks_closure_only() -> None:
 
 
 def test_shell_tool_started_and_completed() -> None:
-    """shellToolCall：started 帧 rawInput 带 command；completed 带 rawOutput。"""
+    """Test that shell tool started and completed."""
     started = {
         "type": "tool_call",
         "subtype": "started",
@@ -112,7 +103,7 @@ def test_shell_tool_started_and_completed() -> None:
 
 
 def test_edit_tool_completed_carries_diff_content() -> None:
-    """editToolCall：completed 帧的 diffString 翻译成 ACP diff 内容块。"""
+    """Test that edit tool completed carries diff content."""
     completed = {
         "type": "tool_call",
         "subtype": "completed",
@@ -141,7 +132,7 @@ def test_edit_tool_completed_carries_diff_content() -> None:
 
 
 def test_task_tool_titles_and_subagent_reply() -> None:
-    """taskToolCall：title 带 Task: 前缀；子代理回复全文进 content。"""
+    """Test that task tool titles and subagent reply."""
     started = {
         "type": "tool_call",
         "subtype": "started",
@@ -178,7 +169,7 @@ def test_task_tool_titles_and_subagent_reply() -> None:
 
 
 def test_unknown_tool_body_preserved() -> None:
-    """未识别的工具类型键：载荷整体进 _toolBody 保留（前向兼容不崩溃）。"""
+    """Test that unknown tool body preserved."""
     started = {
         "type": "tool_call",
         "subtype": "started",
@@ -191,7 +182,7 @@ def test_unknown_tool_body_preserved() -> None:
 
 
 def test_result_success_carries_usage() -> None:
-    """result/success → 终态 end_turn + usage 五分类（cacheReadTokens 无 d）。"""
+    """Test that result success carries usage."""
     event = {
         "type": "result",
         "subtype": "success",
@@ -213,7 +204,7 @@ def test_result_success_carries_usage() -> None:
 
 
 def test_result_error_subtype_is_error_terminal() -> None:
-    """result 非 success 的 subtype → error 终态（错误文本在 result 字段）。"""
+    """Test that result error subtype is error terminal."""
     outcome, _ = _translate(
         {
             "type": "result",
@@ -231,7 +222,7 @@ def test_result_error_subtype_is_error_terminal() -> None:
 
 
 def test_ignored_event_types() -> None:
-    """system/init、user、thinking/completed、未知类型安静忽略。"""
+    """Test that ignored event types."""
     translator = CursorEventTranslator()
     for event in (
         {"type": "system", "subtype": "init", "session_id": "s1"},

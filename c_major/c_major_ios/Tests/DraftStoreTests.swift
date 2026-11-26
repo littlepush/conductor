@@ -138,7 +138,7 @@ final class DraftStoreTests: XCTestCase {
         let cleared = store.draft(serverID: serverID, sessionKey: "cs_1")
         XCTAssertEqual(cleared.text, "")
         XCTAssertTrue(cleared.attachments.isEmpty)
-        XCTAssertEqual(cleared.provider, "opencode", "selectors survive a send (走查批 G6 rule)")
+        XCTAssertEqual(cleared.provider, "opencode", "selectors survive a send (inspection batch G6 rule)")
         XCTAssertEqual(cleared.model, "opencode/k2")
         XCTAssertFalse(cleared.autoChooseEnabled, "AUTO CHOOSE closes after a successful send")
         let fileURL = try XCTUnwrap(store.attachmentURL(serverID: serverID, sessionKey: "cs_1", attachment))

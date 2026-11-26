@@ -12,16 +12,16 @@ import type { ProbeResult } from "./testConnection";
 import { BASIC_WS_HINT } from "./testConnection";
 import styles from "./ServerFormDrawer.module.css";
 
-// S3.1 ADD / EDIT 右滑浮层（设计稿 S3.1.1 / S3.1.2）：
-// name / base url / AUTH TYPE（none|token|basic 三选）+ 凭证字段。
-// 设计稿只有一个 "api token" 凭证框——Basic 型按 "user:password" 填（split 复原），
-// 选 Basic 时就地提示 §3.3-④ 定稿文案；TEST CONNECTION 分行显示 REST / WS 探测结果。
-// 表单状态由父页（ServersPage）持有：fixture 态要能把整组表单值与探测结果直接
-// 注入页面（复刻 S3.1.2 定稿图），抽屉本身只做渲染与回调。
+
+
+
+
+
+
 
 export type AuthType = AuthConfig["type"];
 
-/** 表单值（credential：token 型 = token；basic 型 = "user:password"）。 */
+
 export interface ServerFormValues {
   name: string;
   baseUrl: string;
@@ -29,7 +29,7 @@ export interface ServerFormValues {
   credential: string;
 }
 
-/** 从服务器条目反推出表单值（EDIT 预填）。 */
+
 export function formValuesFromServer(server: ServerEntry): ServerFormValues {
   switch (server.auth.type) {
     case "token":
@@ -46,7 +46,7 @@ export function formValuesFromServer(server: ServerEntry): ServerFormValues {
   }
 }
 
-/** 表单值 → 鉴权配置；Basic 型按第一个冒号拆 user:password。 */
+
 export function authFromForm(authType: AuthType, credential: string): AuthConfig {
   switch (authType) {
     case "token":
@@ -64,7 +64,7 @@ export function authFromForm(authType: AuthType, credential: string): AuthConfig
   }
 }
 
-/** 保存前校验：返回各字段错误文案（无错误返回空对象）。 */
+
 export function validateForm(values: ServerFormValues): Partial<Record<"name" | "baseUrl" | "credential", string>> {
   const errors: Partial<Record<"name" | "baseUrl" | "credential", string>> = {};
   if (!values.name.trim()) {
@@ -98,7 +98,7 @@ const AUTH_TABS: { key: AuthType; label: string }[] = [
 
 interface ServerFormDrawerProps {
   open: boolean;
-  /** null = ADD 态；否则 EDIT 态（预填该条目）。 */
+
   editing: ServerEntry | null;
   values: ServerFormValues;
   onValuesChange: (patch: Partial<ServerFormValues>) => void;
@@ -122,7 +122,7 @@ export function ServerFormDrawer({
   onSave,
   onClose,
 }: ServerFormDrawerProps) {
-  // Esc 关闭（Drawer 自身不处理键盘）
+
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (event: KeyboardEvent) => {
@@ -140,8 +140,8 @@ export function ServerFormDrawer({
         <span className={styles.title}>{editing ? "EDIT SERVER" : "ADD SERVER"}</span>
         <IconButton icon="x" size={15} label="Close panel" onClick={onClose} />
       </div>
-      {/* 表单区滚动交给共用滚动视口（浮动拇指、原生滚动条隐藏，design-spec
-          §三，Issue #222），标题行保持固定；.body 的布局与间距原样保留在内层 */}
+      {
+}
       <ScrollViewport className={styles.bodyScroll}>
       <div className={styles.body}>
         <div className={styles.label}>name</div>
@@ -215,6 +215,5 @@ export function ServerFormDrawer({
   );
 }
 
-/** 空表单（ADD 态初始值，auth 默认 NONE + 凭证禁用，S3.1.1 定稿）。 */
-export const EMPTY_FORM: ServerFormValues = { name: "", baseUrl: "", authType: "none", credential: "" };
 
+export const EMPTY_FORM: ServerFormValues = { name: "", baseUrl: "", authType: "none", credential: "" };

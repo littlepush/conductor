@@ -1,10 +1,10 @@
 
-/* S2 右栏 inspector（296 宽；几何证据来自 S2/S2.4 定稿图 U10 重导出像素扫描）：
-   TURN / FILES 页签（行高 48——三栏头线对齐，与侧栏头 / 会话头同一水平面；
-   激活下划线 2px accent 宽 34、贴行底）+ » 收起；
-   TURN 面板 = 状态芯片 + 字段行 + tokens 条（页签即标题，内容区不再重复
-   TURN 区块标题，U10 改版消除同词三层堆叠）。
-   FILES 页签壳 U7 才有内容（文件查看），本期空列表。 */
+
+
+
+
+
+
 
 .panel {
   display: flex;
@@ -13,8 +13,8 @@
   min-height: 0;
 }
 
-/* 页签行：高 48（分隔线落在 49.5/50 逻辑，与侧栏头 / 会话头线同一水平面），
-   左右内边距 14（定稿图 Tabs padding [0,14]） */
+
+
 .tabRow {
   flex: none;
   display: flex;
@@ -25,7 +25,7 @@
   border-bottom: 1px solid var(--border-subtle);
 }
 
-/* 页签组：页签间距 14（定稿图 Gap 节点），页签拉伸充满行高（下划线贴行底） */
+
 .tabs {
   display: flex;
   align-items: stretch;
@@ -40,8 +40,8 @@
   flex-direction: column;
   border: none;
   background: transparent;
-  /* 上内边距 17：13px 字行在 48px 行带内垂直居中（34px 行带旧规格是 12，
-     行带拉齐 48 后按设计稿改为 17；下划线仍贴行底） */
+
+
   padding: 17px 4px 0;
   font-family: var(--font-mono);
   font-size: 10px;
@@ -60,7 +60,7 @@
   color: var(--accent);
 }
 
-/* 激活页签的下划线（S2.4 定稿图：TURN 下方 34×2 accent 线，贴页签行底 96..98） */
+
 .tabActive::after {
   content: "";
   position: absolute;
@@ -72,12 +72,12 @@
   background: var(--accent);
 }
 
-/* 内容区起始与字段块位置（S2/S2.4 定稿图 U10 重导出扫描，逻辑 px）：
-   分隔线 49.5 → 芯片盒 62 起（内容区上内边距 12）→
-   字段行 pitch 21、页签行 48（U10 改版定标） */
-/* 只做纵向滚动：显式关掉横向。overflow-y: auto 会让未声明的横向 visible
-   被计算成 auto，任何行内超宽（如修复前的长产物名）都会让右栏出现
-   隐藏滚动条的横向滚动（Issue #236），这里从规则上封死 */
+
+
+
+
+
+
 .content {
   flex: 1;
   min-height: 0;
@@ -86,8 +86,8 @@
   padding: 12px 14px;
 }
 
-/* 状态芯片：圆点 + 文字（设计稿 S2.4 的 ● DRAFT；盒高 22）。
-   芯片与首个字段行间距 9（定稿图芯片底 → 字段行首行文字顶） */
+
+
 .statusChip {
   display: inline-flex;
   align-items: center;
@@ -116,7 +116,7 @@
 .chipDot-err { background: var(--err); }
 .chipDot-accent { background: var(--accent); }
 
-/* 手风琴展开块的状态芯片（设计稿 Status Pill）：透明底 + 状态色描边 / 文字 / 圆点 */
+
 .turnDetail .statusChip {
   height: 23px;
   margin-bottom: 0;
@@ -134,7 +134,7 @@
 .chip-accent { border-color: var(--accent); color: var(--accent); }
 .chip-dim { border-color: var(--text-dim); color: var(--text-dim); }
 
-/* 展开块 tokens 条（设计稿：轨道 bg-elevated 高 4 r2，填充 accent） */
+
 .turnDetail .track {
   height: 4px;
   border-radius: 2px;
@@ -146,10 +146,10 @@
   background: var(--accent);
 }
 
-/* 字段行：标签左、值右（值省略号截断）。
-   行距 21.5 逻辑 px（S2.4 PNG 扫描：turn_id 149..158.5 / template 170.5..179 /
-   duration 213..219.5 / tokens in 242..248.5，pitch ≈21.2）——
-   不用 design-spec 文字表的行高推导，以定稿图实测为准。 */
+
+
+
+
 .fieldRow {
   display: flex;
   align-items: flex-start;
@@ -170,8 +170,8 @@
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-  /* 设计稿值列是比例字体（Inter，S2.4 PNG 扫描：「dev-pipeline v3」15 字符
-     87 物理宽 ≈ 5.8/字符），非 mono */
+
+
   font-family: var(--font-body), var(--font);
   font-size: 11px;
   color: var(--text-primary);
@@ -182,9 +182,9 @@
   color: var(--text-dim);
 }
 
-/* tokens 条区块（设计稿 S2.4：inset 底色圆角块，两行条）。
-   盒顶 = 末字段行底（设计稿 Sec TURN 子项等距 8，行高 pitch 21 落位），
-   与字段区间距由行高自然落位，不再额外加 margin */
+
+
+
 .usage {
   background: var(--bg-inset);
   border-radius: var(--radius-ctl);
@@ -218,8 +218,8 @@
 }
 
 .fill {
-  /* span 缺省是行内元素，width / height 不生效，绿色填充从未渲染；
-     块级化后内联 width 百分比才作用到轨道里 */
+
+
   display: block;
   height: 100%;
   border-radius: var(--radius-pill);
@@ -235,12 +235,12 @@
   color: var(--text-primary);
 }
 
-/* FILES 页签空壳 */
+
 .filesEmpty {
   padding-top: 8px;
 }
 
-/* ---------- U6：JOBS / ARTIFACTS / FILES 区块 ---------- */
+
 
 .block {
   margin-top: 14px;
@@ -256,15 +256,15 @@
   margin-bottom: 6px;
 }
 
-/* JOBS 行（右栏列表条目；点击定位到时间线对应消息）。
-   右内边距 0：状态文字右缘对齐基准（基准的宽字形状态文字抵 2851 物理 px，
-   构成本页右栏全局右缘）。 */
+
+
+
 .jobRow {
   display: flex;
   align-items: center;
   gap: 7px;
   width: 100%;
-  /* min-height：长名换行（step_id · iN）时行卡撑高（S2.1 Job #5 两行） */
+
   min-height: 26px;
   padding: 0 6px;
   border: 1px solid var(--border-subtle);
@@ -281,8 +281,8 @@
   background: var(--bg-elevated);
 }
 
-/* ---------- TURNS 手风琴（右栏 TURN 页签定稿：无计数标题，一次只展开一个，
-   列表最新在上（倒序，#n 最新排第一，Issue #19 定稿）） ---------- */
+
+
 
 .turnAccordion {
   display: flex;
@@ -290,20 +290,20 @@
   gap: 8px;
 }
 
-/* 收起的 turn 行（Issue #19 强化对比定稿）：bg-elevated 浮起底（旧版 bg-inset
-   凹陷底 + dim 序号被误读成全收起 / 禁用），无描边，圆角 3 */
+
+
 .turnItem {
   border-radius: 3px;
   background: var(--bg-elevated);
 }
 
-/* 展开的 turn：accent-soft 底 + accent 左边线（选中态令牌，同 S2.5 组头高亮） */
+
 .turnItemExpanded {
   background: var(--accent-soft);
   box-shadow: inset 2px 0 0 var(--accent);
 }
 
-/* 收起行高 31、水平内边距 10（.pen 源 padding [9,10] + 13px 字行） */
+
 .turnRow {
   display: flex;
   align-items: center;
@@ -330,13 +330,13 @@
   filter: none;
 }
 
-/* 展开块的行头保持 U12 定标几何（高 26、内边距 8） */
+
 .turnItemExpanded .turnRow {
   height: 26px;
   padding: 0 8px;
 }
 
-/* 序号：收起行 text-secondary 加粗（旧版 dim 对比过弱）；展开行 accent 加粗 */
+
 .turnOrdinal {
   flex: none;
   width: 18px;
@@ -369,11 +369,11 @@
   color: var(--text-dim);
 }
 
-/* 展开块详情：与行头统一左缘（8px，对齐设计稿块内边距）；
-   内部统一 10px 节奏（设计稿 Turn 块 gap 10）——详情根（SessionTurnPanel）
-   改 flex 纵列统一落位；JOBS / ARTIFACTS 区块在手风琴内不带分隔线与
-   额外外边距；字段行 / 状态芯片 / 区块标题落设计稿行高（KV pitch 23、
-   芯片 23、标题 13），与定稿图逐行对位 */
+
+
+
+
+
 .turnDetail {
   padding: 7px 8px 12px;
 }
@@ -412,7 +412,7 @@
   gap: 8px;
 }
 
-/* JOBS / ARTIFACTS 区块内部也统一 10px 节奏（标题 → 首行同距） */
+
 .turnDetail .block {
   display: flex;
   flex-direction: column;
@@ -428,7 +428,7 @@
 .jobName {
   flex: 1;
   min-width: 0;
-  /* 设计稿 JOB 行：长名（step_id · iN）超宽时换行成多行卡，不做省略号截断 */
+
   overflow-wrap: anywhere;
   color: var(--text-primary);
 }
@@ -453,7 +453,7 @@
   font-size: 10px;
 }
 
-/* 耗时注记恒为 dim（设计稿 JOB 行：✓/✗/● 状态色 + 时长 text-dim） */
+
 .jobElapsed {
   color: var(--text-dim);
 }
@@ -462,10 +462,10 @@
 .dotErr { color: var(--err); }
 .dotWarn { color: var(--warn); }
 .dotRunning { color: var(--accent); }
-/* 用户主动取消（cancelled）的置灰标识（配色口径同侧栏会话圆点：取消后不再亮绿） */
+
 .dotDim { color: var(--text-dim); }
 
-/* ARTIFACTS 行 */
+
 .artifactRowWrap {
   border-radius: 3px;
 }
@@ -493,9 +493,9 @@
   display: inline-flex;
 }
 
-/* 产物名（Issue #236）：点连接的长变量名是整体词，必须可收缩 + 省略号截断，
-   全名挂 title 悬停可见——口径同 .filePath / .turnPrompt；
-   此前 flex:none 不收缩不截断，长名把行顶宽，右栏内容区被顶出横向滚动 */
+
+
+
 .artifactName {
   flex: 0 1 auto;
   min-width: 0;
@@ -525,7 +525,7 @@
   border: none;
   background: transparent;
   padding: 2px;
-  /* 右缘对齐基准墨缘（S2 基准产物 👁 2850..2851 物理 px） */
+
   margin-right: -6px;
   color: var(--text-dim);
   cursor: pointer;
@@ -536,7 +536,7 @@
   color: var(--text-secondary);
 }
 
-/* FILES 行（根内可点 → 文件查看抽屉；根外置灰不可点，api.md §13.4） */
+
 .fileRow {
   display: flex;
   align-items: center;
@@ -560,8 +560,8 @@
   background: var(--bg-elevated);
 }
 
-/* 根外行（Issue #232 起可点，走所在目录为浏览根）：保留弱化色区分根内外；
-   not-allowed 光标已删（旧行为），悬浮提亮走上面的 fileRowButton:hover */
+
+
 .fileRowOutside,
 .fileRowOutside .filePath,
 .fileRowOutside .fileIcon {

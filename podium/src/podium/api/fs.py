@@ -359,7 +359,7 @@ async def list_server_dir(request: web.Request) -> web.Response:
     displayed. Missing / not a directory -> 404; PermissionError -> 403.
     """
     raw = request.query.get("path") or ""
-    # 注意：os.path.expanduser("") 返回空串而不是家目录，缺省 / 空串必须显式按 ~ 处理
+
     target = Path(os.path.abspath(os.path.expanduser(raw or "~")))
     try:
         entries = _scan(target)
@@ -373,15 +373,15 @@ async def list_server_dir(request: web.Request) -> web.Response:
     mtimes: dict[str, float] = {}
     for entry in entries:
         try:
-            if entry.is_dir():  # 跟随符号链接：指向目录的链接也计为目录
+            if entry.is_dir():
                 names.append(entry.name)
                 mtimes[entry.name] = entry.stat().st_mtime
         except OSError:
-            continue  # 悬空链接等不可读条目直接跳过
+            continue
     names.sort()
     truncated = len(names) > MAX_LIST_ENTRIES
     parent: str | None = os.path.dirname(str(target))
-    if parent == str(target):  # 文件系统根（/）的上一级是自己，此时给 null
+    if parent == str(target):
         parent = None
     return web.json_response(
         {

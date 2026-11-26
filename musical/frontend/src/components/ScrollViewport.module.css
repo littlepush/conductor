@@ -1,7 +1,7 @@
-/* 滚动视口（design-spec.md §三「滚动条」一节：浮动覆盖式）。
-   容器 position: relative，内容区 overflow auto 且隐藏原生滚动条，
-   拇指绝对定位贴右缘内缩 2px，宽 8（悬停/拖拽 10），圆角 4。
-   出现/消失不推动布局（thumb 是覆盖层，不占位）。 */
+
+
+
+
 
 .viewport {
   position: relative;

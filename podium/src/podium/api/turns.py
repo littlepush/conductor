@@ -884,17 +884,6 @@ async def _submit_agent_answer(
             )
         action, choice, text, answers = ACTION_DECLINE, "", "", None
     elif len(questions) > 1 and (body_answers is not None or body.get("choice") is not None):
-        # 多问题请求（questions 带 2 问及以上）：逐问作答（answers，每问一个
-        # {choice, text} 对象，Issue #102）——choice 是该问的选项（多选问题给
-        # 字符串数组），text 是该问的自由输入或补充，每问至少给一项；送达方式
-        # （按字段写回 / 拒绝后接续）由 baton 按请求形态分流，服务端不感知
-        # provider 差异。单选 choice 形态一律拒绝——zcode 对多问题请求不认裸
-        # answer，choice 形态送到底也会被 baton 回绝、turn 直接失败（2026-11-05
-        # 实测）。门槛必须是数量而非非空：zcode 单问题请求也带 questions[]
-        # （恰好 1 条，ExitPlanMode 只发一个 Approve 时就是这形态），按非空判定
-        # 会把单问题的 choice 误判成多问题 400，横幅里点批准就没反应
-        # （2026-11-06 实测）；单问题放行 choice，baton 对单问题回裸 answer，
-        # 正是 zcode 认的形态。
         if body_answers is None:
             return bad_request(
                 "this request has multiple questions; answer them one by one (answers array, same order as questions)"
@@ -910,12 +899,10 @@ async def _submit_agent_answer(
                 f"answers count must equal the number of questions: {len(questions)}"
             )
         cleaned_answers: list[dict] = []
-        for index, (question, item) in enumerate(
-            zip(questions, body_answers, strict=True)  # 数量已在上一行校验相等
-        ):
+        for index, (question, item) in enumerate(zip(questions, body_answers, strict=True)):
             where = f"question {index + 1}:"
             if isinstance(item, str):
-                item = {"choice": item}  # 旧形态（纯选项文字）按该问只选了它处理
+                item = {"choice": item}
             if not isinstance(item, dict):
                 return bad_request(f"{where} answer must be a {{choice, text}} object")
             raw_choice = item.get("choice")
@@ -969,10 +956,6 @@ async def _submit_agent_answer(
                 "give at least one of choice or text: choice for an option answer, text for a free-text answer"
             )
         if not choice:
-            # 自由文本应答（baton 协议 §7.1.3 / §7.1.7，Issue #69）：多问题
-            # 请求不支持整体自由文本（自由输入逐问给，answers）；授权类的
-            # 应答必须是选项；提问类原样下发 baton，送达方式（直达 / 拒绝后
-            # 接续）由 baton 按请求形态分流，服务端不感知 provider 差异
             if len(questions) > 1:
                 return bad_request(
                     "answer multi-question requests one question at a time (answers array, same order as questions)"
@@ -1037,10 +1020,7 @@ async def _submit_agent_answer(
     if answers is not None:
         answer["answers"] = answers
     ctx.human_answer = answer
-    # 应答留痕（Issue #120）：提交成功即物化 origin=human 消息（与 declared
-    # 路径的实体化同型），用户交了什么在消息区域立即可见、turn 取消也不丢。
-    # baton 的 §7.1.7 接续原文 chunk 由摄取处的 human_answer_recorded 标记
-    # 去重（internal/baton_ws.py），不会出现第二条重复的用户消息。
+
     message_row = await store.get_message(row_id)
     if message_row is not None:
         bus.publish(
@@ -1071,13 +1051,7 @@ async def _submit_agent_answer(
 
 
 def _request_questions(request_payload: dict) -> list[dict]:
-    """The per-question list of a waiting request (empty when the request carries none).
-
-    Reuses the guard of event_questions (only well-formed entries pass) so the
-    submit validation never sees an unanswerable group. 注意返回的非空列表不
-    等于多问题请求：zcode 单问题也带恰好 1 条，调用方必须以数量 > 1 为多
-    问题的门槛。
-    """
+    """Request questions."""
     questions = event_questions(request_payload)
     return questions if questions else []
 

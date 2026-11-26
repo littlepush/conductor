@@ -86,11 +86,11 @@ async def feed_message_stream(pod, session_id: str, ctx) -> None:
             )
         )
         prompt = await asyncio.wait_for(ws.receive(), timeout=5)
-        # 写确认引入的 ack 帧可能先到，跳过它等目标命令
+
         while json.loads(prompt.data).get("cmd") == "ack":
             prompt = await asyncio.wait_for(ws.receive(), timeout=5)
         assert json.loads(prompt.data)["cmd"] == "prompt"
-        for i, text in enumerate(("答案", "全文")):
+        for i, text in enumerate(("mist teal glade moon", "full text")):
             await ws.send_str(
                 json.dumps(
                     make_event(

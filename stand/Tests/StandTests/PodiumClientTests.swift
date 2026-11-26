@@ -2,12 +2,12 @@ import Foundation
 import StandKit
 import XCTest
 
-/// PodiumClient 与统计 / 在途展示逻辑的单元测试：
-/// JSON 解析（snake_case、微秒时间）、鉴权头、在途过滤与标题回退、
-/// 等待人工上升沿去抖、控制台 URL 三态构建。
+
+
+
 final class PodiumClientTests: XCTestCase {
 
-    // MARK: - /api/stats 解析
+
 
     func testParseStatsSnapshot() throws {
         let json = """
@@ -46,7 +46,7 @@ final class PodiumClientTests: XCTestCase {
         XCTAssertFalse(snapshot.tokens.available)
     }
 
-    // MARK: - 鉴权头
+
 
     func testAuthorizationHeaderNone() {
         XCTAssertNil(PodiumClient.authorizationHeader(settings: .default))
@@ -70,12 +70,12 @@ final class PodiumClientTests: XCTestCase {
         XCTAssertEqual(PodiumClient.authorizationHeader(settings: settings), "Bearer t")
     }
 
-    // MARK: - /api/sessions 解析与在途过滤
+
 
     private let sessionsJSON = """
     {
       "items": [
-        {"session_id": "0123456789abcdef", "title": "修复登录 bug",
+        {"session_id": "0123456789abcdef", "title": "fix login bug",
          "default_provider": "kimi", "default_workdir": "/tmp/x",
          "created_at": "2026-10-30T01:00:00.000000+00:00",
          "updated_at": "2026-10-30T01:05:00.000000+00:00",
@@ -89,7 +89,7 @@ final class PodiumClientTests: XCTestCase {
          "active_turn": {"turn_id": "t2", "status": "pending", "provider": null,
                           "created_at": "2026-10-30T02:00:00+00:00", "wait_kind": "declared"},
          "last_turn_status": "pending"},
-        {"session_id": "aaaaaaaabbbbbbbb", "title": "已完成会话",
+        {"session_id": "aaaaaaaabbbbbbbb", "title": "fog moss elm pine completed session",
          "default_provider": "kimi", "default_workdir": "/tmp/z",
          "created_at": "2026-10-28T01:00:00.000000+00:00",
          "updated_at": "2026-10-28T01:05:00.000000+00:00",
@@ -109,24 +109,24 @@ final class PodiumClientTests: XCTestCase {
         let first = tasks[0]
         XCTAssertEqual(first.sessionId, "0123456789abcdef")
         XCTAssertEqual(first.turnId, "t1")
-        XCTAssertEqual(first.title, "修复登录 bug")
+        XCTAssertEqual(first.title, "fix login bug")
         XCTAssertEqual(first.provider, "kimi")
         XCTAssertEqual(first.status, "running")
         XCTAssertFalse(first.waitingHuman)
 
-        // title 为 null → 回退到 session_id 前 8 位；provider 缺失回退 default_provider
+
         let second = tasks[1]
         XCTAssertEqual(second.title, "fedcba98")
         XCTAssertEqual(second.provider, "opencode")
         XCTAssertTrue(second.waitingHuman)
 
-        // 详情补全：withWaitingHuman 换写等待标记（列表快照无 wait_kind 时的路径）
+
         XCTAssertTrue(first.withWaitingHuman(true).waitingHuman)
         XCTAssertFalse(second.withWaitingHuman(false).waitingHuman)
     }
 
     func testParseTurnDetailWaitingKind() throws {
-        // api.md §4.2f：等待期间 turn 保持 running，wait_kind 非空
+
         let waiting = try JSONDecoder().decode(
             TurnDetail.self,
             from: Data(#"{"turn_id": "t1", "status": "running", "wait_kind": "declared"}"#.utf8)
@@ -141,20 +141,20 @@ final class PodiumClientTests: XCTestCase {
         XCTAssertNil(running.waitKind)
     }
 
-    // MARK: - 等待人工上升沿
+
 
     func testWaitingHumanTrackerRisingEdge() {
         var tracker = WaitingHumanTracker()
         XCTAssertFalse(tracker.update(waitingCount: 0))
-        XCTAssertTrue(tracker.update(waitingCount: 1))   // 0 → 1：上升沿
-        XCTAssertFalse(tracker.update(waitingCount: 2))  // 持续等待不重复提醒
-        XCTAssertFalse(tracker.update(waitingCount: 0))  // 回落
-        XCTAssertTrue(tracker.update(waitingCount: 3))   // 再次上升
+        XCTAssertTrue(tracker.update(waitingCount: 1))
+        XCTAssertFalse(tracker.update(waitingCount: 2))
+        XCTAssertFalse(tracker.update(waitingCount: 0))
+        XCTAssertTrue(tracker.update(waitingCount: 3))
         tracker.reset()
-        XCTAssertTrue(tracker.update(waitingCount: 1))   // 重置后重新计数
+        XCTAssertTrue(tracker.update(waitingCount: 1))
     }
 
-    // MARK: - 控制台 URL 三态
+
 
     func testConsoleURLWithoutCredentials() {
         let url = WebConsoleURL.make(host: "127.0.0.1", port: 4099, settings: .default)
@@ -184,7 +184,7 @@ final class PodiumClientTests: XCTestCase {
         XCTAssertEqual(url?.absoluteString, "http://127.0.0.1:4099/web/")
     }
 
-    // MARK: - 客户端错误分类
+
 
     func testClientUnauthorized() {
         var client = PodiumClient { _, _ in (401, Data()) }
@@ -216,7 +216,7 @@ final class PodiumClientTests: XCTestCase {
     }
 
     func testClientRequestsSessionsWithLimit1000() {
-        // 在途会话排在默认 50 名开外会漏报（设计方案 §4.7），必须带上限 1000
+
         var seenURL: URL?
         var client = PodiumClient { url, _ in
             seenURL = url

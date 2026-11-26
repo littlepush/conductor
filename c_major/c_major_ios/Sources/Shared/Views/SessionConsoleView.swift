@@ -19,7 +19,7 @@ struct ConsoleOverlayRouting {
     let selectTurn: (String) -> Void
 }
 
-/// The message console (design §3.2 "消息执行台"): session header, timeline,
+
 /// human-request banner, queue rows and the input area. iPhone owns its
 /// model pair and pushes detail pages; iPad receives the shell-owned pair
 /// and hands file/terminal entries to the shell overlays. Both devices use

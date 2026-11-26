@@ -1,35 +1,35 @@
-/* S3.1 ADD / EDIT 右滑浮层（设计稿 S3.1.1 / S3.1.2 定稿）：
-   宽 340、贴右缘全高、bg-panel 底（不同于默认抽屉的 elevated）、左缘一条
-   border-subtle 竖线；表单纵向节奏逐值取自定稿图（字段高 30、字号 12）。 */
+
+
+
 
 .drawerPanel {
   background: var(--bg-panel);
   border-left: 1px solid var(--border-subtle);
-  /* 表单滚动由内层 ScrollViewport 承接（Issue #222：原生滚动条不得出现） */
+
   overflow: hidden;
 }
 
-/* 表单滚动视口：占满标题行以下的剩余高度（design-spec §三 滚动条规范） */
+
 .bodyScroll {
   flex: 1 1 0%;
   min-height: 0;
 }
 
-/* 设计稿 S3.1.1 / S3.1.2：抽屉从顶栏（50px）下方开始，不盖顶栏——
-   顶栏右侧的关闭图标保持可见，标题也不再压着一条死空白带。
-   旧实现抽屉全高覆盖顶栏，靠 .head 上内边距 65px 把标题推到设计稿的
-   绝对纵坐标来凑位置（那是把标题绝对坐标误当成了内边距），标题上方
-   因此出现大片空白（Issue #28）。类名写两遍是为了压过 Drawer 组件
-   .drawer 的 top:0（同特异性时模块顺序不保证）。 */
+
+
+
+
+
+
 .drawerPanel.drawerPanel {
   top: 50px;
 }
 
 .head {
-  /* 上内边距 14px（.pen 源 S3.1.2 Head 节点 padding [14,16]）。
-     下内边距 7px：实现标题行高 18px（.pen 字 10.5px / 行 14px），50+14+18+7
-     让标题分隔线与 SAVE 按钮的绝对纵坐标和通过基准一致（抽屉起点从视口顶
-     改为顶栏下 50px 后，标题区总高须保持 89px 不变） */
+
+
+
+
   padding: 14px 16px 7px;
   border-bottom: 1px solid var(--border-subtle);
   display: flex;
@@ -61,7 +61,7 @@
   margin-bottom: 4px;
 }
 
-/* 凭证字段禁用（auth = NONE）时标签跟着 dim */
+
 .labelDisabled {
   color: color-mix(in srgb, var(--text-dim) 70%, transparent);
 }
@@ -72,14 +72,14 @@
   padding: 6px 10px;
 }
 
-/* 鉴权三选：等分段控件（Tabs 控件 fill 模式），容器描边圆角 4，激活段铺 accent-soft；
-   与下一个标签的间距 17（定稿图 segmented 底 → api token 标签） */
+
+
 .segmentedBox {
   width: 100%;
   margin-bottom: 17px;
 }
 
-/* Basic 型的就地提示（§3.3-④ 定稿文案，warn 色） */
+
 .basicHint {
   margin-top: 8px;
   font-family: var(--font-body);
@@ -88,8 +88,8 @@
   color: var(--warn);
 }
 
-/* TEST CONNECTION：设计稿为 accent 描边 + accent 文字的块级幽灵按钮（高 31）；
-   与上方凭证字段的间距在凭证输入框上（marginBottom 4），此处不再叠加 */
+
+
 .testButton {
   margin-top: 0;
   height: 31px;
@@ -104,7 +104,7 @@
   background: var(--accent-soft);
 }
 
-/* 探测结果：bg-inset 小读数条（S3.1.2 定稿形态），两行各着色 */
+
 .result {
   margin-top: 11px;
   background: var(--bg-inset);

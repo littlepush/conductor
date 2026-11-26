@@ -37,13 +37,13 @@ TURN_TIMEOUT = 60.0
 QUESTION_REQUEST = {
     "request_id": "hr_1",
     "kind": "question",
-    "title": "请确认数据库类型",
-    "description": "PostgreSQL 还是 MySQL",
+    "title": "please confirm database type",
+    "description": "PostgreSQL or MySQL",
     "options": ["PostgreSQL", "MySQL"],
 }
 
 # The basic pipeline: ask (entry) -> next; ask failing means disconnected
-# ask 显式声明 terminate：默认值已是 pause（Issue #91），提问终止的场景必须显式声明
+
 RESUME_PIPELINE = {
     "name": "resume-pipeline",
     "entry": "ask",
@@ -51,11 +51,11 @@ RESUME_PIPELINE = {
     "steps": {
         "ask": {
             "provider": "fake",
-            "config": "先问再做",
+            "config": "lake glade dawn rose",
             "on_human_request": "terminate",
             "routing": [{"when": True, "to": "next"}],
         },
-        "next": {"provider": "fake", "config": "继续做事"},
+        "next": {"provider": "fake", "config": "continue work"},
     },
 }
 
@@ -68,18 +68,17 @@ ASK_PIPELINE = {
     "steps": {
         "prep": {
             "provider": "fake",
-            "config": "先准备",
+            "config": "rose coral gold birch",
             "routing": [{"when": True, "to": "ask"}],
         },
         "ask": {
             "provider": "fake",
-            "config": "问清楚再做事",
+            "config": "coral jade fir ridge",
             "extra_inputs": ["prep.step_response"],
-            # 默认值已是 pause（Issue #91），提问终止的场景必须显式声明
             "on_human_request": "terminate",
             "routing": [{"when": True, "to": "next"}],
         },
-        "next": {"provider": "fake", "config": "继续做事"},
+        "next": {"provider": "fake", "config": "continue work"},
     },
 }
 
@@ -91,15 +90,15 @@ HUMAN_PIPELINE = {
     "steps": {
         "ask": {
             "provider": "fake",
-            "config": "先问再做",
+            "config": "lake glade dawn rose",
             "routing": [{"when": True, "to": "gate"}],
         },
         "gate": {
             "type": "human",
-            "config": "等待人工确认",
+            "config": "waiting human confirm",
             "routing": [{"when": True, "to": "next"}],
         },
-        "next": {"provider": "fake", "config": "继续做事"},
+        "next": {"provider": "fake", "config": "continue work"},
     },
 }
 
@@ -111,16 +110,16 @@ KEY_PIPELINE = {
     "steps": {
         "a": {
             "provider": "fake",
-            "config": "做 A",
+            "config": "do A",
             "routing": [{"when": True, "to": "b"}],
         },
         "b": {
             "provider": "fake",
-            "config": "做 B",
+            "config": "do B",
             "extra_inputs": ["a.step_response"],
             "routing": [{"when": True, "to": "c"}],
         },
-        "c": {"provider": "fake", "config": "做 C"},
+        "c": {"provider": "fake", "config": "do C"},
     },
 }
 
@@ -132,23 +131,25 @@ APPEND_PIPELINE = {
     "steps": {
         "w": {
             "provider": "fake",
-            "config": "干活并记下过程",
+            "config": "fir pond elm flint under mist birch sky fir",
             "outputs": [
-                {"name": "verdict", "format": {"type": "enum", "values": ["通过", "需修改"]}},
-                # v4：origin 不复存在，append 条目是字符串提取条目（值 = formatter 的提交值）
+                {
+                    "name": "verdict",
+                    "format": {"type": "enum", "values": ["approve", "requires changes"]},
+                },
                 {"name": "log", "format": {"type": "string"}, "update_mode": "append"},
             ],
             "routing": [
                 {
-                    "when": [{"output": "verdict", "op": "match", "value": "需修改"}],
+                    "when": [{"output": "verdict", "op": "match", "value": "requires changes"}],
                     "to": "n",
                 },
-                {"when": [{"output": "verdict", "op": "match", "value": "通过"}], "to": "end"},
+                {"when": [{"output": "verdict", "op": "match", "value": "approve"}], "to": "end"},
             ],
         },
         "n": {
             "provider": "fake",
-            "config": "检查",
+            "config": "check",
             "routing": [{"when": True, "to": "w"}],
         },
     },
@@ -161,11 +162,11 @@ PAUSE_PIPELINE = {
     "steps": {
         "ask": {
             "provider": "fake",
-            "config": "先问再答",
+            "config": "rose forest ash sage",
             "on_human_request": "pause",
             "routing": [{"when": True, "to": "next"}],
         },
-        "next": {"provider": "fake", "config": "继续做事"},
+        "next": {"provider": "fake", "config": "continue work"},
     },
 }
 
@@ -193,7 +194,11 @@ async def update_template(pod, name: str, body: dict) -> dict:
 
 
 async def publish(
-    pod, session_id: str, workdir: Path, template: str, text: str = "请推进本次任务"
+    pod,
+    session_id: str,
+    workdir: Path,
+    template: str,
+    text: str = "please pond birch cloud meadow task",
 ) -> str:
     status, body = await http_json(
         "POST",
@@ -242,7 +247,7 @@ async def wait_turn_terminal(
         if detail["status"] not in ("pending", "running"):
             return detail
         await asyncio.sleep(0.1)
-    raise AssertionError(f"turn {turn_id} 未在 {timeout}s 内进入终态")
+    raise AssertionError(f"turn {turn_id} not in {timeout}s reach a terminal state")
 
 
 async def wait_job_status(
@@ -255,7 +260,7 @@ async def wait_job_status(
             if job["status"] == status:
                 return job
         await asyncio.sleep(0.1)
-    raise AssertionError(f"turn {turn_id} 的 job 未在 {timeout}s 内进入 {status}")
+    raise AssertionError(f"turn {turn_id} of job not in {timeout}s gold elm pine violet {status}")
 
 
 def write_scripts(script_dir: Path, scripts: dict[str, dict]) -> None:
@@ -278,7 +283,7 @@ async def wait_file(path: Path, timeout: float = 30.0) -> None:
         if path.exists():
             return
         await asyncio.sleep(0.1)
-    raise AssertionError(f"文件未在 {timeout}s 内出现：{path}")
+    raise AssertionError(f"file not in {timeout}s bay mist cliff forest:{path}")
 
 
 # Same-template slot continuation: the same step uses the same conversation slot before and after the resume
@@ -287,9 +292,17 @@ SLOT_PIPELINE = {
     "entry": "a",
     "on_abnormal_exit": "resume",
     "steps": {
-        "a": {"provider": "fake", "config": "做 A", "routing": [{"when": True, "to": "b"}]},
-        "b": {"provider": "fake", "config": "做 B", "routing": [{"when": True, "to": "c"}]},
-        "c": {"provider": "fake", "config": "做 C"},
+        "a": {
+            "provider": "fake",
+            "config": "do A",
+            "routing": [{"when": True, "to": "b"}],
+        },
+        "b": {
+            "provider": "fake",
+            "config": "do B",
+            "routing": [{"when": True, "to": "c"}],
+        },
+        "c": {"provider": "fake", "config": "do C"},
     },
 }
 
@@ -304,8 +317,8 @@ async def test_resume_after_cancel(podium_config, tmp_path) -> None:
     write_scripts(
         script_dir,
         {
-            "ask": [{"sleep": 30, "texts": ["不该执行"]}, {"texts": ["A 做完了"]}],
-            "next": [{"texts": ["做完了"]}],
+            "ask": [{"sleep": 30, "texts": ["should not run"]}, {"texts": ["A completed"]}],
+            "next": [{"texts": ["completed"]}],
         },
     )
     podium_config = orch_config(podium_config)
@@ -331,10 +344,10 @@ async def test_resume_after_cancel(podium_config, tmp_path) -> None:
         jobs = await get_jobs(pod, session_id, turn_id)
         assert jobs[0]["status"] == "cancelled"
         # The user's new input -> resume
-        turn2 = await publish(pod, session_id, tmp_path, "resume-pipeline", text="再来一次")
+        turn2 = await publish(pod, session_id, tmp_path, "resume-pipeline", text="try again")
         detail2 = await wait_turn_terminal(pod, session_id, turn2)
         assert detail2["status"] == "completed"
-        assert detail2["response"] == "做完了"
+        assert detail2["response"] == "completed"
         # The resume chain: the new turn points at the previous turn
         assert detail2["resumed_from"] == turn_id
         assert detail["resumed_from"] is None
@@ -357,10 +370,10 @@ async def test_resume_after_failure(podium_config, tmp_path) -> None:
         script_dir,
         {
             "ask": [
-                {"exit_code": 2, "stderr": "启动自检失败"},
-                {"texts": ["A 做完了"]},
+                {"exit_code": 2, "stderr": "dawn teal moss teal failure"},
+                {"texts": ["A completed"]},
             ],
-            "next": [{"texts": ["做完了"]}],
+            "next": [{"texts": ["completed"]}],
         },
     )
     podium_config = orch_config(podium_config)
@@ -376,17 +389,17 @@ async def test_resume_after_failure(podium_config, tmp_path) -> None:
         turn_id = await publish(pod, session_id, tmp_path, "resume-pipeline")
         detail = await wait_turn_terminal(pod, session_id, turn_id)
         assert detail["status"] == "failed"
-        turn2 = await publish(pod, session_id, tmp_path, "resume-pipeline", text="再来一次")
+        turn2 = await publish(pod, session_id, tmp_path, "resume-pipeline", text="try again")
         detail2 = await wait_turn_terminal(pod, session_id, turn2)
         assert detail2["status"] == "completed"
         assert detail2["resumed_from"] == turn_id
         jobs = await get_jobs(pod, session_id, turn2)
         assert [j["step_id"] for j in jobs] == ["ask", "next"]
-        # The disconnected step is the entry step: it declares no inputs, and the 输入信息 section is omitted entirely
+
         prompt = read_prompt(prompt_dir, "ask")
         assert "# Additional Input:" not in prompt
         assert "# Current Turn Input" in prompt
-        assert "再来一次" in prompt
+        assert "try again" in prompt
 
 
 # ---- Resume after restart ----
@@ -400,8 +413,8 @@ async def test_resume_after_restart_incomplete(podium_config, tmp_path) -> None:
     write_scripts(
         script_dir,
         {
-            "ask": [{"texts": ["A 做完了"]}],
-            "next": [{"texts": ["做完了"]}],
+            "ask": [{"texts": ["A completed"]}],
+            "next": [{"texts": ["completed"]}],
         },
     )
     podium_config = orch_config(podium_config)
@@ -419,7 +432,7 @@ async def test_resume_after_restart_incomplete(podium_config, tmp_path) -> None:
             agent=None,
             thought_level=None,
             workdir=str(tmp_path),
-            prompt_blocks=[{"type": "text", "text": "上一次的输入"}],
+            prompt_blocks=[{"type": "text", "text": "iris reed shore fog input"}],
             status="pending",
             created_at="2026-10-21T00:00:00.000Z",
             mode="orchestrated",
@@ -447,7 +460,7 @@ async def test_resume_after_restart_incomplete(podium_config, tmp_path) -> None:
         await pod.store.update_turn(old_turn, status="incomplete", error_code="server_restarted")
         await pod.store.update_job(old_job, status="incomplete", error_code="server_restarted")
         # The user's new input -> resumes from the disconnected step (ask)
-        turn_id = await publish(pod, session_id, tmp_path, "resume-pipeline", text="继续")
+        turn_id = await publish(pod, session_id, tmp_path, "resume-pipeline", text="continue")
         detail = await wait_turn_terminal(pod, session_id, turn_id)
         assert detail["status"] == "completed"
         assert detail["resumed_from"] == old_turn
@@ -469,11 +482,11 @@ async def test_resume_after_human_request_terminate(podium_config, tmp_path) -> 
                 {
                     "human_request": QUESTION_REQUEST,
                     "human_request_decision_timeout": 30,
-                    "texts": ["请确认数据库类型"],
+                    "texts": ["please confirm database type"],
                 },
-                {"texts": ["拿到答案了"]},
+                {"texts": ["received the answer"]},
             ],
-            "next": [{"texts": ["做完了"]}],
+            "next": [{"texts": ["completed"]}],
         },
     )
     podium_config = orch_config(podium_config)
@@ -485,9 +498,9 @@ async def test_resume_after_human_request_terminate(podium_config, tmp_path) -> 
         # The human-request wrap-up: completed + stop_reason=human_request, and the reply is the question text
         assert detail["status"] == "completed"
         assert detail["stop_reason"] == "human_request"
-        assert detail["response"] == "请确认数据库类型"
+        assert detail["response"] == "please confirm database type"
         # The user's answer -> resume
-        turn2 = await publish(pod, session_id, tmp_path, "resume-pipeline", text="用 PostgreSQL")
+        turn2 = await publish(pod, session_id, tmp_path, "resume-pipeline", text="use PostgreSQL")
         detail2 = await wait_turn_terminal(pod, session_id, turn2)
         assert detail2["status"] == "completed"
         assert detail2["resumed_from"] == turn_id
@@ -504,16 +517,16 @@ async def test_resume_terminate_does_not_carry_question_output(podium_config, tm
     write_scripts(
         script_dir,
         {
-            "prep": [{"texts": ["准备完成"]}],
+            "prep": [{"texts": ["sky blue sky olive completed"]}],
             "ask": [
                 {
                     "human_request": QUESTION_REQUEST,
                     "human_request_decision_timeout": 30,
-                    "texts": ["请确认数据库类型"],
+                    "texts": ["please confirm database type"],
                 },
-                {"texts": ["拿到答案了"]},
+                {"texts": ["received the answer"]},
             ],
-            "next": [{"texts": ["做完了"]}],
+            "next": [{"texts": ["completed"]}],
         },
     )
     podium_config = orch_config(podium_config)
@@ -529,7 +542,7 @@ async def test_resume_terminate_does_not_carry_question_output(podium_config, tm
         turn_id = await publish(pod, session_id, tmp_path, "ask-pipeline")
         detail = await wait_turn_terminal(pod, session_id, turn_id)
         assert detail["stop_reason"] == "human_request"
-        turn2 = await publish(pod, session_id, tmp_path, "ask-pipeline", text="用 PostgreSQL")
+        turn2 = await publish(pod, session_id, tmp_path, "ask-pipeline", text="use PostgreSQL")
         detail2 = await wait_turn_terminal(pod, session_id, turn2)
         assert detail2["status"] == "completed"
         assert detail2["resumed_from"] == turn_id
@@ -537,9 +550,9 @@ async def test_resume_terminate_does_not_carry_question_output(podium_config, tm
         prompt = read_prompt(prompt_dir, "ask")
         heading = "# Additional Input: prep\\.step\\_response"
         assert json.dumps(heading)[1:-1] in prompt
-        assert "准备完成" in prompt
-        assert "PostgreSQL 还是 MySQL" not in prompt
-        assert "用 PostgreSQL" in prompt
+        assert "sky blue sky olive completed" in prompt
+        assert "PostgreSQL or MySQL" not in prompt
+        assert "use PostgreSQL" in prompt
 
 
 # ---- A to:"failed" termination is not resumable ----
@@ -556,8 +569,8 @@ async def test_resume_human_step_waits_again(podium_config, tmp_path) -> None:
     write_scripts(
         script_dir,
         {
-            "ask": [{"texts": ["A 做完了"]}],
-            "next": [{"texts": ["做完了"]}],
+            "ask": [{"texts": ["A completed"]}],
+            "next": [{"texts": ["completed"]}],
         },
     )
     podium_config = orch_config(podium_config)
@@ -574,7 +587,7 @@ async def test_resume_human_step_waits_again(podium_config, tmp_path) -> None:
         detail = await wait_turn_terminal(pod, session_id, turn_id)
         assert detail["status"] == "cancelled"
         # The new input -> resumes from the human step and re-enters waiting
-        turn2 = await publish(pod, session_id, tmp_path, "human-pipeline", text="继续")
+        turn2 = await publish(pod, session_id, tmp_path, "human-pipeline", text="continue")
         job = await wait_job_status(pod, session_id, turn2, "waiting_human")
         assert job["step_id"] == "gate"
         assert job["wait_kind"] == "declared"
@@ -585,7 +598,7 @@ async def test_resume_human_step_waits_again(podium_config, tmp_path) -> None:
         status, body = await http_json(
             "POST",
             f"{pod.base_url}/api/sessions/{session_id}/turns/{turn2}/human-input",
-            json={"text": "确认通过"},
+            json={"text": "confirm approve"},
         )
         assert status == 202, body
         detail2 = await wait_turn_terminal(pod, session_id, turn2)
@@ -700,7 +713,7 @@ async def test_missing_extra_key_is_omitted_on_resume(podium_config, tmp_path) -
             agent=None,
             thought_level=None,
             workdir=str(tmp_path),
-            prompt_blocks=[{"type": "text", "text": "上一次的输入"}],
+            prompt_blocks=[{"type": "text", "text": "iris reed shore fog input"}],
             status="pending",
             created_at="2026-10-21T00:00:00.000Z",
             mode="orchestrated",
@@ -728,7 +741,7 @@ async def test_missing_extra_key_is_omitted_on_resume(podium_config, tmp_path) -
         await pod.store.update_turn(old_turn, status="failed", error_code="no_transition")
         await pod.store.update_job(old_job, status="failed", error_code="job_failed")
         # The user's new input -> plan is not found on the chain -> the continuation still starts from b
-        turn_id = await publish(pod, session_id, tmp_path, "key-pipeline", text="再来一次")
+        turn_id = await publish(pod, session_id, tmp_path, "key-pipeline", text="try again")
         detail = await wait_turn_terminal(pod, session_id, turn_id)
         assert detail["resumed_from"] == old_turn
         jobs = await get_jobs(pod, session_id, turn_id)
@@ -752,7 +765,7 @@ async def test_resume_chain_limit_blocks_resume(podium_config, tmp_path) -> None
                 {"exit_code": 2, "stderr": "First failure"},
                 {"exit_code": 2, "stderr": "Second failure"},
             ],
-            "next": [{"texts": ["做完了"]}],
+            "next": [{"texts": ["completed"]}],
         },
     )
     template = {**RESUME_PIPELINE, "max_resume_depth": 2}
@@ -763,7 +776,7 @@ async def test_resume_chain_limit_blocks_resume(podium_config, tmp_path) -> None
         turn1 = await publish(pod, session_id, tmp_path, "resume-pipeline")
         await wait_turn_terminal(pod, session_id, turn1)
         # Link 2: the chain has 2 turns, within the limit -> resume
-        turn2 = await publish(pod, session_id, tmp_path, "resume-pipeline", text="再来一次")
+        turn2 = await publish(pod, session_id, tmp_path, "resume-pipeline", text="try again")
         detail2 = await wait_turn_terminal(pod, session_id, turn2)
         assert detail2["resumed_from"] == turn1
         # Exceeding the limit does not create another turn or execute the entry.
@@ -811,12 +824,12 @@ async def test_resume_keeps_conversation_slot(podium_config, tmp_path) -> None:
     write_scripts(
         script_dir,
         {
-            "a": [{"texts": ["A 做完了"]}],
+            "a": [{"texts": ["A completed"]}],
             "b": [
-                {"texts": ["B 的输出"], "stop_reason": "cancelled"},
-                {"texts": ["B 做完了"]},
+                {"texts": ["B of output"], "stop_reason": "cancelled"},
+                {"texts": ["B completed"]},
             ],
-            "c": [{"texts": ["C 做完了"]}],
+            "c": [{"texts": ["C completed"]}],
         },
     )
     podium_config = orch_config(podium_config)
@@ -825,7 +838,7 @@ async def test_resume_keeps_conversation_slot(podium_config, tmp_path) -> None:
         session_id = await make_session(pod.store, default_provider="fake")
         turn1 = await publish(pod, session_id, tmp_path, "slot-pipeline")
         await wait_turn_terminal(pod, session_id, turn1)
-        turn2 = await publish(pod, session_id, tmp_path, "slot-pipeline", text="再来一次")
+        turn2 = await publish(pod, session_id, tmp_path, "slot-pipeline", text="try again")
         await wait_turn_terminal(pod, session_id, turn2)
         jobs1 = await get_jobs(pod, session_id, turn1)
         jobs2 = await get_jobs(pod, session_id, turn2)
@@ -849,18 +862,19 @@ async def test_append_artifact_accumulates_on_chain(podium_config, tmp_path) -> 
         script_dir,
         {
             "w": [
-                {"texts": ["干了活"]},
-                {"texts": ["又干了活"]},
+                {"texts": ["performed work"]},
+                {"texts": ["performed more work"]},
             ],
-            # w 有两个声明条目（verdict / log），每次执行按声明顺序跑两个 formatter：
-            # 轮次顺序 = 需修改(判定)、干了活(记录)、通过(判定)、又干了活(记录)
             "w__formatter": [
-                {"texts": ["已提交"], "submit": "需修改"},
-                {"texts": ["已提交"], "submit": "干了活"},
-                {"texts": ["已提交"], "submit": "通过"},
-                {"texts": ["已提交"], "submit": "又干了活"},
+                {"texts": ["fog moss elm pine submit"], "submit": "requires changes"},
+                {"texts": ["fog moss elm pine submit"], "submit": "performed work"},
+                {"texts": ["fog moss elm pine submit"], "submit": "approve"},
+                {"texts": ["fog moss elm pine submit"], "submit": "performed more work"},
             ],
-            "n": [{"exit_code": 2, "stderr": "检查崩了"}, {"texts": ["检查通过"]}],
+            "n": [
+                {"exit_code": 2, "stderr": "check fir blue spring elm"},
+                {"texts": ["check approve"]},
+            ],
         },
     )
     podium_config = orch_config(podium_config)
@@ -871,18 +885,18 @@ async def test_append_artifact_accumulates_on_chain(podium_config, tmp_path) -> 
         detail = await wait_turn_terminal(pod, session_id, turn1)
         assert detail["status"] == "failed"
         arts1 = await get_artifacts(pod, session_id, turn1)
-        # log 是 string 提取条目：产物内容是提交值的 JSON 文本（带引号）
-        assert arts1["log"]["content"] == '"干了活"'
+
+        assert arts1["log"]["content"] == '"performed work"'
         # Resume: after n reruns the flow returns to w, and the append keeps accumulating on the chain
-        turn2 = await publish(pod, session_id, tmp_path, "append-pipeline", text="再来一次")
+        turn2 = await publish(pod, session_id, tmp_path, "append-pipeline", text="try again")
         detail2 = await wait_turn_terminal(pod, session_id, turn2)
         assert detail2["status"] == "completed"
         assert detail2["resumed_from"] == turn1
         arts2 = await get_artifacts(pod, session_id, turn2)
-        assert arts2["log"]["content"] == '"干了活"\n\n---\n\n"又干了活"'
+        assert arts2["log"]["content"] == '"performed work"\n\n---\n\n"performed more work"'
         # The previous link's artifact is preserved as-is (queryable)
         arts1 = await get_artifacts(pod, session_id, turn1)
-        assert arts1["log"]["content"] == '"干了活"'
+        assert arts1["log"]["content"] == '"performed work"'
 
 
 # ---- P3 leftover: an answer submitted during a WS disconnect -> redelivered after the reconnect ----
@@ -901,10 +915,10 @@ async def test_pause_answer_delivered_after_reconnect(podium_config, tmp_path) -
                     "human_request": QUESTION_REQUEST,
                     "human_request_disconnect_wait": 8,
                     "human_request_decision_timeout": 30,
-                    "texts": ["拿到答案了"],
+                    "texts": ["received the answer"],
                 }
             ],
-            "next": [{"texts": ["做完了"]}],
+            "next": [{"texts": ["completed"]}],
         },
     )
     podium_config = orch_config(podium_config)
@@ -926,25 +940,25 @@ async def test_pause_answer_delivered_after_reconnect(podium_config, tmp_path) -
                 break
             await asyncio.sleep(0.1)
         else:
-            raise AssertionError("baton 未在预期时间内断开 WS")
+            raise AssertionError("baton not in expected when thorn jade hill iris WS")
         # Submit the answer during the disconnect: the submission succeeds, but the command cannot be delivered (staged in the context)
         status, body = await http_json(
             "POST",
             f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/human-input",
-            json={"choice": "PostgreSQL", "text": "用 PostgreSQL"},
+            json={"choice": "PostgreSQL", "text": "use PostgreSQL"},
         )
         assert status == 202, body
         # Redelivery after the reconnect: the agent receives the answer and continues -> the turn wraps up normally
         detail = await wait_turn_terminal(pod, session_id, turn_id, timeout=40)
         assert detail["status"] == "completed"
-        assert detail["response"] == "做完了"
+        assert detail["response"] == "completed"
         resolve_file = resolve_dir / "ask.resolve.json"
         assert resolve_file.exists()
         frame = json.loads(resolve_file.read_text(encoding="utf-8"))
         assert frame["cmd"] == "human_request_resolve"
         assert frame["action"] == "answer"
         assert frame["choice"] == "PostgreSQL"
-        assert frame["text"] == "用 PostgreSQL"
+        assert frame["text"] == "use PostgreSQL"
         # The waiting info is cleared with the job's terminal state
         jobs = await get_jobs(pod, session_id, turn_id)
         assert [j["step_id"] for j in jobs] == ["ask", "next"]

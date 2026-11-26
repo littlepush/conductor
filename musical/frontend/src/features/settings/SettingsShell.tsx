@@ -16,15 +16,15 @@ import styles from "./SettingsShell.module.css";
 // STORAGE / STATISTICS / EXTENSIONS / DEBUG / ABOUT; an icon per item since
 // walkthrough batch G13, STATISTICS added in G18, DEBUG added before ABOUT
 // for work item #271),
-// 顶栏 = Logo（Mark17 + CONDUCTOR + 当前服务器 podium 版本）+ 面包屑 + × 回 S2。
-// 例外：S3.3 编排画布子路由全幅呈现（画布自带顶栏与 Inspector，见组件内注释）。
 
-// 关闭设置时回到进入前的路由（Issue #59：之前写死跳 "/"，从会话页进设置
-// 再关闭会落到空白草稿页，看起来像会话被清空）。
-// 回跳路径的记录在 features/settings/returnPath.ts（记录入口是 AppShell 的
-// 路由位置副作用；react-router 的 hash history 底层用 pushState，应用内导航
-// 不触发 hashchange，旧版挂 hashchange 监听拿到的永远是页面加载时的旧值）。
-// 关闭设置时跳回该路径，没有记录（比如应用直接打开在设置页）才落到 "/"。
+
+
+
+
+
+
+
+
 
 const NAV_ITEMS = [
   { key: "appearance", label: "APPEARANCE", icon: "palette" },
@@ -38,7 +38,7 @@ const NAV_ITEMS = [
   { key: "about", label: "ABOUT", icon: "info" },
 ] as const;
 
-/** 每个 fixture 数据都带 health 固定值（顶栏版本号 / chips 状态点共用）。 */
+
 interface FixtureDataWithHealth {
   health: Record<string, import("./hooks").FixtureHealth>;
 }
@@ -48,11 +48,11 @@ export function SettingsShell() {
   const location = useLocation();
   const servers = useServersStore((s) => s.servers);
   const activeServer = useServersStore(selectActiveServer);
-  // S3.3 编排画布（templates/:name）全幅呈现：画布自带顶栏（← back / 模板名 /
-  // + ADD STEP / SAVE）与右侧 Inspector，不套设置中心的外壳（左导航 + 面包屑）。
+
+
   const canvasMatch = useMatch("/settings/templates/:name");
 
-  // fixture 加载期间整壳不渲染：避免顶栏版本号从占位闪成定稿值，保证截图确定性
+
   const fx = useFixture<FixtureDataWithHealth>();
   if (fx.kind === "loading") {
     return null;

@@ -528,8 +528,7 @@ CREATE TABLE IF NOT EXISTS last_selected (
 # complete (the provider original values are copied as-is; the new turns columns
 # take the default values single / NULL, and the conversation of existing
 
-# v15 -> v16 重建 jobs 表的语句（DROP COLUMN 的兼容写法：SQLite < 3.35 没有原生 DROP COLUMN）。
-# 新表与完整 schema 的 jobs 表一致（无 output_json 列）；拷贝列显式列出，顺序即新表列序。
+
 _JOBS_V16_NEW_SQL = """
 CREATE TABLE jobs_v16 (
     job_id              TEXT PRIMARY KEY,
@@ -575,7 +574,7 @@ INSERT INTO jobs_v16 SELECT
 FROM jobs
 """
 
-# v16 -> v17 重建 templates：去掉 version 列（Issue #82，口径见 init_schema 迁移块）。
+
 _TEMPLATES_V17_NEW_SQL = """
 CREATE TABLE templates_v17 (
     name        TEXT PRIMARY KEY,
@@ -803,10 +802,7 @@ class Database:
         """
         self._conn = await aiosqlite.connect(self._path, isolation_level=None)
         await self._conn.execute("PRAGMA journal_mode = WAL")
-        # synchronous=NORMAL 是 WAL 的推荐搭配：提交只追加 WAL 不逐次 fsync
-        # （checkpoint 时才 fsync）。进程崩溃不丢已确认的提交；掉电/系统崩溃最多
-        # 丢最近一小段提交——对事件通道无害：baton 在连接断开后整体重发暂存事件，
-        # podium 按 event_id 去重补齐（协议 v1 §2.11 的可靠性模型）。
+
         await self._conn.execute("PRAGMA synchronous = NORMAL")
         # Enforce declared foreign keys (schema v23: job_execution_records.job_id
         # -> jobs.job_id). SQLite keeps them off by default on every connection;
@@ -886,13 +882,6 @@ class Database:
             # (idempotent).
             await self._add_column_if_missing("tool_calls", "subagent", "TEXT")
         if version is not None and version < 9:
-            # v8 -> v9: 事件成为唯一原子记录（2026-11-03 用户决策：session -> turn ->
-            # step -> event_list 一路嵌套）。
-            # 1) events.step_id：事件的所属 step（写事件时按 job 推导；NULL = turn 级
-            #    事件，如 podium 生成的 user_input / final_response）。旧数据按 job
-            #    归属一次性回填。
-            # 2) 删除 tool_calls 表：它是事件流的重复投影，唯一读取方（聚合 REST 端
-            #    点）已随本次变更移除，前端工具调用全部来自事件重放。
             await self._add_column_if_missing("events", "step_id", "TEXT")
             await conn.execute(
                 "UPDATE events SET step_id ="
@@ -901,52 +890,23 @@ class Database:
             )
             await conn.execute("DROP TABLE IF EXISTS tool_calls")
         if version is not None and version < 10:
-            # v9 -> v10: 统计归档表（2026-11-03 用户口径：删除会话不回收已产生的
-            # 用量统计）。纯新表、不动存量数据：建表语句已在上面的完整 schema 里
-            # （IF NOT EXISTS，重复执行无害），无需额外迁移语句。
             pass
         if version is not None and version < 11:
-            # v10 -> v11: opened_sessions 表（2026-11-04 用户口径：侧栏已打开会话
-            # 清单跟服务端走，任何浏览器连到本 podium 看到同一份清单）。纯新表、
-            # 不动存量数据：建表语句已在上面的完整 schema 里（IF NOT EXISTS，
-            # 重复执行无害），无需额外迁移语句。
             pass
         if version is not None and version < 12:
-            # v11 -> v12: sessions.title_source（标题来源标记，provider 会话标题
-            # 动态更新用）：'derived'（创建时按首条 prompt 截断派生）/ 'user'
-            # （手动改名）/ 'provider'（agent 侧标题更新）。带默认值加列，存量
-            # 行一律视为 'derived'——迁移前手动改过名的旧会话可能被一次迟到的
-            # provider 标题覆盖，属一次性可接受边界（再改一次名即受保护）。
-            # 加列前先查存在性：中途失败留下的半成品列下次启动跳过（幂等）。
             await self._add_column_if_missing(
                 "sessions", "title_source", "TEXT NOT NULL DEFAULT 'derived'"
             )
         if version is not None and version < 13:
-            # v12 -> v13: 扩展配置统一管理的六张新表（mcp_servers /
             # agents_md_sections / skills / custom_agents / provision_ledger /
-            # sync_runs）。纯新表、不动存量数据：建表语句已在上面的完整 schema
-            # 里（IF NOT EXISTS，重复执行无害），无需额外迁移语句。
+
             pass
         if version is not None and version < 14:
-            # v13 -> v14: 自定义 agent 功能整体移除（GitLab Issue #65：三家
-            # provider 只有 opencode 支持，产品口径是不做单独定制）。删表 +
-            # 清掉 ledger 里 kind='agents' 的记账行。注意：已分发到
-            # ~/.config/opencode/agents/ 的文件不在本次清理范围（功能只在线
-            # 上存在了一天，且账本行删除后同步不再感知该维度）。
             await conn.execute("DROP TABLE IF EXISTS custom_agents")
             await conn.execute("DELETE FROM provision_ledger WHERE kind = 'agents'")
         if version is not None and version < 15:
-            # v14 -> v15: last_selected 表（2026-11-07 用户口径：新建会话的
-            # 五个选择框自动恢复成上次创建会话时选用的值）。纯新表、不动存量
-            # 数据：建表语句已在上面的完整 schema 里（IF NOT EXISTS，重复执行
-            # 无害），无需额外迁移语句。
             pass
         if version is not None and version < 16:
-            # v15 -> v16: outputs 统一数据模型——转移条件的取值来源从 jobs.output_json
-            # 改为产物表条目值，列删除。DROP COLUMN 需要 SQLite 3.35+，CI 容器的
-            # SQLite 更旧，所以走重建表（新表无该列 → 拷贝 → 删旧表 → 改名 → 补索引）。
-            # 列存在性先查再迁：用当前 schema 伪造的旧版本测试库（_make_vN_db）已经没有这一列。
-            # 旧数据的契约值随旧模板一起作废（用户口径：现有 template 均为测试数据直接删除）。
             async with conn.execute("PRAGMA table_info(jobs)") as cursor:
                 job_columns = [row[1] for row in await cursor.fetchall()]
             if "output_json" in job_columns:
@@ -964,14 +924,6 @@ class Database:
                     await conn.rollback()
                     raise
         if version is not None and version < 17:
-            # v16 -> v17（两项同批迁移）：① 模板数据流升级——步骤间数据统一走命名
-            # 产物 + 按批消费（artifacts 三列 + jobs.inputs_json，可空 / 带缺省加列，
-            # 逐列先查存在性，幂等）；② 删除模板版本号（musical Issue #82：不做版本
-            # 切换 / 历史变更记录，version 没有消费方，编排身份改用模板名 + entry
-            # provider，§4.11.3）——templates 表走重建表（同 v16 口径：CI 容器 SQLite
-            # 不支持 DROP COLUMN）；turns / jobs / queued_tasks 的 template_version
-            # 列保留为废弃占位——新库建表已无此列，旧库的列值不再读写，三张热表
-            # 重建风险大于收益。
             await self._add_column_if_missing(
                 "artifacts", "consume", "TEXT NOT NULL DEFAULT 'always'"
             )
@@ -992,16 +944,8 @@ class Database:
                     await conn.rollback()
                     raise
         if version is not None and version < 18:
-            # v17 -> v18：template_canvas 表新增（模板编辑器的画布形态资源：节点
-            # 位置 / 视口 / 连线连接点与走向偏移，与模板规则体分开存储）。纯新增表，
-            # 不碰既有数据：CREATE TABLE 语句在上面的完整 schema 里（IF NOT EXISTS，
-            # 重复执行无副作用），这里无需额外迁移语句，版本号在函数末尾统一写回。
             pass
         if version is not None and version < 19:
-            # v18 -> v19：custom_skins 表新增（自定义皮肤库跟服务端走，api.md
-            # §4.8，Issue #123）。纯新增表，不碰既有数据：CREATE TABLE 语句在上面的
-            # 完整 schema 里（IF NOT EXISTS，重复执行无副作用），这里无需额外迁移
-            # 语句，版本号在函数末尾统一写回。
             pass
         if version is not None and version < 20:
             # Existing rows get distinct versions before any reader checks them.
@@ -1017,9 +961,6 @@ class Database:
                 "queued_tasks", "auto_choose_enabled", "INTEGER NOT NULL DEFAULT 0"
             )
         if version is not None and version < 22:
-            # v21 -> v22: agent 步骤多 provider 候选的尝试记录两列（attempt_no /
-            # previous_job_id，可空加列，逐列先查存在性，幂等）。旧行与其它 kind 的
-            # 任务行两列为 NULL，读取方按"NULL = 非候选尝试（等价第 1 次）"消费。
             await self._add_column_if_missing("jobs", "attempt_no", "INTEGER")
             await self._add_column_if_missing("jobs", "previous_job_id", "TEXT")
         if version is not None and version < 24:

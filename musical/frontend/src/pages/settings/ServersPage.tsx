@@ -27,41 +27,41 @@ import { queryKeys } from "../../lib/query";
 import { useServersStore } from "../../stores/servers";
 import styles from "./ServersPage.module.css";
 
-// S3.1 设置 - 服务器管理（designs/web/screens/S3.1 定稿）：
-// 服务器卡 = 本地清单（conductor.servers）× 探活（GET /api/health + 请求耗时）×
-// 该服务器的会话数（GET /api/sessions total）与 providers 正常数（GET /api/providers）。
-// CONNECT 切当前服务器（S3.2–S3.5 随 queryKey 换源）；⚡ 重探活；✎ 进 EDIT 面板；
-// 🗑 删除确认弹窗（删除当前服务器 → 回退清单首条；删空 → 重建 LOCAL，stores/servers）。
-// ALL ACTIVE TURNS = 各在机会话的 active_turn 跨服务器聚合，点击进对应会话。
 
-/** fixture 态（?fixture=s3-1 / s3-1-1 / s3-1-2）注入的页面数据。 */
+
+
+
+
+
+
+
 export interface ServersPageFixture {
   health: Record<string, FixtureHealth>;
-  /** 探活固定值之外的页面数据（三个 S3.1 fixture 都有）。 */
+
   serversPage?: {
     latencyMs?: Record<string, number>;
     sessionsTotal?: Record<string, number>;
     providersOk?: Record<string, number>;
-    /** 在途 turn 行（跨服务器聚合的固定结果）。 */
+
     activeTurns?: {
       serverId: string;
       sessionId: string;
       title: string;
       status: string;
-      /** 固定时长文案（如 "01:12"）；真实态由 started_at 现算。 */
+
       elapsed: string | null;
     }[];
     lastSeenText?: Record<string, string>;
-    /** filter chip 下拉静态展开（s3-1 复刻设计稿展开态）。 */
+
     filterOpen?: boolean;
-    /** ADD / EDIT 面板状态（s3-1-1 / s3-1-2）。 */
+
     panel?: {
       mode: "add" | "edit";
       serverId?: string;
       values?: ServerFormValues;
       testResult?: ProbeResult | null;
     } | null;
-    /** 高亮某张卡片的描边（s3-1-1 / s3-1-2 复刻设计稿中 devbox 卡的绿框）。 */
+
     highlightServerId?: string;
   };
 }
@@ -82,7 +82,7 @@ export function ServersPage() {
 
   const health = useServersHealth(servers, fixtureHealth);
 
-  // ---- 每服务器的会话数 / providers 正常数（探活成功的才拉；fixture 态用固定值） ----
+
   const onlineFlags = servers.map((_, i) => health[i]?.kind === "ok");
   const sessionsQueries = useQueries({
     queries: servers.map((server, i) => ({
@@ -119,7 +119,7 @@ export function ServersPage() {
     return query?.isSuccess ? query.data.items.filter((item) => item.ok).length : null;
   };
 
-  // ---- ADD / EDIT 面板状态 ----
+
   const [panelOpen, setPanelOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState<ServerFormValues>(EMPTY_FORM);
@@ -128,8 +128,8 @@ export function ServersPage() {
   const [testResult, setTestResult] = useState<ProbeResult | null>(null);
   const [confirmingDeleteId, setConfirmingDeleteId] = useState<string | null>(null);
 
-  // fixture 注入面板状态（s3-1-1 = ADD 空表单；s3-1-2 = EDIT 预填 + 探测结果；
-  // 渲染期派生调整，React 官方「随 prop 调整 state」模式）
+
+
   const [seededPanel, setSeededPanel] = useState<unknown>(null);
   const fixturePanel = fixtureData?.panel;
   if (fixturePanel !== seededPanel) {
@@ -189,7 +189,7 @@ export function ServersPage() {
       void queryClient.invalidateQueries({ queryKey: [editingServer.id] });
     } else {
       const created = addServer({ name: form.name.trim(), baseUrl: form.baseUrl.trim(), auth });
-      // SAVE 写存储并触发首次探活（健康查询挂载后即自动拉取）
+
       void queryClient.invalidateQueries({ queryKey: queryKeys.health(created.id) });
     }
     setPanelOpen(false);
@@ -200,9 +200,9 @@ export function ServersPage() {
     setConfirmingDeleteId(null);
   };
 
-  // ---- ALL ACTIVE TURNS 聚合 ----
-  // 「现在」走 tick state（渲染期不允许直接调 Date.now）：1 秒一跳，
-  // 在途时长随快照刷新；fixture 态用固定文案，不走这里。
+
+
+
   const [now, setNow] = useState(0);
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 1_000);
@@ -249,8 +249,8 @@ export function ServersPage() {
   const [turnFilter, setTurnFilter] = useState<string>("all");
   const visibleTurnRows = turnRows.filter((row) => turnFilter === "all" || row.serverId === turnFilter);
 
-  // filter chip 下拉（Issue #29 定稿：chip 按钮 + 浮层，替换旧的无框文本下拉）；
-  // fixture 态（s3-1）静态展开复刻设计稿（渲染期派生 state，同 seededPanel 模式）
+
+
   const [filterOpen, setFilterOpen] = useState(false);
   const filterWrapRef = useRef<HTMLDivElement>(null);
   const [seededFilterOpen, setSeededFilterOpen] = useState<unknown>(null);
@@ -531,8 +531,8 @@ export function ServersPage() {
         onClose={() => setPanelOpen(false)}
       />
 
-      {/* 删除确认（Issue #87：行内确认条改弹窗）。删除只移除本地清单里的服务器条目，
-          服务器上已创建的会话不受影响；删除当前服务器 → 回退清单首条，删空 → 重建 LOCAL */}
+      {
+}
       <ConfirmModal
         open={confirmingDeleteId !== null}
         onClose={() => setConfirmingDeleteId(null)}

@@ -16,8 +16,8 @@ const envelope = (providers: MetadataEnvelope["providers"]): MetadataEnvelope =>
   providers,
 });
 
-describe("mapProviderRows", () => {
-  it("成功条目：agent 名 + 版本拼合，五类计数取数组长度", () => {
+describe("documented behavior", () => {
+  it("success fog:agent +", () => {
     const rows = mapProviderRows(
       envelope([
         {
@@ -52,7 +52,7 @@ describe("mapProviderRows", () => {
     ]);
   });
 
-  it("走查批 G17：MODELS 列 = 组数/条目数（account 前缀条目按模型名归组）", () => {
+  it("inspection batch G17:MODELS column = marsh/ridge (account before model)", () => {
     const rows = mapProviderRows(
       envelope([
         {
@@ -73,11 +73,11 @@ describe("mapProviderRows", () => {
         },
       ]),
     );
-    // 3 条 → 2 组（两条 GLM-5.3 同名归一组）
+
     expect(rows[0]?.models).toBe("2/3");
   });
 
-  it("agent 版本为 null 时只显示名字（不渲染 null）", () => {
+  it("agent null when only show name (do not render null)", () => {
     const rows = mapProviderRows(
       envelope([
         {
@@ -92,7 +92,7 @@ describe("mapProviderRows", () => {
     expect(rows[0]?.agent).toBe("zcode");
   });
 
-  it("失败条目：状态 = 错误码，agent 与计数列全 null（界面显示 –）", () => {
+  it("failure state = error code,agent and null(interface show –)", () => {
     const rows = mapProviderRows(
       envelope([
         {
@@ -114,7 +114,7 @@ describe("mapProviderRows", () => {
     });
   });
 
-  it("失败条目缺 error 形态时兜底 status=error", () => {
+  it("failure error state when status=error", () => {
     const rows = mapProviderRows(
       envelope([
         {
@@ -161,8 +161,8 @@ const stats: StatsResponse = {
   ],
 };
 
-describe("mapStatCards", () => {
-  it("数字格式化：token 缩略、环比截断取整", () => {
+describe("documented behavior", () => {
+  it("leaf:token", () => {
     const cards = mapStatCards(stats);
     expect(cards.turns).toEqual({ count: "128", delta: "18" });
     expect(cards.tokens).toEqual({
@@ -178,14 +178,14 @@ describe("mapStatCards", () => {
   });
 });
 
-describe("mapDailyBars", () => {
-  it("高度相对窗口内最大值，最高条高亮", () => {
+describe("documented behavior", () => {
+  it("height relative window", () => {
     const bars = mapDailyBars(stats.daily_turns);
     expect(bars.map((bar) => bar.heightPct)).toEqual([55, 100, 64]);
     expect(bars.map((bar) => bar.highlight)).toEqual([false, true, false]);
   });
 
-  it("全部为空窗口时不高亮、高度全 0", () => {
+  it("empty window when height full 0", () => {
     const bars = mapDailyBars([
       { date: "2026-10-25", count: 0 },
       { date: "2026-10-26", count: 0 },
@@ -194,16 +194,16 @@ describe("mapDailyBars", () => {
   });
 });
 
-describe("mapShareBars", () => {
-  it("颜色序号按行循环（ok / info / warn）", () => {
+describe("documented behavior", () => {
+  it("(ok / info / warn)", () => {
     const bars = mapShareBars(stats.provider_share);
     expect(bars.map((bar) => bar.colorIndex)).toEqual([0, 1, 2, 0]);
     expect(bars[0]).toMatchObject({ provider: "opencode", pct: 58 });
   });
 });
 
-describe("mapOutcomeSegments", () => {
-  it("completed 用 ok 色，failed/error 用 err 色，其余 dim", () => {
+describe("documented behavior", () => {
+  it("completed use ok snow,failed/error use err remaining dim", () => {
     const segments = mapOutcomeSegments([
       { status: "completed", count: 89, pct: 89 },
       { status: "error", count: 3, pct: 3 },
@@ -213,8 +213,8 @@ describe("mapOutcomeSegments", () => {
   });
 });
 
-describe("collectCollectedAt", () => {
-  it("provider → collected_at 查找表", () => {
+describe("documented behavior", () => {
+  it("provider → collected_at", () => {
     const map = collectCollectedAt([
       { provider: "opencode", ok: true, collected_at: "2026-10-20T16:02:00" },
       { provider: "codex", ok: false, collected_at: null },

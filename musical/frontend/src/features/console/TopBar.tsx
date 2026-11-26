@@ -12,17 +12,17 @@ import { useTerminalSessionsStore } from "../../stores/terminalSessions";
 import type { ConsoleFixture } from "./consoleFixture";
 import styles from "./TopBar.module.css";
 
-// S2 顶栏（navigation.md「S2 顶栏」）：外壳与 Logo 组与 S3 共用 AppTopBar（U10 改版统一规格），
-// 本组件只装 S2 右侧动作——
-// - 在线徽章：按状态分组计数（如 1 ONLINE, 1 RECONNECTING, 1 OFFLINE，无圆点、
-//   无总数分母），浮层逐服务器显示状态与延迟，行点击进 S3.1
-//   （2026-11-07 断线呈现重设计，Wiki 同名文档 §四-A）；
-// - 调色板：皮肤下拉（terminal / phantom / paper），存 conductor.skin；
-// - >_：全局终端面板开关（terminalSessions store 内存态，不持久化，
-//   刷新默认收起；多实例方案 §4.7）；
-// - ⚙：进 S3 设置中心。
 
-/** 点浮层外部关闭：挂在 popover 容器上的 effect（open 变化时绑定 document 监听）。 */
+
+
+
+
+
+
+
+
+
+
 function useCloseOnOutside(open: boolean, ref: React.RefObject<HTMLDivElement | null>, close: () => void) {
   useEffect(() => {
     if (!open) return;
@@ -47,14 +47,14 @@ const SKIN_LABELS: Record<Skin, string> = {
   slate: "slate",
 };
 
-/** 徽章分组的展示顺序（严重度递增）与状态词；零计数的状态不显示。 */
+
 const BADGE_SEGMENTS: Array<{ kind: ServerStatus["kind"]; label: string }> = [
   { kind: "online", label: "ONLINE" },
   { kind: "reconnecting", label: "RECONNECTING" },
   { kind: "offline", label: "OFFLINE" },
 ];
 
-/** 各分组段的语义色（ok / warn / err，取 design-tokens 状态色）。 */
+
 const SEGMENT_STYLES: Record<ServerStatus["kind"], string> = {
   online: "segOnline",
   reconnecting: "segReconnecting",
@@ -74,9 +74,9 @@ export function TopBar() {
   const fixtureHealth = fx.kind === "on" ? (fx.data.health ?? null) : null;
   const status = useServerStatus(servers, fixtureHealth);
 
-  // 徽章文案按状态分组计数（2026-11-07 二次反馈定稿）：每段「<数量> <STATE>」，
-  // 段间逗号分隔；零计数状态不显示；各段取状态语义色。旧「后缀取最差状态 +
-  // 总数分母」写法在多服务器混合状态下数字与状态词互相矛盾，歧义严重。
+
+
+
   const segments = BADGE_SEGMENTS.map((segment) => ({
     ...segment,
     count: status.filter((item) => item.kind === segment.kind).length,
@@ -85,7 +85,7 @@ export function TopBar() {
   const activeStatus = activeServer
     ? status[servers.findIndex((s) => s.id === activeServer.id)]
     : undefined;
-  // 探活成功（online / reconnecting 都携带 info）才显示版本号
+
   const versionText =
     activeStatus && activeStatus.kind !== "offline" && activeStatus.info
       ? `/ podium v${activeStatus.info.version}`
@@ -95,8 +95,8 @@ export function TopBar() {
   const [skinOpen, setSkinOpen] = useState(false);
   const onlineRef = useRef<HTMLDivElement>(null);
   const skinRef = useRef<HTMLDivElement>(null);
-  // React Compiler 要求手动 memoization 的依赖与推断一致（preserve-manual-
-  // memoization）：setState 恒定，写入依赖数组无行为差异
+
+
   const closeOnline = useCallback(() => setOnlineOpen(false), [setOnlineOpen]);
   const closeSkin = useCallback(() => setSkinOpen(false), [setSkinOpen]);
   useCloseOnOutside(onlineOpen, onlineRef, closeOnline);

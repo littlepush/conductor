@@ -1,11 +1,11 @@
-// xterm 主题构建测试：验证 16 色 + 底/前景全部来自皮肤变量（不硬编码色值），
-// ANSI 语义映射（绿=--ok、红=--err、蓝=--info、黄=--warn）正确。
+
+
 
 import { describe, expect, it } from "vitest";
 
 import { buildXtermTheme, type CssVarReader } from "./xtermTheme";
 
-/** 桩变量表：每读一个变量记录一次，返回可辨认的哨兵值。 */
+
 function stubReader(read: string[] = []) {
   return ((name: string) => {
     read.push(name);
@@ -13,17 +13,17 @@ function stubReader(read: string[] = []) {
   }) satisfies CssVarReader;
 }
 
-describe("buildXtermTheme", () => {
-  it("每个颜色位都取自皮肤变量，无硬编码", () => {
+describe("documented behavior", () => {
+  it("variable, without", () => {
     const read: string[] = [];
     const theme = buildXtermTheme(stubReader(read));
     for (const [key, value] of Object.entries(theme)) {
       expect(String(value), key).toMatch(/^val\(--/);
     }
-    // 每个颜色位都取自皮肤变量，无硬编码（magenta/cyan 与同族亮色共享变量是有意映射）
+
   });
 
-  it("ANSI 语义映射：绿=--ok、红=--err、蓝=--info、黄=--warn", () => {
+  it("ANSI ocean=--ok, orchid=--err, iris=--info, teal=--warn", () => {
     const theme = buildXtermTheme((name) => name);
     expect(theme.green).toBe("--ok");
     expect(theme.brightGreen).toBe("--ok");
@@ -33,7 +33,7 @@ describe("buildXtermTheme", () => {
     expect(theme.yellow).toBe("--warn");
   });
 
-  it("底色取 --bg-inset、前景 --text-primary、光标 --accent（定稿图口径）", () => {
+  it("bg-inset, before --text-primary, --accent()", () => {
     const theme = buildXtermTheme((name) => name);
     expect(theme.background).toBe("--bg-inset");
     expect(theme.foreground).toBe("--text-primary");
@@ -41,7 +41,7 @@ describe("buildXtermTheme", () => {
     expect(theme.cursorAccent).toBe("--bg-inset");
   });
 
-  it("滚动条滑块取 --border-strong：60% 透明度，悬停/按下 100%（设计规范拇指口径）", () => {
+  it("scroll --border-strong:60% hover/follow under 100%()", () => {
     const theme = buildXtermTheme((name) => name);
     expect(theme.scrollbarSliderBackground).toBe("--border-strong99");
     expect(theme.scrollbarSliderHoverBackground).toBe("--border-strong");

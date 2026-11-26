@@ -1,25 +1,4 @@
-"""The repository layer: the only module that touches SQL (design doc §5).
-
-Covers every read and write the account APIs need: users (scrypt salt and
-digest), external identities (exact lookup and first-account creation), web
-sessions and app tokens (digest lookup with fixed expiry, expired rows deleted
-inside the write transaction that mints a new one), device codes (pending ->
-approved -> consumed, consumed rows deleted in the same transaction that
-creates the device and its service), devices and services (one podium per
-device, cascade deletion), and the fixed-window rate counters (count inside
-one transaction, earlier-window rows deleted in the same transaction).
-
-Business rules that span tables (approve transitions, one-time consumption,
-device + service creation) run as one BEGIN IMMEDIATE..COMMIT group on the
-dedicated transaction connection, so a partial state can never be observed.
-This layer does not re-validate shapes; the write-entry handlers own that
-(single validation implementation, repo rule §校验规范).
-
-Usage examples:
-    store = Store(db)
-    row = await store.get_user_by_email("user@example.com")
-    ok = await store.hit_rate_limit("login_ip", digest, window_start, limit)
-"""
+"""Store module."""
 
 from __future__ import annotations
 

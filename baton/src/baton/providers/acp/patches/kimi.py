@@ -1,17 +1,4 @@
-"""kimi code 兼容补丁（kimi 2.1.1 实测，详见 baton/docs/providers.md）。
-
-实测差异与翻译（规则只覆盖已观测形态，只翻译、不发明）：
-- 流式片段帧：pending 帧后约 9~10 帧 tool_call_update（in_progress），无 rawInput，
-  content（嵌套文本）是入参 JSON 的全量累积快照（每帧重复至今为止的全部文本），
-  不是增量 → 整帧丢弃；完整入参随后随带 rawInput 的帧到达，信息不丢；
-- 工具帧 content 是嵌套结构：kimi 把 MCP 内容块多包了一层
-  {"type": "content", "content": {...}}（ACP 规范要求 content 直接是内容块
-  列表；opencode 是扁平的）→ 把内层内容块提出来拼回标准扁平形态；
-- Bash 类工具：title 被 "Running: <命令>" 覆盖，内置映射失去工具名基准，
-  行为判定以 rawInput.command 嗅探为准（sed -n → read_file 这类区分由此保住）；
-  pending 帧暂无 command 时暂判 other 不瞎猜（待命令到达后升级，与 opencode
-  补丁同思路）。
-"""
+"""Kimi module."""
 
 from __future__ import annotations
 
@@ -21,11 +8,7 @@ from baton.providers.acp.toolmap import analyze_command
 
 
 def _is_nested_text_content(content: object) -> bool:
-    """判定 content 是否全部是嵌套文本项（丢帧条件，D4：只丢已观测的累积快照形态）。
-
-    非空列表且每项形如 {"type": "content", "content": {"type": "text", …}}
-    才算；嵌套非文本项（未知形态）不算，宁可保留也不误丢。
-    """
+    """Is nested text content."""
     if not isinstance(content, list) or not content:
         return False
     for item in content:
@@ -38,12 +21,7 @@ def _is_nested_text_content(content: object) -> bool:
 
 
 def _unnest_content(content: object) -> object | None:
-    """把 kimi 的嵌套内容块列表解回标准扁平形态。
-
-    嵌套形态：列表项形如 {"type": "content", "content": {...}}（实测发现 2）。
-    全部项都是嵌套形态时提出来层内容块拼回列表并返回；有任何一项不是该形态
-    （或 content 本身不是列表）返回 None 表示无需改写、原样保留。
-    """
+    """Unnest content."""
     if not isinstance(content, list) or not content:
         return None
     inner_blocks: list[dict] = []
@@ -58,25 +36,17 @@ def _unnest_content(content: object) -> object | None:
 
 
 class KimiPatch:
-    """针对 kimi code CLI ACP 实现差异的兼容补丁。"""
+    """Kimi Patch."""
 
     name = "kimi"
     applies_to = AgentMatcher(agent_name="Kimi Code CLI")
 
     def rewrite_initialize_result(self, raw: dict) -> dict | None:
-        """实测无需改写（能力广播与真实行为一致）。"""
+        """Rewrite initialize result."""
         return None
 
     def rewrite_session_update(self, raw: dict) -> dict | list[dict] | None:
-        """两个翻译：丢弃流式片段帧 / content 解嵌套。
-
-        - 丢弃：tool_call_update + in_progress + 无 rawInput + content 非空
-          且全部是嵌套文本项（实测发现 2/3 的累积快照形态）→ 返回空列表
-          整帧吞掉。完整入参随后随带 rawInput 的帧到达，信息不丢；
-        - 解嵌套：保留的 tool 帧若 content 是嵌套形态 → 把内层内容块提出来
-          拼回标准扁平列表（completed 帧的真实输出因此以标准 {"type":"text"}
-          到达事件流）；无此形态则原样（返回 None）。
-        """
+        """Rewrite session update."""
         if raw.get("sessionUpdate") not in ("tool_call", "tool_call_update"):
             return None
         content = raw.get("content")
@@ -94,22 +64,13 @@ class KimiPatch:
         return {**raw, "content": flattened}
 
     def rewrite_prompt_blocks(self, blocks: list[dict]) -> list[dict] | None:
-        """实测无需改写（text 块直达）。"""
+        """Rewrite prompt blocks."""
         return None
 
     def resolve_tool_action(
         self, name: str, raw_input: object, acp_kind: str | None
     ) -> tuple[str, list[str]] | None:
-        """按命令串判断工具行为（title 已被 "Running: …" 覆盖，无工具名基准）。
-
-        - rawInput 含非空 command → 命令串语义分析（sed -n → read_file、
-          重定向目的地才算写目标等，规则见 toolmap.analyze_command）；
-        - kind=execute 且暂无 command（pending 帧）→ 暂判 other 不瞎猜，
-          待命令到达后升级（normalizer 的 action 非 other 即固定，提前按
-          title="Bash" 判 execute 会锁死精确行为）；
-        - 其余 → None 交回内置通用映射表。
-        targets 返回相对路径，由 normalizer 统一按 workdir 绝对化。
-        """
+        """Resolve tool action."""
         if isinstance(raw_input, dict):
             command = raw_input.get("command")
             if isinstance(command, str) and command.strip():
@@ -119,13 +80,13 @@ class KimiPatch:
         return None
 
     def interpret_meta(self, meta: dict) -> str | None:
-        """私有信号未实测，不翻译。"""
+        """Interpret meta."""
         return None
 
     def child_session_of(self, meta: dict) -> tuple[str, str] | None:
-        """私有信号未实测，不翻译。"""
+        """Child session of."""
         return None
 
     def interpret_background(self, update: dict, tool_memory: dict) -> bool | None:
-        """私有信号未实测，不翻译。"""
+        """Interpret background."""
         return None

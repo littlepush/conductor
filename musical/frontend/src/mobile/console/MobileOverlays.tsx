@@ -98,7 +98,7 @@ export function MobileFileViewer() {
   );
 }
 
-/** 终端面板：web TerminalDock 整体复用（xterm + /ws/terminal，服务器级共享） */
+
 export function MobileTerminalDock() {
   return <TerminalDock />;
 }

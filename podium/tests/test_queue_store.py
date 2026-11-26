@@ -33,7 +33,7 @@ async def test_queued_task_crud_and_fifo(tmp_path: Path) -> None:
     assert await store.get_head_queued_task(session_id) is None
 
     # enqueue three in order (all created_at identical — multiple enqueues in the same millisecond use rowid-stable order)
-    for text in ("任务B", "任务C", "任务D"):
+    for text in ("taskB", "taskC", "taskD"):
         await store.insert_queued_task(
             queue_id=new_queue_id(),
             session_id=session_id,
@@ -43,9 +43,9 @@ async def test_queued_task_crud_and_fifo(tmp_path: Path) -> None:
         )
     rows = await store.list_queued_tasks(session_id)
     assert [row["prompt_json"] for row in rows] == [
-        '[{"type": "text", "text": "任务B"}]',
-        '[{"type": "text", "text": "任务C"}]',
-        '[{"type": "text", "text": "任务D"}]',
+        '[{"type": "text", "text": "taskB"}]',
+        '[{"type": "text", "text": "taskC"}]',
+        '[{"type": "text", "text": "taskD"}]',
     ]
     assert await store.count_queued_tasks(session_id) == 3
 
@@ -108,14 +108,14 @@ async def test_queued_task_fifo_orders_by_created_at_first(tmp_path: Path) -> No
         queue_id="qu_late",
         session_id=session_id,
         workdir="/w",
-        prompt_blocks=[{"type": "text", "text": "晚"}],
+        prompt_blocks=[{"type": "text", "text": "marsh ash willow wind"}],
         created_at="2026-10-25T08:30:13.000Z",
     )
     await store.insert_queued_task(
         queue_id="qu_early",
         session_id=session_id,
         workdir="/w",
-        prompt_blocks=[{"type": "text", "text": "早"}],
+        prompt_blocks=[{"type": "text", "text": "brook vale mist hill"}],
         created_at="2026-10-25T08:30:12.345Z",
     )
     rows = await store.list_queued_tasks(session_id)
@@ -178,14 +178,14 @@ async def test_delete_session_cascade_clears_queued_tasks(tmp_path: Path) -> Non
         queue_id=new_queue_id(),
         session_id=session_id,
         workdir="/w",
-        prompt_blocks=[{"type": "text", "text": "任务"}],
+        prompt_blocks=[{"type": "text", "text": "task"}],
         created_at="t1",
     )
     await store.insert_queued_task(
         queue_id=new_queue_id(),
         session_id=other_id,
         workdir="/w",
-        prompt_blocks=[{"type": "text", "text": "别的会话"}],
+        prompt_blocks=[{"type": "text", "text": "oak field teal grove session"}],
         created_at="t1",
     )
     await store.delete_session_cascade(session_id)
@@ -204,7 +204,7 @@ def test_queued_task_to_api() -> None:
         "thought_level": None,
         "model": "acme/big-one",
         "workdir": "/w",
-        "prompt_json": '[{"type": "text", "text": "再补充一个常见问题章节"}]',
+        "prompt_json": '[{"type": "text", "text": "pond jade rain fir"}]',
         "input_source": "user",
         "template_name": "demo",
         "template_json": "{}",
@@ -221,7 +221,7 @@ def test_queued_task_to_api() -> None:
         "thought_level": None,
         "model": "acme/big-one",
         "workdir": "/w",
-        "prompt": [{"type": "text", "text": "再补充一个常见问题章节"}],
+        "prompt": [{"type": "text", "text": "pond jade rain fir"}],
         "input_source": "user",
         "conductor_template": {"name": "demo"},
         "auto_choose_enabled": True,

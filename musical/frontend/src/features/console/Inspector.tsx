@@ -24,29 +24,29 @@ import { isTerminalStatus, sessionFileRows, type SessionTimeline, type TurnTimel
 import { useTimelineStore, timelineNow } from "./timeline/store";
 import styles from "./Inspector.module.css";
 
-// S2 右栏 inspector（navigation.md「S2 消息区与右侧面板」）：
-// TURN / FILES 页签 + » 收起（页签行高 48，与侧栏头 / 会话头线同一水平面）。
-// 右栏是跨实例共享的单一 DOM（多实例方案 §4.6）：页签 / 内容滚动外置
-// instanceUi store 按当前路由实例分键，切换实例只是换键读写，内容随数据
-// 分键零重建；折叠是全局唯一偏好（ui store 持久化，只有手动切换才改变，
-// ConsoleShell 的 InspectorSlot 按它决定渲染面板还是窄轨）。
-// TURN 页签 = 手风琴（定稿，无计数标题，正序——#1 在顶、最新在底部，与左
-// 侧时间线阅读方向一致）：
-// - 每行一个 turn：#n + input 前 n 字符单行截断 + 状态标识 + 耗时；
-//   收起行 bg-elevated 浮起底 + 圆角 3、序号加粗 text-secondary（Issue #19
-//   强化对比定稿，旧版 bg-inset + dim 序号像全收起 / 禁用）；
-// - 点击 turn 行 = 选中该 turn（左侧行头高亮）+ 展开该 turn（同时只展开一个；
-//   目标处于折叠态时先自动展开再定位）；默认展开最新 turn；
-//   展开块 accent-soft 底 + accent 左边线，块内行头 / 详情统一左缘对齐；
-// - 点击同时经 locateRequests 一次性通道请求左侧定位——由该实例自己的
-//   Timeline 在视口内查询目标元素滚动（turn 顶部对齐 + scroll-margin 8px、
-//   job 居中），替代原 document.querySelector 全局查询（多实例常驻挂载下可能
-//   命中 display:none 隐藏实例，且 block:"nearest" 落点与目标开头对不上）。
-// FILES 页签 = 整个会话的 files 变更汇总（tool_call targets 聚合，不按 turn
-// 归属，api.md §13.4 口径不变：根外路径置灰不可点带提示）。
-// 空白草稿（S2.4）面板维持 U5 定稿形态。
 
-/** 从 URL 解析当前会话归属（与 Sidebar 同一口径）。 */
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 function useRouteRef(): { sid: string | null; serverId: string | null } {
   const location = useLocation();
   const match = /^\/session\/([^/]+)$/.exec(location.pathname);
@@ -54,12 +54,12 @@ function useRouteRef(): { sid: string | null; serverId: string | null } {
   return { sid: match ? decodeURIComponent(match[1]) : null, serverId };
 }
 
-// ---------- TURNS 手风琴 / JOBS / ARTIFACTS / FILES 列表 ----------
 
-/** 右栏 turn 行的状态标识（✓ 完成 / ✗ 失败与被杀 / ✗ 取消（灰）/ ● 在途，配色同 JOBS 状态点口径）。
- *  incomplete（进程被杀 / 服务重启）此前没有专属分支，落进末尾的默认分支渲染成绿点，
- *  和在途的绿点肉眼难分（Issue #136），这里与侧栏会话圆点的配色规则对齐：
- *  异常收尾红、用户取消灰。 */
+
+
+
+
+
 function turnGlyph(turn: TurnTimeline["turn"]): { glyph: string; tone: string } {
   const stylesRef = styles;
   if (turn.status === "completed") {
@@ -80,9 +80,9 @@ function turnGlyph(turn: TurnTimeline["turn"]): { glyph: string; tone: string } 
   return { glyph: "●", tone: stylesRef.dotOk };
 }
 
-/** turn 的固定耗时（ms）：优先 duration_ms；终态 turn 缺它（进程被杀，baton
- *  无法自报，Issue #136）时按 finished_at - started_at 补算；非终态返回 null
- *  （调用方从 started_at 起实时累加）。 */
+
+
+
 function turnFixedDurationMs(turn: TurnTimeline["turn"]): number | null {
   if (turn.duration_ms != null) {
     return turn.duration_ms;
@@ -93,8 +93,8 @@ function turnFixedDurationMs(turn: TurnTimeline["turn"]): number | null {
   return null;
 }
 
-/** 右栏 TURNS 手风琴：每行一个 turn，点击展开该 turn 详情（同时只展开一个）。 */
-// mobile TURN/FILES 底部抽屉（M4）复用同一组件，故 export
+
+
 export function TurnAccordion({
   timeline,
   serverId,
@@ -111,8 +111,8 @@ export function TurnAccordion({
   const now = useTimelineStore((s) => timelineNow(s));
   const order = timeline.order;
   const expandedId = stored && timeline.turns[stored] ? stored : (order[order.length - 1] ?? null);
-  // 正序展示（走查批 G7 改版，推翻 Issue #19 的倒序定稿）：#1 在顶、最新在底部，
-  // 与左侧时间线阅读方向一致；「默认展开最新 turn」语义保留（用户推翻倒序时确认）。
+
+
   const display = order.map((turnId, index) => ({ turnId, ordinal: index + 1 }));
   return (
     <div className={styles.turnAccordion}>
@@ -120,13 +120,13 @@ export function TurnAccordion({
         const entry = timeline.turns[turnId];
         const turn = entry.turn;
         const userText = entry.messages.find((message) => message.role === "user")?.text ?? "";
-        // 行内容 = input 前 n 字符（prompt_summary 优先，其次 user 消息原文），
-        // CSS 单行截断（text-overflow: ellipsis），n 以设计稿单行宽度为准
+
+
         const prompt = turn.prompt_summary ?? userText ?? "–";
         const { glyph, tone } = turnGlyph(turn);
-        // 耗时：1 分钟内用 "42.1s"（设计稿收起行口径），以上用 mm:ss；终态但缺
-        // duration_ms（进程被杀无从上报，Issue #136）按 finished_at - started_at
-        // 固定显示，不再对终态 turn 无限实时累加
+
+
+
         const fixedMs = turnFixedDurationMs(turn);
         const elapsed =
           fixedMs != null
@@ -150,9 +150,9 @@ export function TurnAccordion({
               title={prompt}
               onClick={() => {
                 selectTurn(serverId, sessionId, turnId);
-                // 折叠的 turn 滚过去只剩一行行头，先幂等展开再定位
-                // （expandTurn 只展开不反转折叠态，区别于左侧行头的 toggleTurn）；
-                // 滚动由该实例自己的 Timeline 消费 locateRequests 执行
+
+
+
                 expandTurn(serverId, sessionId, turnId);
                 requestLocate(serverId, sessionId, "turn", turnId);
               }}
@@ -174,7 +174,7 @@ export function TurnAccordion({
   );
 }
 
-/** mm:ss（右栏 duration 行：02:41）。 */
+
 function formatClock(ms: number): string {
   const total = Math.max(0, Math.floor(ms / 1000));
   const mm = String(Math.floor(total / 60)).padStart(2, "0");
@@ -244,7 +244,7 @@ function ArtifactList({ entry, serverId, sessionId }: { entry: TurnTimeline; ser
       <div className={`${styles.blockTitle} text-section-title`}>ARTIFACTS · {artifacts.length}</div>
       {artifacts.map((artifact) => {
         const size = artifact.content?.length ?? 0;
-        // 长名省略号截断后全名挂 title 悬停可见（Issue #236，同 fileRow 的 title 口径）
+
         return (
           <div key={artifact.name} className={styles.artifactRowWrap} title={artifact.name}>
             <div className={styles.artifactRow}>
@@ -285,9 +285,9 @@ function ArtifactList({ entry, serverId, sessionId }: { entry: TurnTimeline; ser
   );
 }
 
-// mobile TURN/FILES 底部抽屉（M4）复用同一组件，故 export
+
 export function FilesList({ timeline, serverId, sessionId }: { timeline: SessionTimeline; serverId: string; sessionId: string }) {
-  // 会话级汇总：整个 chat session 的 files 变更（不按 turn 归属，同文件多次改动合并）
+
   const rows = sessionFileRows(timeline);
   const lastTurn = timeline.turns[timeline.order[timeline.order.length - 1]];
   const workdir = lastTurn?.turn.workdir ?? "";
@@ -298,8 +298,8 @@ export function FilesList({ timeline, serverId, sessionId }: { timeline: Session
       <div className={`${styles.blockNote} text-note`}>files changed this session (from tool_call targets, aggregated across turns)</div>
       {rows.map((row, index) =>
         row.outsideRoot ? (
-          // 根外行同样可点（Issue #232，api.md §13.4）：以所在目录为浏览根打开，
-          // 走 §13.6 workdir 级端点；fileRowOutside 保留弱化色区分根内外
+
+
           <button
             key={`${row.path}-${index}`}
             type="button"
@@ -354,12 +354,12 @@ export function FilesList({ timeline, serverId, sessionId }: { timeline: Session
   );
 }
 
-// ---------- 会话 TURN 面板 ----------
+
 
 function SessionTurnPanel({ entry, serverId, sessionId }: { entry: TurnTimeline; serverId: string; sessionId: string }) {
   const turn = entry.turn;
-  // 状态芯片着色（设计稿 Status Pill：透明底 + 状态色描边/文字/圆点）：
-  // failed/err 红、waiting 橙、running/pending 强调绿、completed 绿、其余 dim
+
+
   const chipTone =
     turn.status === "failed" || turn.status === "error"
       ? "err"
@@ -370,8 +370,8 @@ function SessionTurnPanel({ entry, serverId, sessionId }: { entry: TurnTimeline;
           : turn.status === "completed"
             ? "ok"
             : "dim";
-  // 与收起行同一口径（Issue #136）：终态缺 duration_ms 时按时间戳补算，
-  // 收起行的固定耗时和展开行的 duration 行不再自相矛盾
+
+
   const fixedDurationMs = turnFixedDurationMs(turn);
   const usage = turn.usage;
   const input = usage?.input_tokens;
@@ -438,7 +438,7 @@ function SessionTurnPanel({ entry, serverId, sessionId }: { entry: TurnTimeline;
   );
 }
 
-// ---------- 面板主体 ----------
+
 
 function InspectorBody() {
   const route = useRouteRef();
@@ -456,12 +456,12 @@ function InspectorBody() {
   const server = servers.find((item) => item.id === serverId) ?? null;
   const isDraft = route.sid === null;
 
-  // 时间线 store：会话时间线（右栏 TURN 手风琴 / FILES 页签的数据源）
+
   const timeline = useTimelineStore((s) =>
     route.sid && serverId ? s.sessions[`${serverId}/${route.sid}`] : undefined,
   );
 
-  // 草稿模板 chip 值：模板名 + 版本（GET /api/templates，fixture 态用固定数据）
+
   const templatesQuery = useQuery({
     queryKey: queryKeys.templates(serverId ?? ""),
     enabled: server !== null && isDraft && fixtureInspector === null && draft.template !== null,
@@ -476,7 +476,7 @@ function InspectorBody() {
     return found ? found.name : (draft.template ?? null);
   })();
 
-  // ---------- 空白草稿面板（S2.4 定稿形态） ----------
+
   if (isDraft) {
     if (fixtureInspector) {
       const usageMax = Math.max(fixtureInspector.usage?.input ?? 0, fixtureInspector.usage?.output ?? 0, 1);
@@ -549,7 +549,7 @@ function InspectorBody() {
     );
   }
 
-  // ---------- 会话面板（时间线 store 数据；未加载时占位） ----------
+
   if (timeline && timeline.order.length > 0 && serverId && route.sid) {
     return <TurnAccordion timeline={timeline} serverId={serverId} sessionId={route.sid} />;
   }
@@ -566,31 +566,31 @@ function InspectorBody() {
 export function Inspector({
   onAfterCollapse,
 }: {
-  /** 收起按钮点击后回调（外壳用：抑制悬停浮出计时——点击后指针还停在
-      轨内，Chromium 会给静止指针下新挂载的窄轨补发 mouseenter 立即开始
-      计时，不抑制的话 0.5s 后刚收起又在原地浮回来，2026-11-05 走查实测） */
+
+
+
   onAfterCollapse?: () => void;
 }) {
   const route = useRouteRef();
   const activeServerIdForRoute = useServersStore((s) => s.activeServerId);
   const serverId = route.serverId ?? activeServerIdForRoute;
-  // 右栏是跨实例共享的单一 DOM：页签 / 内容滚动按当前路由实例的键读写
-  // instanceUi（方案 §4.6），切换实例 = 换键，内容与状态零重建
+
+
   const instanceKey = instanceUiKey(serverId, route.sid);
   const saveInstanceUi = useInstanceUiStore((s) => s.save);
   const setInspectorCollapsed = useUiStore((s) => s.setInspectorCollapsed);
   const storedTab = useInstanceUiStore((s) => s.byKey[instanceKey]?.inspectorTab ?? null);
   const hintTab = useTimelineStore((s) => s.uiHints.inspectorTab);
-  // 页签三级取值：用户点过的实例记忆优先；没点过回退 uiHints（fixture 种子），缺省 turn
+
   const tab = storedTab ?? hintTab;
-  // FILES 页签 = 会话级 files 汇总，数据源为整条会话时间线（不按 turn 归属）
+
   const timeline = useTimelineStore((s) =>
     route.sid && serverId ? s.sessions[`${serverId}/${route.sid}`] : undefined,
   );
 
-  // 右栏内容滚动：滚动事件节流存 instanceUi（trailing 200ms）；路由切到别的
-  // 实例时冲刷上一键的挂起值再恢复新键的位置（layoutEffect + rAF 各设一次）。
-  // 收起成窄轨时组件卸载，冲刷由下方卸载副作用执行；重新展开时按记忆恢复。
+
+
+
   const contentRef = useRef<HTMLDivElement>(null);
   const prevKeyRef = useRef<string | null>(null);
   const handleContentScroll = () => {
@@ -616,7 +616,7 @@ export function Inspector({
     const raf = requestAnimationFrame(restore);
     return () => cancelAnimationFrame(raf);
   }, [instanceKey]);
-  // 卸载（右栏收起 / 离开控制台）时把挂起值写入 store，重新展开才能恢复到原位
+
   useEffect(() => {
     return () => {
       flushScroll(instanceKey, "inspectorScroll");

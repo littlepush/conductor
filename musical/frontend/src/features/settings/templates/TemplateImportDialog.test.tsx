@@ -108,7 +108,7 @@ function renderDialog(
   return { ...result, client, onImported };
 }
 
-describe("TemplateImportDialog", () => {
+describe("documented behavior", () => {
   beforeEach(() => {
     vi.mocked(fetchMetadata).mockReset();
     vi.mocked(validateTemplateBody).mockReset().mockResolvedValue({

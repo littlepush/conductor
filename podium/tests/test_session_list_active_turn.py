@@ -109,7 +109,7 @@ async def test_list_sessions_active_turn_shapes(podium_config) -> None:
             async with session.get(f"{pod.base_url}/api/sessions?limit=50") as resp:
                 assert resp.status == 200
                 body = await resp.json()
-            # 详情同口径：等待中的会话详情同样带 waiting_human；在途非等待不带
+
             async with session.get(f"{pod.base_url}/api/sessions/{sid_waiting}") as resp:
                 assert resp.status == 200
                 detail = await resp.json()
@@ -129,7 +129,7 @@ async def test_list_sessions_active_turn_shapes(podium_config) -> None:
         items = {item["session_id"]: item for item in body["items"]}
         # nothing in flight: null; old fields unchanged; the list still carries no queued_count
         assert items[sid_idle]["active_turn"] is None
-        assert items[sid_idle]["title"] == "测试会话"
+        assert items[sid_idle]["title"] == "test session"
         assert "queued_count" not in items[sid_idle]
         # in flight: full serialization snapshot (prompt_json / template_json not returned)
         active = items[sid_running]["active_turn"]
@@ -141,8 +141,7 @@ async def test_list_sessions_active_turn_shapes(podium_config) -> None:
         assert "template_json" not in active
         # waiting-human: the in-flight turn snapshot is still given (the waiting state is carried by the job's wait_kind)
         assert items[sid_waiting]["active_turn"]["turn_id"] == "tn_wait"
-        # waiting_human 字段（侧栏等待圆环的服务端读数）：只有等待中的在途会话为 true，
-        # 其余（无在途 / 在途非等待 / 终态）不出现该字段
+
         assert items[sid_waiting]["waiting_human"] is True
         assert "waiting_human" not in items[sid_running]
         assert "waiting_human" not in items[sid_idle]

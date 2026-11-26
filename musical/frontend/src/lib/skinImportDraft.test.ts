@@ -3,8 +3,8 @@ import { beforeEach, describe, expect, it } from "vitest";
 import type { SkinColors } from "./api/customSkins";
 import { stashImportDraft, takeImportDraft } from "./skinImportDraft";
 
-// 导入草稿交接站的单元测试（musical Issue #123 方案 §4.5.3）：暂存后取走
-// 即清（一次性）；无草稿 / 形态不符返回 null。
+
+
 
 const COLORS: SkinColors = {
   "bg-base": "#111111",
@@ -25,12 +25,12 @@ const COLORS: SkinColors = {
   info: "#c678dd",
 };
 
-describe("skinImportDraft", () => {
+describe("documented behavior", () => {
   beforeEach(() => {
     sessionStorage.clear();
   });
 
-  it("暂存 -> 取走拿到草稿，且读后即清（一次性）", () => {
+  it("handles the documented case", () => {
     stashImportDraft({ name: "Imported", base_skin: "paper", colors: COLORS });
     const first = takeImportDraft();
     expect(first?.name).toBe("Imported");
@@ -39,11 +39,11 @@ describe("skinImportDraft", () => {
     expect(takeImportDraft()).toBeNull();
   });
 
-  it("无草稿返回 null", () => {
+  it("without draft return null", () => {
     expect(takeImportDraft()).toBeNull();
   });
 
-  it("草稿形态不符（colors 缺失）返回 null 且不残留", () => {
+  it("(colors missing) return null", () => {
     sessionStorage.setItem("conductor.skin.importDraft", JSON.stringify({ name: "broken" }));
     expect(takeImportDraft()).toBeNull();
     expect(takeImportDraft()).toBeNull();

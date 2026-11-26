@@ -1,11 +1,11 @@
 
-/* S2 输入区外壳（design-spec §二：发送按钮四态定宽 88×29 单槽变形）：
-   单一模式显示五个选择框；模板模式显示 TEMPLATE 与 AUTO CHOOSE。
-   几何证据来自 S2.4 PNG 扫描：下拉行高约 27、输入盒高约 50、内容列 800 居中。
-   输入盒本体 / 行内技能节点 / 技能候选弹层样式已收敛到共享输入模块
-   components/prompt-input/promptInput.module.css（Issue #122 WP4：Instruction
-   与 message 输入共用同一实现），本文件只留外壳布局与消息区专属控件。
-   单一模式五框等分整行；模板模式尺寸见 S2.4.2。*/
+
+
+
+
+
+
+
 
 .composer {
   flex: none;
@@ -23,16 +23,16 @@
   gap: 10px;
 }
 
-/* ---------- 四下拉 ---------- */
+
 
 .selectRow {
   display: flex;
   gap: 8px;
 }
 
-/* 五个下拉等分整行（flex: 1 1 0），总宽度与下方输入盒同宽——
-   下拉行与输入盒都是 .inner 的通栏子元素，等分后各行宽度天然对齐；
-   文案过长时省略号截断（Select 组件 .value 已带 ellipsis），不再挤出 MODELS */
+
+
+
 .select {
   flex: 1 1 0;
   min-width: 0;
@@ -62,7 +62,7 @@
   font-weight: 700;
 }
 
-/* ---------- 附件 ---------- */
+
 
 .attachRow {
   display: flex;
@@ -110,7 +110,7 @@
   color: var(--err);
 }
 
-/* ---------- 行内错误（附件超限 / 发布失败）：输入区上方红字提示 ---------- */
+
 
 .inlineError {
   font-family: var(--font-mono);
@@ -118,7 +118,7 @@
   color: var(--err);
 }
 
-/* ---------- 发送按钮：四态共用 88×29 定宽槽 ---------- */
+
 
 .sendSlot {
   flex: none;
@@ -142,7 +142,7 @@
   padding: 0;
 }
 
-/* SEND 禁用 */
+
 .sendButton:disabled {
   background: var(--bg-elevated);
   color: var(--text-dim);
@@ -150,7 +150,7 @@
   cursor: default;
 }
 
-/* SEND / QUEUE：accent 实心（primary 按钮态） */
+
 .sendActive {
   background: var(--accent);
   color: var(--bg-base);
@@ -161,7 +161,7 @@
   border-color: var(--text-primary);
 }
 
-/* STOP：err 描边（取消在途 turn，独立槽位不变宽） */
+
 .stopButton {
   background: var(--bg-inset);
   color: var(--err);
@@ -172,8 +172,8 @@
   background: var(--err-soft);
 }
 
-/* 接管打断按钮（Issue #204，C-Composer-Human_Takeover 定稿）：与人工请求横幅
-   的 INTERRUPT 同款 err 语义描边（SUBMIT 占掉按钮槽后唯一的取消通路） */
+
+
 .takeoverInterrupt {
   flex: none;
   display: inline-flex;

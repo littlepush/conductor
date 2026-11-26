@@ -1,5 +1,5 @@
-/* TurnEnd：FINAL RESPONSE（最终交付 = accent 描边，design-tokens §五）与
-   TURN FAILED（失败 = err 描边）卡。 */
+
+
 
 .card {
   background: var(--bg-panel);

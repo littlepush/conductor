@@ -2,8 +2,8 @@ import type { ReactNode } from "react";
 
 import styles from "./Link.module.css";
 
-// 链接（S0.3 两态：default accent / hover 下划线）。
-// 传 href 时是 <a>，传 onClick 时是按钮形态（界面内导航用）。
+
+
 
 interface LinkProps {
   children: ReactNode;

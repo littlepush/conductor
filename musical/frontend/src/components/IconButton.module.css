@@ -1,5 +1,5 @@
-/* 图标按钮（S0.3 四态：default dim / hover secondary / danger err / disabled 40%）。
-   图标默认 16px，行内操作放在行尾；危险操作的二次确认用 ConfirmModal 弹窗。 */
+
+
 
 .iconButton {
   display: inline-flex;

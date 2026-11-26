@@ -1,10 +1,10 @@
-/* MermaidDiagram：图容器随皮肤变量走；解析失败回退原文代码块。
-   横向溢出统一由 HorizontalScroll 接管（覆盖式滚动条），这里不写 overflow-x。 */
+
+
 
 .figure {
   margin: 2px 0 0;
-  /* mermaid dark 主题的 SVG 自带底色；亮色 paper 皮肤下 neutral 主题透明底，
-     不额外铺底色，交给图自身的主题 */
+
+
 }
 
 .figure svg {

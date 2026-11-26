@@ -31,7 +31,7 @@ def fake_config(podium_config):
 
 
 def create_body(**overrides) -> dict:
-    body = {"provider": "opencode", "workdir": WORKDIR, "text": "帮我整理安装步骤"}
+    body = {"provider": "opencode", "workdir": WORKDIR, "text": "linden wave glade reed step"}
     body.update(overrides)
     return body
 
@@ -42,7 +42,7 @@ async def test_create_session_with_first_turn(podium_config) -> None:
     from conftest import wait_turn_terminal
 
     async with running_podium(fake_config(podium_config)) as pod:
-        long_text = "这 是 一 个 用 空 格 隔 开 的 超 长 标 题 用 来 验 证 截 断 行 为 的 文 本"
+        long_text = "grove birch gold moss is one willow violet dune olive use empty cell ridge mist elm reed open of timeout long meadow dawn pine pond shore linden lake coral use frost sand spring mist meadow rose dune ridge ridge sage teal ash grove lake ridge stone fog ridge fern fog dune moon ridge sun ridge vale fir cedar of text this"
         async with (
             aiohttp.ClientSession() as session,
             session.post(f"{pod.base_url}/api/sessions", json=create_body(text=long_text)) as resp,
@@ -122,7 +122,7 @@ async def test_create_session_removes_row_when_first_turn_publish_fails(
 
 @pytest.mark.asyncio
 async def test_create_session_workdir_tilde_expanded(podium_config, tmp_path, monkeypatch) -> None:
-    """workdir 支持 ~ 写法：入口处展开为绝对路径再校验和入库（Issue #37）。"""
+    """Test that create session workdir tilde expanded."""
     target = tmp_path / "real-workdir"
     target.mkdir()
     monkeypatch.setenv("HOME", str(tmp_path))
@@ -232,24 +232,22 @@ async def test_list_and_get_session(podium_config) -> None:
 
 @pytest.mark.asyncio
 async def test_last_turn_created_at_on_list_and_detail(podium_config) -> None:
-    """last_turn_created_at：无 turn 为 null；建 turn 后 = 该 turn 的发布时刻；turn 到终态
-    不刷新、重命名不刷新，只有新 turn 发布才刷新（列表 / 详情 / 重命名响应同口径）。"""
+    """Test that last turn created at on list and detail."""
     async with running_podium(fake_config(podium_config)) as pod:
         sid = await make_session(pod.store)
         async with aiohttp.ClientSession() as session:
-            # 尚无 turn：列表项与详情都是 null
             async with session.get(f"{pod.base_url}/api/sessions") as resp:
                 items = (await resp.json())["items"]
                 assert items[0]["session_id"] == sid
                 assert items[0]["last_turn_created_at"] is None
             async with session.get(f"{pod.base_url}/api/sessions/{sid}") as resp:
                 assert (await resp.json())["last_turn_created_at"] is None
-            # 建 turn：字段 = 该 turn 行的 created_at（发布即写定）
+
             ctx = await pod.turn_manager.publish_turn(
                 session_id=sid,
                 provider="fake",
                 workdir=WORKDIR,
-                prompt_blocks=[{"type": "text", "text": "第一条"}],
+                prompt_blocks=[{"type": "text", "text": "gold leaf dawn snow"}],
             )
             first_row = await wait_turn_terminal(pod.store, ctx.turn_id)
             first_created_at = first_row["created_at"]
@@ -259,20 +257,20 @@ async def test_last_turn_created_at_on_list_and_detail(podium_config) -> None:
             async with session.get(f"{pod.base_url}/api/sessions/{sid}") as resp:
                 detail = await resp.json()
                 assert detail["last_turn_created_at"] == first_created_at
-                # 终态写入只改 updated_at / finished_at，不动本字段（与 updated_at 两种读法）
+
                 assert detail["updated_at"] >= first_created_at
-            # 重命名不刷新（与 updated_at 口径一致）
+
             async with session.patch(
-                f"{pod.base_url}/api/sessions/{sid}", json={"title": "改名"}
+                f"{pod.base_url}/api/sessions/{sid}", json={"title": "rename"}
             ) as resp:
                 assert resp.status == 200
                 assert (await resp.json())["last_turn_created_at"] == first_created_at
-            # 新 turn 发布才刷新：值换成最新一条 turn 的 created_at
+
             ctx2 = await pod.turn_manager.publish_turn(
                 session_id=sid,
                 provider="fake",
                 workdir=WORKDIR,
-                prompt_blocks=[{"type": "text", "text": "第二条"}],
+                prompt_blocks=[{"type": "text", "text": "shore violet willow hill"}],
             )
             second_row = await wait_turn_terminal(pod.store, ctx2.turn_id)
             assert second_row["created_at"] > first_created_at
@@ -284,54 +282,51 @@ async def test_last_turn_created_at_on_list_and_detail(podium_config) -> None:
 async def test_list_sessions_search_q(podium_config) -> None:
     """?q= searches the whole table by title / session_id substring (ASCII case-insensitive), not just the current page."""
     async with running_podium(fake_config(podium_config)) as pod:
-        # 会话标题各不相同；列表页 limit=2 时“容器技术”那条根本不在第一页——
-        # 搜索必须全表过滤才能命中它（这是 ?q= 的存在理由）
         await pod.store.insert_session(
             session_id="cs_aaa_gif_history",
-            title="GIF 图像格式历史",
+            title="GIF format history",
             created_at="2026-11-03T10:00:00.000Z",
         )
         await pod.store.insert_session(
             session_id="cs_bbb_container",
-            title="容器技术演进史",
+            title="Container technology history",
             created_at="2026-11-03T11:00:00.000Z",
         )
         await pod.store.insert_session(
             session_id="cs_ccc_jpeg",
-            title="JPEG 图像格式历史",
+            title="JPEG format history",
             created_at="2026-11-03T12:00:00.000Z",
         )
         async with aiohttp.ClientSession() as session:
-            # 标题子串（中文，精确子串）+ 全表过滤：limit=2 仍能命中第 3 条插入的“容器”
-            async with session.get(f"{pod.base_url}/api/sessions?q=容器&limit=2") as resp:
+            async with session.get(f"{pod.base_url}/api/sessions?q=technology&limit=2") as resp:
                 assert resp.status == 200
                 body = await resp.json()
                 assert body["total"] == 1
                 assert [item["session_id"] for item in body["items"]] == ["cs_bbb_container"]
-            # session_id 子串 + ASCII 大小写不敏感
+
             async with session.get(f"{pod.base_url}/api/sessions?q=CS_AAA") as resp:
                 body = await resp.json()
                 assert body["total"] == 1
                 assert body["items"][0]["session_id"] == "cs_aaa_gif_history"
-            # 多条命中：total = 命中数，顺序仍为插入倒序
-            async with session.get(f"{pod.base_url}/api/sessions?q=图像格式") as resp:
+
+            async with session.get(f"{pod.base_url}/api/sessions?q=format") as resp:
                 body = await resp.json()
                 assert body["total"] == 2
                 assert [item["session_id"] for item in body["items"]] == [
                     "cs_ccc_jpeg",
                     "cs_aaa_gif_history",
                 ]
-            # 无命中 → 空列表 + total 0
-            async with session.get(f"{pod.base_url}/api/sessions?q=不存在的话题") as resp:
+
+            async with session.get(f"{pod.base_url}/api/sessions?q=missing title") as resp:
                 body = await resp.json()
                 assert body == {"items": [], "total": 0}
-            # 用户输入里的 LIKE 通配符按字面量处理（"100%" 不变成任意匹配）
+
             async with session.get(
                 f"{pod.base_url}/api/sessions", params={"q": "100%", "limit": 10}
             ) as resp:
                 body = await resp.json()
                 assert body == {"items": [], "total": 0}
-            # 纯空白 = 不过滤（与缺省同口径）
+
             async with session.get(f"{pod.base_url}/api/sessions?q=%20%20") as resp:
                 body = await resp.json()
                 assert body["total"] == 3
@@ -491,12 +486,13 @@ async def test_rename_session_ok(podium_config) -> None:
         before = await pod.store.get_session(sid)
         async with aiohttp.ClientSession() as session:
             async with session.patch(
-                f"{pod.base_url}/api/sessions/{sid}", json={"title": "  季度总结整理  "}
+                f"{pod.base_url}/api/sessions/{sid}",
+                json={"title": "  prepare the quarterly summary  "},
             ) as resp:
                 assert resp.status == 200
                 body = await resp.json()
             assert body["session_id"] == sid
-            assert body["title"] == "季度总结整理"
+            assert body["title"] == "prepare the quarterly summary"
             assert body["updated_at"] == before["updated_at"]
             assert body["active_turn"] is None
             assert body["queued_count"] == 0
@@ -504,7 +500,7 @@ async def test_rename_session_ok(podium_config) -> None:
             async with session.get(f"{pod.base_url}/api/sessions/{sid}") as resp:
                 assert resp.status == 200
                 detail = await resp.json()
-            assert detail["title"] == "季度总结整理"
+            assert detail["title"] == "prepare the quarterly summary"
             assert detail["updated_at"] == before["updated_at"]
             assert detail["active_turn"] is None
             assert detail["queued_count"] == 0
@@ -513,7 +509,7 @@ async def test_rename_session_ok(podium_config) -> None:
                 assert resp.status == 200
                 listed = await resp.json()
             item = next(i for i in listed["items"] if i["session_id"] == sid)
-            assert item["title"] == "季度总结整理"
+            assert item["title"] == "prepare the quarterly summary"
             assert item["updated_at"] == before["updated_at"]
 
 
@@ -523,7 +519,7 @@ async def test_rename_session_validation_400(podium_config) -> None:
     async with running_podium(fake_config(podium_config)) as pod:
         sid = await make_session(pod.store)
         original = (await pod.store.get_session(sid))["title"]
-        long_title = "长" * 101
+        long_title = "long" * 101
         async with aiohttp.ClientSession() as session:
             cases = [{}, {"title": 123}, {"title": ""}, {"title": "   "}, {"title": long_title}]
             for body in cases:
@@ -551,7 +547,7 @@ async def test_rename_session_not_found_404(podium_config) -> None:
             assert resp.status == 404
             error = (await resp.json())["error"]
             assert error["code"] == "not_found"
-        assert (await pod.store.get_session(sid))["title"] == "测试会话"
+        assert (await pod.store.get_session(sid))["title"] == "test session"
 
 
 @pytest.mark.asyncio
@@ -567,21 +563,19 @@ async def test_rename_session_created_via_api(podium_config) -> None:
                 created = await resp.json()
             await wait_turn_terminal(pod.store, created["turn_id"])
             sid = created["session_id"]
-            assert (await pod.store.get_session(sid))["title"] == "帮我整理安装步骤"
+            assert (await pod.store.get_session(sid))["title"] == "linden wave glade reed step"
             async with session.patch(
-                f"{pod.base_url}/api/sessions/{sid}", json={"title": "改名后的会话"}
+                f"{pod.base_url}/api/sessions/{sid}",
+                json={"title": "rename after of session"},
             ) as resp:
                 assert resp.status == 200
-                assert (await resp.json())["title"] == "改名后的会话"
-        assert (await pod.store.get_session(sid))["title"] == "改名后的会话"
-
-
-# ---- 会话列表变更通知帧（api.md §7 服务器作用域）----
+                assert (await resp.json())["title"] == "rename after of session"
+        assert (await pod.store.get_session(sid))["title"] == "rename after of session"
 
 
 @pytest.mark.asyncio
 async def test_create_session_broadcasts_sessions_changed(podium_config) -> None:
-    """POST /api/sessions 成功 -> server 订阅者收到 sessions_changed(created) 帧，session_id 对得上。"""
+    """Test that create session broadcasts sessions changed."""
     from conftest import open_server_scope_ws, recv_ws_frame
 
     async with running_podium(fake_config(podium_config)) as pod:
@@ -606,12 +600,12 @@ async def test_create_session_broadcasts_sessions_changed(podium_config) -> None
 
 @pytest.mark.asyncio
 async def test_delete_session_broadcasts_deleted_and_opened_removed(podium_config) -> None:
-    """DELETE 成功 -> sessions_changed(deleted)；会话在已打开清单中时追加 opened_sessions_changed(removed)。"""
+    """Test that delete session broadcasts deleted and opened removed."""
     from conftest import open_server_scope_ws, recv_ws_frame
 
     async with running_podium(fake_config(podium_config)) as pod:
         sid = await make_session(pod.store)
-        # sid_a 登记进清单（应多收到一条 removed）；sid 未登记（只有 deleted）
+
         sid_a = await make_session(pod.store)
         async with (
             aiohttp.ClientSession() as http,
@@ -644,7 +638,7 @@ async def test_delete_session_broadcasts_deleted_and_opened_removed(podium_confi
 
 @pytest.mark.asyncio
 async def test_rename_session_broadcasts_session_title_user(podium_config) -> None:
-    """PATCH 改名成功 -> session_title 帧且 source="user"；标题值未变（含只差首尾空白）不发帧。"""
+    """Test that rename session broadcasts session title user."""
     from conftest import open_server_scope_ws, recv_ws_frame
 
     async with running_podium(fake_config(podium_config)) as pod:
@@ -653,19 +647,19 @@ async def test_rename_session_broadcasts_session_title_user(podium_config) -> No
         try:
             async with aiohttp.ClientSession() as session:
                 async with session.patch(
-                    f"{pod.base_url}/api/sessions/{sid}", json={"title": "  新名字  "}
+                    f"{pod.base_url}/api/sessions/{sid}", json={"title": "  new name  "}
                 ) as resp:
                     assert resp.status == 200
                 frame = await recv_ws_frame(ws)
                 assert frame == {
                     "frame": "session_title",
                     "session_id": sid,
-                    "title": "新名字",
+                    "title": "new name",
                     "source": "user",
                 }
-                # 标题值未变（去首尾空白后相同）-> 不发帧
+
                 async with session.patch(
-                    f"{pod.base_url}/api/sessions/{sid}", json={"title": "新名字"}
+                    f"{pod.base_url}/api/sessions/{sid}", json={"title": "new name"}
                 ) as resp:
                     assert resp.status == 200
                 with pytest.raises(asyncio.TimeoutError):
@@ -677,7 +671,7 @@ async def test_rename_session_broadcasts_session_title_user(podium_config) -> No
 
 @pytest.mark.asyncio
 async def test_session_scope_subscriber_receives_no_server_frames(podium_config) -> None:
-    """旧版客户端（只订阅 session 作用域）收不到服务器作用域帧（向后兼容）。"""
+    """Test that session scope subscriber receives no server frames."""
     from conftest import recv_ws_frame
 
     async with running_podium(fake_config(podium_config)) as pod:
@@ -689,7 +683,7 @@ async def test_session_scope_subscriber_receives_no_server_frames(podium_config)
             await ws.send_str(json.dumps({"frame": "subscribe", "session_id": sid}))
             ack = await asyncio.wait_for(ws.receive(), timeout=5)
             assert json.loads(ack.data)["scope"] == {"session_id": sid}
-            # 删除该会话：帧是服务器作用域，会话订阅者收不到
+
             async with (
                 aiohttp.ClientSession() as http,
                 http.delete(f"{pod.base_url}/api/sessions/{sid}") as resp,

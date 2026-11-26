@@ -1,5 +1,5 @@
-/* 抽屉 Drawer（design-spec.md §一.5：抽屉背板用 scrim-soft）。
-   右侧全高滑入（S2.6 文件查看抽屉定稿宽 720），面板 bg-elevated。 */
+
+
 
 .scrim {
   position: fixed;
@@ -32,8 +32,8 @@
   }
 }
 
-/* 左缘拖拽调宽把手（2026-11-03 用户反馈：文件查看抽屉左右拖动放大可视区域）：
-   贴抽屉左缘全高窄条，悬停亮边提示可拖；默认不可见占位 5px 命中区。 */
+
+
 .resizeHandle {
   position: absolute;
   left: 0;

@@ -12,45 +12,45 @@ import { Field } from "./Field";
 import { ListEditor } from "./ListEditor";
 import styles from "./RuleEditor.module.css";
 
-// 步骤规则表面板（协议 v4，#151）：由 TransitionPanel 挂载，展示选中步骤唯一的
-// 有序规则表——一条规则 = 一个段落（if / else if / … / else），对应一根（或多根，
-// 多目标）画布线；选中段落与画布选中线双向联动（onSelectBranch ←→
-// selectedEdgeId）。
-// 条件区 = routingCondition 行列表（合取）：每行一颗原子（条目选择器 + 操作符 +
-// 值编辑），「+ 加条件（AND）」追加行；无条件规则（when: true）不渲染任何
-// 运算符 / 值控件（#149——Always 段不得出现 = match 下拉）；else 段 = otherwise
-// 默认规则（唯一、居末）。
-// 顶部模式二态：Always = 整表一条无条件规则（true 只能独占一张表——多条规则时
-// 禁用并提示，与服务端校验文案同口径）；Conditional = 条件规则。
+
+
+
+
+
+
+
+
+
+
 
 export interface RuleEditorProps {
-  /** 规则表所属的源步骤（条件条目词汇表来自它）。 */
+
   step: StepDraft | undefined;
-  /** 当前表的全部规则（按声明序 = 评估序）。 */
+
   branches: BranchDraft[];
-  /** 当前选中的规则 id（画布线选中联动；无选中为 null）。 */
+
   selectedBranchId: string | null;
   stepIds: string[];
-  /** 被探测步骤 id 集合（全部 loop_count_detector 的 watch；reset 开关的可用性判定）。 */
+
   watchedStepIds: string[];
-  /** 按规则 id 打补丁。 */
+
   onPatchBranch: (branchId: string, patch: Partial<BranchDraft>) => void;
-  /** 段落选中（反向联动：面板 → 画布选中线）。 */
+
   onSelectBranch: (branchId: string) => void;
-  /** 删除指定分支，与当前选中的画布连线无关。 */
+
   onRemoveBranch: (branchId: string) => void;
-  /** 在指定下标前插入一条空条件规则。 */
+
   onAddBranch: (beforeIndex: number) => void;
-  /** 追加一条 otherwise 默认规则（每表至多一条、居末）。 */
+
   onAddElse: () => void;
-  /** 模式切换：true = 转 Always（整表一条无条件规则）；false = 转 Conditional。 */
+
   onSetMode: (always: boolean) => void;
 }
 
-/** Always 模式在多规则时禁用的提示文案（与服务端校验文案同口径：true 只能独占一张表）。 */
+
 const ALWAYS_DISABLED_HINT = "when=true must be the only rule — delete the other rules first";
 
-/** 原子行删除按钮的可访问名（行内无文本标签）。 */
+
 const REMOVE_ROW_LABEL = "remove condition";
 
 function BranchActions({ branchId, index, onRemove }: { branchId: string; index: number; onRemove: (branchId: string) => void }) {
@@ -114,7 +114,7 @@ function BranchActions({ branchId, index, onRemove }: { branchId: string; index:
 }
 
 function patchWhen(branch: BranchDraft, when: BranchWhen): Partial<BranchDraft> {
-  // otherwise 不得声明 continue；continue 规则的 to 不得为 end（§9）
+
   const patch: Partial<BranchDraft> = { when };
   if (when.kind === "otherwise" && branch.continue === true) {
     patch.continue = false;
@@ -125,7 +125,7 @@ function patchWhen(branch: BranchDraft, when: BranchWhen): Partial<BranchDraft> 
   return patch;
 }
 
-/** 枚举值多选 chips（值域明确：enum 条目取值 / boolean 的 true-false）。 */
+
 function ValueChips({ pool, values, onToggle }: { pool: string[]; values: string[]; onToggle: (value: string) => void }) {
   return (
     <div className={styles.valueChips}>
@@ -162,7 +162,7 @@ function AtomRow({
   const setOutput = (output: string) => {
     const next = signals.find((item) => item.name === output);
     const ops = next ? operatorsForSignal(next.kind) : (["match", "in"] as ConditionOperator[]);
-    // 换条目后操作符按新类型重置；enum 取首枚举值，boolean 取 false，其余置空待填
+
     onPatch({
       output,
       op: ops[0],
@@ -179,14 +179,14 @@ function AtomRow({
     onPatch({
       ...atom,
       op,
-      // 单值 ↔ 多值切换时尽量保留已填内容
+
       value: nextMulti ? atom.value : atom.values[0] ?? "",
       values: nextMulti ? (atom.value !== "" ? [atom.value] : []) : [],
     });
   };
 
-  // 值编辑器按条目类型分派：enum 用 chips / 下拉，boolean 用 true/false，number 用数字输入，
-  // string 用文本输入，list 用 contains（文本）/ contains_any（清单编辑器）
+
+
   let valueEditor: React.ReactNode;
   if (multiValue) {
     if (operandKind === "enum") {
@@ -273,8 +273,8 @@ function AtomRow({
         value={atom.op}
         options={operators.map((op) => ({
           value: op,
-          // 操作符只显示符号（Issue #157，用户定稿）：= ∈ ∋ ∩——与画布连线标签
-          // （conditionLabelFragment）同口径，给条目名与值让出宽度
+
+
           label: op === "match" ? "=" : op === "in" ? "∈" : op === "contains" ? "∋" : "∩",
         }))}
         onChange={(op) => setOperator(op as ConditionOperator)}
@@ -288,15 +288,15 @@ function AtomRow({
 export function RuleEditor({ step, branches, selectedBranchId, stepIds, watchedStepIds, onPatchBranch, onSelectBranch, onRemoveBranch, onAddBranch, onAddElse, onSetMode }: RuleEditorProps) {
   const signals = signalEntries(step);
 
-  // 表模式：Always = 整表恰一条 when:true 规则；Conditional = 其余全部形态。
-  // true 只能独占一张表：多条规则时 Always 禁用（指引文案与服务端校验同口径）
+
+
   const isAlwaysMode = branches.length === 1 && branches[0].when.kind === "true";
   const hasElse = branches.some((branch) => branch.when.kind === "otherwise");
   const alwaysAllowed = branches.length <= 1;
   const mode = isAlwaysMode ? "always" : "conditional";
 
-  // 多条同目标且不带 continue 的条件规则仅首条可达（排序即优先级；对应服务端
-  // compute_warnings 的同名提示，面板内就地提醒）
+
+
   const shadowedTargets: string[] = [];
   {
     const seen = new Map<string, number>();
@@ -359,8 +359,8 @@ export function RuleEditor({ step, branches, selectedBranchId, stepIds, watchedS
           const patch: Partial<BranchDraft> = { to };
           if (to.kind === "end") patch.conversation = undefined;
           if (to.kind !== "steps" && branch.continue === true) patch.continue = false;
-          // reset 只在「单目标 + 目标是被探测步骤」时合法（服务端校验同口径）：
-          // 目标变化导致不再合法时自动清除，避免保存被拒
+
+
           const resetEligible = to.kind === "steps" && to.ids.length === 1 && watchedStepIds.includes(to.ids[0]);
           if (!resetEligible && branch.reset === true) patch.reset = false;
           onPatchBranch(branch.id, patch);
@@ -450,9 +450,9 @@ export function RuleEditor({ step, branches, selectedBranchId, stepIds, watchedS
             ) : null}
 
             <Field label="To">
-              {/* 单选为主形态（Issue #156，用户定稿）：当前目标值在位直接显示（含
-                 END），点开即改选；多目标（fan-out）是少数场景，以 Add target 显式
-                 进入追加模式，追加目标用 chips 行展示 */}
+              {
+
+}
               {targetIds.length <= 1 ? (
                 <Select
                   className={styles.selectBox}
@@ -513,9 +513,9 @@ export function RuleEditor({ step, branches, selectedBranchId, stepIds, watchedS
                   active={branch.continue === true ? "continue" : "stop"}
                   onChange={(key) => {
                     const next = key === "continue";
-                    if (next && branch.to.kind === "end") return; // continue 规则的 to 不得为 end（§9）
-                    // reset 与 continue 不得组合（服务端校验同口径）：continue
-                    // 转向 on 时自动清除 reset
+                    if (next && branch.to.kind === "end") return;
+
+
                     const patch: Partial<BranchDraft> = { continue: next };
                     if (next && branch.reset === true) patch.reset = false;
                     onPatchBranch(branch.id, patch);
@@ -524,12 +524,12 @@ export function RuleEditor({ step, branches, selectedBranchId, stepIds, watchedS
               </Field>
             )}
 
-            {/* reset 开关（Issue #158）：进入被探测步骤的单目标规则可宣告新一轮
-               循环（走这条边时 watch 该目标的 detector 轮内计数归零）。目标非
-               单一步骤、不是任何 detector 的 watch、或规则声明 continue 时都不
-               渲染（组合非法或声明无意义；与服务端校验同口径）；detector 判
-               false 回 watch 的规则同样可用（服务端 warnings 会提示 limit ≥ 2
-               时恒判 false） */}
+            {
+
+
+
+
+}
             {branch.continue === true ? null : branch.to.kind === "steps" && targetIds.length === 1 && watchedStepIds.includes(targetIds[0]) ? (
               <Field label="Reset Loop Count">
                 <Segmented
@@ -550,7 +550,7 @@ export function RuleEditor({ step, branches, selectedBranchId, stepIds, watchedS
 
       {mode === "conditional" && (!isAutoReply || branches.length < 2) && (
         <div className={styles.addRow}>
-          {/* 插在默认规则（else）之前；无 else 时追加为末段 */}
+          {}
           <ButtonGhostAdd
             label="Add branch"
             onClick={() => onAddBranch(hasElse ? branches.length - 1 : branches.length)}

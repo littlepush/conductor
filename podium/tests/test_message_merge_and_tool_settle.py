@@ -1,15 +1,4 @@
-"""Issue #51 storage-layer tests: the message same-key merge defense.
-
-Covers:
-- insert_message: a second close of the same (message_id, role, subagent, job_id) no longer
-  raises — the row of the same key is read out, the blocks are appended and the texts are
-  concatenated, and the existing row id is returned;
-- a different subagent / a different job still writes two independent rows (the unique index
-  coexistence semantics unchanged).
-
-工具调用收尾结算随 tool_calls 表移除（2026-11-03 事件模型定稿）：未闭合
-快照由客户端在收到 turn 终态帧时结算，服务端不再有对应的写路径。
-"""
+"""Test message merge and tool settle module."""
 
 from __future__ import annotations
 

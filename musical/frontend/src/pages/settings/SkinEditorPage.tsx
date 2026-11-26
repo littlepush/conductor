@@ -20,22 +20,22 @@ import { useCustomSkinsStore } from "../../stores/customSkins";
 import { selectActiveServer, useServersStore } from "../../stores/servers";
 import styles from "./SkinEditorPage.module.css";
 
-// 缺省值用模块级常量保持引用稳定（zustand v5 按 Object.is 判定变化，
-// 缺键时每次返回新数组会引发无限重渲染，React #185）。
+
+
 const EMPTY_SKINS: CustomSkin[] = [];
 
-// S3 外观页 - 自定义皮肤编辑器（musical Issue #123，designs/web 定稿图待设计侧
-// 补充，实现依据为 Issue #123 方案 §4.4.7）：settings 覆盖层子路由
-// /settings/appearance/custom/:skinId（new = 新建，skin_… = 编辑）。
-// 左表单右预览：Name + 新建时的 Copy from 选择器 + 16 个颜色字段（四组，
-// hex 文本框是唯一权威值，色块按钮开原生取色器写回 RGB 部分、8 位 alpha 保留）；
-// 预览容器用内联 CSS 变量覆盖（只在编辑器内生效，非法值跳过保证不注入），
-// SAVE 成功回外观页并选中新皮肤；DELETE 仅编辑态，ConfirmModal 二次确认。
-// 校验：name 1-32；hex 6/8 位；服务端 skin_invalid / skin_exists 落到对应字段。
+
+
+
+
+
+
+
+
 
 const HEX_COLOR = /^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$/;
 
-/** 颜色字段的分组与标签（界面语言英文，句子式大小写）。 */
+
 const COLOR_GROUPS: Array<{ title: string; keys: SkinColorKey[]; labels: Partial<Record<SkinColorKey, string>> }> = [
   {
     title: "Background",
@@ -81,7 +81,7 @@ function allLabels(): Record<SkinColorKey, string> {
 
 const LABELS = allLabels();
 
-/** 内置皮肤的 16 变量取值（读 tokens.css 挂在 .skin-def 作用域的变量，缺省回 terminal 基板）。 */
+
 function builtInColors(name: string): SkinColors {
   const probe = document.createElement("div");
   probe.className = "skin-def";
@@ -96,7 +96,7 @@ function builtInColors(name: string): SkinColors {
 
 interface FormState {
   name: string;
-  /** 新建态的复制来源（内置皮肤名或已有自定义皮肤 id）；编辑态无此字段。 */
+
   copyFrom: string;
   colors: SkinColors;
 }
@@ -112,9 +112,9 @@ export function SkinEditorPage() {
   const removeSkin = useCustomSkinsStore((s) => s.remove);
 
   const [form, setForm] = useState<FormState>(() => {
-    // 新建模式先取导入草稿（外观页 Import 卡解析成功后暂存，读后即清）：
-    // 预填 name / colors，复制来源取文件的 base_skin（候选里没有时落回 terminal，
-    // colors 已带全量值，来源只是元数据展示）
+
+
+
     const draft = skinId === "new" ? takeImportDraft() : null;
     if (draft !== null) {
       return {
@@ -136,7 +136,7 @@ export function SkinEditorPage() {
 
   const isEditing = editing !== null;
 
-  // 「复制自」候选项：八套内置 + 本服务器已有自定义皮肤（编辑态不渲染选择器）
+
   const copyOptions: SelectOption[] = useMemo(
     () => [
       ...SKINS.map((name) => ({ value: name, label: name })),
@@ -155,7 +155,7 @@ export function SkinEditorPage() {
 
   const setColors = (colors: SkinColors) => setForm((prev) => ({ ...prev, colors }));
 
-  /** 「复制自」切换：把来源皮肤的 16 值整体复制进表单（编辑器内即时预览）。 */
+
   const applyCopyFrom = (source: string) => {
     const fromList = skinList.find((item) => item.id === source);
     setForm((prev) => ({
@@ -165,7 +165,7 @@ export function SkinEditorPage() {
     }));
   };
 
-  /** 原生取色器写回：只写 RGB 部分，原值带 8 位 alpha 时保留后两位。 */
+
   const applyPicker = (key: SkinColorKey, rgbHex: string) => {
     const current = form.colors[key];
     const alpha = typeof current === "string" && HEX_COLOR.test(current) && current.length === 9 ? current.slice(7) : "";
@@ -188,7 +188,7 @@ export function SkinEditorPage() {
             base_skin: form.copyFrom,
             colors: form.colors,
           });
-      // 保存成功：选中新皮肤（回退与核对由 customSkins store 统一处理）并回外观页
+
       setCustomSkin(skin);
       navigate("/settings/appearance");
     } catch (error) {
@@ -355,7 +355,7 @@ export function SkinEditorPage() {
   );
 }
 
-/** 编辑器内预览：容器上以内联 CSS 变量覆盖 16 个值（合法值才注入，非法值落回当前皮肤）。 */
+
 function ColorPreview({ colors, valid }: { colors: SkinColors; valid: boolean }) {
   const inlineVars = useMemo(() => {
     const style: Record<string, string> = {};

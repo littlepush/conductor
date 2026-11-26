@@ -1,7 +1,7 @@
 import Combine
 import Foundation
 
-/// Drives the blank-draft page (design §3.2 "新建会话"): the one-time
+
 /// last-selected refill and the create-session send. The draft itself lives
 /// in the page's `ComposerModel` (same store key `DraftStore.blankKey`) —
 /// one source of truth for text, selectors and attachments.
@@ -121,7 +121,7 @@ final class NewSessionModel: ObservableObject {
 
     /// Creates the session with the first turn from the composer's draft
     /// (api.md §4.1). On success the blank draft is removed entirely
-    /// ("首次发送成功后删除空白草稿记录") and the created session id is
+
     /// returned for navigation. Failure keeps the complete draft.
     ///
     /// A timeout cannot be correlated afterwards: the response carries the

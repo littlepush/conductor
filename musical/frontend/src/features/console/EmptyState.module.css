@@ -1,13 +1,13 @@
 
-/* S2.4 空白草稿空态（定稿图：Logo Mark40 + BLANK SESSION + 说明行，
-   内容列 800 内水平居中，块顶距内容区上缘约 120px——按 PNG 扫描落值，
-   迭代以像素对比为准）。 */
+
+
+
 
 .empty {
   display: flex;
   flex-direction: column;
   align-items: center;
-  /* 块顶距内容区上缘 122px（S2.4 PNG 扫描：logo ink 233..262 逻辑 px） */
+
   padding-top: 122px;
 }
 

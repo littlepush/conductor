@@ -58,7 +58,7 @@ export function MobileConsolePage() {
   const serverId = serverParam ?? activeServerId;
   const sid = sidParam ? decodeURIComponent(sidParam) : null;
 
-  // 路由指到 /m/console（无 sid）= 空白草稿
+
   const servers = useServersStore((s) => s.servers);
   const server = servers.find((item) => item.id === serverId) ?? null;
 
@@ -116,7 +116,7 @@ function MobileConsoleInstance({ server, sid }: { server: ServerEntry; sid: stri
   const draftKey = sid ?? DRAFT_KEY_BLANK;
   const draft = useDraftStore((s) => s.drafts[draftKey]) ?? EMPTY_DRAFT;
 
-  // fixture 态：种子时间线（幂等）
+
   const seedSession = useTimelineStore((s) => s.seedSession);
   useEffect(() => {
     if (fx.kind !== "on" || !fixtureTimeline || !sid) {
@@ -128,7 +128,7 @@ function MobileConsoleInstance({ server, sid }: { server: ServerEntry; sid: stri
     }
   }, [fx.kind, fixtureTimeline, server, sid, seedSession]);
 
-  // WS 订阅：帧 → timeline store + 会话缓存失效（trailing 节流，同 web 口径）
+
   const ingestFrame = useTimelineStore((s) => s.ingestFrame);
   const ingestFrames = useTimelineStore((s) => s.ingestFrames);
   const throttleRef = useRef<number | null>(null);
@@ -152,7 +152,7 @@ function MobileConsoleInstance({ server, sid }: { server: ServerEntry; sid: stri
       sid,
       (frame) => {
         if (frame.frame === "session_title") {
-          // agent 侧标题更新：即时补丁列表与详情缓存（不进时间线归约）
+
           patchSessionTitle(queryClient, server.id, sid, frame.title);
           return;
         }
@@ -200,7 +200,7 @@ function MobileConsoleInstance({ server, sid }: { server: ServerEntry; sid: stri
     };
   }, [server.id, sid, resetSession]);
 
-  // 写操作后：kick 轮询 + 失效
+
   const afterWrite = useCallback(() => {
     if (channelRef.current) {
       kickChannel(channelRef.current);
@@ -211,7 +211,7 @@ function MobileConsoleInstance({ server, sid }: { server: ServerEntry; sid: stri
     }
   }, [server.id, sid, queryClient]);
 
-  // 挂载时队列快照对账（同 web 实例）
+
   useEffect(() => {
     if (sid) {
       resyncQueueForSession(server.id, sid);

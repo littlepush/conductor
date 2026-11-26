@@ -116,14 +116,14 @@ async def test_busy_publish_enqueues(podium_config) -> None:
         sub = subscribe(pod, sid)
         ctx_a = await make_busy(pod, sid, "A")
 
-        result = await publish_or_enqueue(pod, sid, "任务B")
+        result = await publish_or_enqueue(pod, sid, "taskB")
         assert isinstance(result, PublishEnqueued)
         rows = await pod.store.list_queued_tasks(sid)
         assert [row["queue_id"] for row in rows] == [result.queue_id]
         row = rows[0]
         assert row["provider"] == "fake"
         assert row["workdir"] == "/tmp/x"
-        assert json.loads(row["prompt_json"]) == [{"type": "text", "text": "任务B"}]
+        assert json.loads(row["prompt_json"]) == [{"type": "text", "text": "taskB"}]
         # A queued row is not a turn: the turns table has only A
         _, total = await pod.store.list_turns(sid, 50, 0)
         assert total == 1
@@ -131,7 +131,7 @@ async def test_busy_publish_enqueues(podium_config) -> None:
         frames = drain_frames(sub)
         enqueue = [f for f in frames if f.get("frame") == "queue" and f["action"] == "enqueue"]
         assert len(enqueue) == 1
-        assert enqueue[0]["item"]["prompt"] == [{"type": "text", "text": "任务B"}]
+        assert enqueue[0]["item"]["prompt"] == [{"type": "text", "text": "taskB"}]
         assert enqueue[0]["queued_count"] == 1
 
         # A terminal -> the hook drains -> B starts automatically
@@ -139,7 +139,7 @@ async def test_busy_publish_enqueues(podium_config) -> None:
         turns, total = await eventually(lambda: _two_turns(pod, sid))
         assert total == 2
         turn_b_row = next(
-            t for t in turns if t["prompt_json"] == '[{"type": "text", "text": "任务B"}]'
+            t for t in turns if t["prompt_json"] == '[{"type": "text", "text": "taskB"}]'
         )
         row_b = await wait_turn_terminal(pod.store, turn_b_row["turn_id"])
         assert row_b["status"] in (
@@ -164,17 +164,17 @@ async def test_drain_dequeues_head_keeps_rest_in_order(podium_config) -> None:
     async with running_podium(fake_config(podium_config)) as pod:
         sid = await make_session(pod.store)
         ctx_a = await make_busy(pod, sid, "A")
-        await publish_or_enqueue(pod, sid, "任务B")
-        await publish_or_enqueue(pod, sid, "任务C")
+        await publish_or_enqueue(pod, sid, "taskB")
+        await publish_or_enqueue(pod, sid, "taskC")
         assert await pod.store.count_queued_tasks(sid) == 2
 
         await pod.turn_manager._finalize(ctx_a, status="cancelled")  # noqa: SLF001
         # B dequeues first (one row left: C)
-        row_b = await eventually(lambda: find_turn_by_prompt(pod.store, sid, "任务B"))
+        row_b = await eventually(lambda: find_turn_by_prompt(pod.store, sid, "taskB"))
         assert await pod.store.count_queued_tasks(sid) == 1
         await wait_turn_terminal(pod.store, row_b["turn_id"])
         # B terminal -> C dequeues
-        row_c = await eventually(lambda: find_turn_by_prompt(pod.store, sid, "任务C"))
+        row_c = await eventually(lambda: find_turn_by_prompt(pod.store, sid, "taskC"))
         await wait_turn_terminal(pod.store, row_c["turn_id"])
         assert await pod.store.count_queued_tasks(sid) == 0
         # FIFO: B was created before C
@@ -200,11 +200,11 @@ async def test_orchestrated_finalize_triggers_drain(podium_config) -> None:
         await insert_queued(
             pod,
             sid,
-            "排队编排任务",
+            "dune forest cedar sky task",
             template_name="queued-orch",
             template_json=json.dumps(body, ensure_ascii=False),
         )
-        install_runner(pod, {"a": "OUT", "b": "完成"})  # noqa: SLF001 - test wiring
+        install_runner(pod, {"a": "OUT", "b": "completed"})  # noqa: SLF001 - test wiring
         template_row = await pod.store.get_template("queued-orch")
         ctx = await pod.turn_manager.publish_orchestrated_turn(
             session_id=sid,
@@ -214,7 +214,9 @@ async def test_orchestrated_finalize_triggers_drain(podium_config) -> None:
         )
         await wait_turn_terminal(pod.store, ctx.turn_id)
 
-        queued_turn = await eventually(lambda: find_turn_by_prompt(pod.store, sid, "排队编排任务"))
+        queued_turn = await eventually(
+            lambda: find_turn_by_prompt(pod.store, sid, "dune forest cedar sky task")
+        )
         assert queued_turn["mode"] == "orchestrated"
         assert queued_turn["template_name"] == "queued-orch"
         row = await wait_turn_terminal(pod.store, queued_turn["turn_id"])
@@ -231,20 +233,24 @@ async def test_publish_when_idle_but_queue_nonempty_keeps_fifo(podium_config) ->
     """Publishing while idle but with a non-empty queue: the new input goes to the tail and the head starts immediately (race branch)."""
     async with running_podium(fake_config(podium_config)) as pod:
         sid = await make_session(pod.store)
-        await insert_queued(pod, sid, "排队的B")
+        await insert_queued(pod, sid, "queuedB")
 
-        result = await publish_or_enqueue(pod, sid, "后来的C")
+        result = await publish_or_enqueue(pod, sid, "after grove brook gold mossC")
         assert isinstance(result, PublishEnqueued)
         # The head B starts immediately
-        row_b = await eventually(lambda: find_turn_by_prompt(pod.store, sid, "排队的B"))
+        row_b = await eventually(lambda: find_turn_by_prompt(pod.store, sid, "queuedB"))
         assert row_b["status"] in ("pending", "running")
         # C stays in the queue (the only row)
         rows = await pod.store.list_queued_tasks(sid)
         assert len(rows) == 1
-        assert json.loads(rows[0]["prompt_json"]) == [{"type": "text", "text": "后来的C"}]
+        assert json.loads(rows[0]["prompt_json"]) == [
+            {"type": "text", "text": "after grove brook gold mossC"}
+        ]
         await wait_turn_terminal(pod.store, row_b["turn_id"])
         # B terminal -> C dequeues and runs
-        row_c = await eventually(lambda: find_turn_by_prompt(pod.store, sid, "后来的C"))
+        row_c = await eventually(
+            lambda: find_turn_by_prompt(pod.store, sid, "after grove brook gold mossC")
+        )
         await wait_turn_terminal(pod.store, row_c["turn_id"])
 
 
@@ -258,8 +264,8 @@ async def test_run_now_preempts_and_preferred_dequeues_first(podium_config) -> N
     async with running_podium(fake_config(podium_config)) as pod:
         sid = await make_session(pod.store)
         ctx_a = await make_busy(pod, sid, "A")
-        await publish_or_enqueue(pod, sid, "任务X")
-        queue_y = await publish_or_enqueue(pod, sid, "任务Y")
+        await publish_or_enqueue(pod, sid, "taskX")
+        queue_y = await publish_or_enqueue(pod, sid, "taskY")
 
         result = await pod.turn_manager.queue_manager.run_now(sid, queue_y.queue_id)
         assert result["status"] == "preempting"
@@ -272,13 +278,13 @@ async def test_run_now_preempts_and_preferred_dequeues_first(podium_config) -> N
 
         # A terminal -> the preferred item Y (not the head X) dequeues
         await pod.turn_manager._finalize(ctx_a, status="cancelled")  # noqa: SLF001
-        row_y = await eventually(lambda: find_turn_by_prompt(pod.store, sid, "任务Y"))
+        row_y = await eventually(lambda: find_turn_by_prompt(pod.store, sid, "taskY"))
         # The flag is cleared immediately after dequeuing
         assert pod.turn_manager.queue_manager.preferred_next(sid) is None
         assert await pod.store.count_queued_tasks(sid) == 1  # X is still in the queue
         await wait_turn_terminal(pod.store, row_y["turn_id"])
         # Y terminal -> X dequeues
-        row_x = await eventually(lambda: find_turn_by_prompt(pod.store, sid, "任务X"))
+        row_x = await eventually(lambda: find_turn_by_prompt(pod.store, sid, "taskX"))
         await wait_turn_terminal(pod.store, row_x["turn_id"])
         assert await pod.store.count_queued_tasks(sid) == 0
 
@@ -289,8 +295,8 @@ async def test_run_now_later_click_wins(podium_config) -> None:
     async with running_podium(fake_config(podium_config)) as pod:
         sid = await make_session(pod.store)
         await make_busy(pod, sid, "A")
-        queue_x = await publish_or_enqueue(pod, sid, "任务X")
-        queue_y = await publish_or_enqueue(pod, sid, "任务Y")
+        queue_x = await publish_or_enqueue(pod, sid, "taskX")
+        queue_y = await publish_or_enqueue(pod, sid, "taskY")
         qm = pod.turn_manager.queue_manager
         await qm.run_now(sid, queue_x.queue_id)
         assert qm.preferred_next(sid) == queue_x.queue_id
@@ -306,8 +312,8 @@ async def test_withdraw_preferred_falls_back_to_head(podium_config) -> None:
     async with running_podium(fake_config(podium_config)) as pod:
         sid = await make_session(pod.store)
         ctx_a = await make_busy(pod, sid, "A")
-        await publish_or_enqueue(pod, sid, "任务X")
-        queue_y = await publish_or_enqueue(pod, sid, "任务Y")
+        await publish_or_enqueue(pod, sid, "taskX")
+        queue_y = await publish_or_enqueue(pod, sid, "taskY")
         qm = pod.turn_manager.queue_manager
         await qm.run_now(sid, queue_y.queue_id)
         assert qm.preferred_next(sid) == queue_y.queue_id
@@ -317,10 +323,10 @@ async def test_withdraw_preferred_falls_back_to_head(podium_config) -> None:
         assert await pod.store.count_queued_tasks(sid) == 1
 
         await pod.turn_manager._finalize(ctx_a, status="cancelled")  # noqa: SLF001
-        row_x = await eventually(lambda: find_turn_by_prompt(pod.store, sid, "任务X"))
+        row_x = await eventually(lambda: find_turn_by_prompt(pod.store, sid, "taskX"))
         await wait_turn_terminal(pod.store, row_x["turn_id"])
         # No trace of Y anywhere in the queue
-        assert await find_turn_by_prompt(pod.store, sid, "任务Y") is None
+        assert await find_turn_by_prompt(pod.store, sid, "taskY") is None
 
 
 @pytest.mark.asyncio
@@ -329,11 +335,11 @@ async def test_stale_preferred_mark_falls_back_to_head(podium_config) -> None:
     async with running_podium(fake_config(podium_config)) as pod:
         sid = await make_session(pod.store)
         ctx_a = await make_busy(pod, sid, "A")
-        await publish_or_enqueue(pod, sid, "任务X")
+        await publish_or_enqueue(pod, sid, "taskX")
         qm = pod.turn_manager.queue_manager
         qm._preferred_next[sid] = "qu_not_exists"  # noqa: SLF001 - build a stale flag
         await pod.turn_manager._finalize(ctx_a, status="cancelled")  # noqa: SLF001
-        row_x = await eventually(lambda: find_turn_by_prompt(pod.store, sid, "任务X"))
+        row_x = await eventually(lambda: find_turn_by_prompt(pod.store, sid, "taskX"))
         await wait_turn_terminal(pod.store, row_x["turn_id"])
         assert qm.preferred_next(sid) is None
 
@@ -345,7 +351,7 @@ async def test_run_now_not_found(podium_config) -> None:
         sid = await make_session(pod.store)
         qm = pod.turn_manager.queue_manager
         assert (await qm.run_now(sid, "qu_missing"))["status"] == "not_found"
-        queue_x = await insert_queued(pod, sid, "任务X")
+        queue_x = await insert_queued(pod, sid, "taskX")
         # Belonging to another session
         other = await make_session(pod.store)
         assert (await qm.run_now(other, queue_x))["status"] == "not_found"
@@ -369,8 +375,8 @@ async def test_dequeue_failure_creates_failed_turn_and_continues(
         sid = await make_session(pod.store)
         sub = subscribe(pod, sid)
         ctx_a = await make_busy(pod, sid, "A")
-        queue_b = await publish_or_enqueue(pod, sid, "会失败的B")
-        await publish_or_enqueue(pod, sid, "任务C")
+        queue_b = await publish_or_enqueue(pod, sid, "grove sun sky wood failure ofB")
+        await publish_or_enqueue(pod, sid, "taskC")
         qm = pod.turn_manager.queue_manager
         # B is the preferred item: a dequeue failure must still clear the flag
         qm._preferred_next[sid] = queue_b.queue_id  # noqa: SLF001
@@ -381,7 +387,7 @@ async def test_dequeue_failure_creates_failed_turn_and_continues(
         async def flaky(item, *, turn_id):
             calls["n"] += 1
             if calls["n"] == 1:
-                raise RuntimeError("workdir 在排队期间被删除")
+                raise RuntimeError("workdir shore fir grove frost delete")
             return await orig(item, turn_id=turn_id)
 
         monkeypatch.setattr(qm, "_publish_dequeued", flaky)
@@ -389,17 +395,19 @@ async def test_dequeue_failure_creates_failed_turn_and_continues(
         await pod.turn_manager._finalize(ctx_a, status="cancelled")  # noqa: SLF001
 
         # B: failed turn + materialized user message + error code
-        failed = await eventually(lambda: find_turn_by_prompt(pod.store, sid, "会失败的B"))
+        failed = await eventually(
+            lambda: find_turn_by_prompt(pod.store, sid, "grove sun sky wood failure ofB")
+        )
         assert failed["status"] == "failed"
         assert failed["error_code"] == "dequeue_failed"
-        assert "workdir 在排队期间被删除" in failed["error_message"]
+        assert "workdir shore fir grove frost delete" in failed["error_message"]
         messages, total = await pod.store.list_messages_by_turn(failed["turn_id"], 10, 0)
         assert total == 1
         assert messages[0]["role"] == "user"
-        assert messages[0]["content_text"] == "会失败的B"
+        assert messages[0]["content_text"] == "grove sun sky wood failure ofB"
         # The flag is cleared + the queue advances: C dequeues and runs normally
         assert qm.preferred_next(sid) is None
-        row_c = await eventually(lambda: find_turn_by_prompt(pod.store, sid, "任务C"))
+        row_c = await eventually(lambda: find_turn_by_prompt(pod.store, sid, "taskC"))
         await wait_turn_terminal(pod.store, row_c["turn_id"])
         assert await pod.store.count_queued_tasks(sid) == 0
         # Frames: the dequeue (B's turn_id = the failed turn) + the failed turn frame
@@ -416,11 +424,11 @@ async def test_startup_drain_runs_head_when_idle(podium_config) -> None:
     """A queued row preset in the database with nothing in flight: startup drain runs the head automatically."""
     async with running_podium(fake_config(podium_config)) as pod:
         sid = await make_session(pod.store)
-        await insert_queued(pod, sid, "排队的B")
+        await insert_queued(pod, sid, "queuedB")
         assert await pod.store.count_queued_tasks(sid) == 1
         started = await pod.turn_manager.drain_startup_queues()
         assert started == 1
-        row_b = await eventually(lambda: find_turn_by_prompt(pod.store, sid, "排队的B"))
+        row_b = await eventually(lambda: find_turn_by_prompt(pod.store, sid, "queuedB"))
         await wait_turn_terminal(pod.store, row_b["turn_id"])
         assert await pod.store.count_queued_tasks(sid) == 0
 
@@ -441,13 +449,13 @@ async def test_startup_drain_after_d14_recovery(podium_config) -> None:
             status="running",
             created_at="t0",
         )
-        await insert_queued(pod, sid, "排队的B")
+        await insert_queued(pod, sid, "queuedB")
         await pod.turn_manager.recover_on_startup()
         row = await pod.store.get_turn("tn_stale")
         assert row["status"] == "incomplete"
         started = await pod.turn_manager.drain_startup_queues()
         assert started == 1
-        row_b = await eventually(lambda: find_turn_by_prompt(pod.store, sid, "排队的B"))
+        row_b = await eventually(lambda: find_turn_by_prompt(pod.store, sid, "queuedB"))
         await wait_turn_terminal(pod.store, row_b["turn_id"])
 
 
@@ -459,7 +467,7 @@ async def test_delete_session_cascades_queue_and_preferred(podium_config) -> Non
     """Deleting a session: queued rows are cascade-deleted, and the preferred flag is cleared along with them."""
     async with running_podium(fake_config(podium_config)) as pod:
         sid = await make_session(pod.store)
-        queue_x = await insert_queued(pod, sid, "任务X")
+        queue_x = await insert_queued(pod, sid, "taskX")
         qm = pod.turn_manager.queue_manager
         qm._preferred_next[sid] = queue_x  # noqa: SLF001
         async with (
@@ -481,11 +489,11 @@ async def test_run_now_idle_publish_failure_returns_failed(podium_config, monkey
     async with running_podium(fake_config(podium_config)) as pod:
         sid = await make_session(pod.store)
         qm = pod.turn_manager.queue_manager
-        await insert_queued(pod, sid, "会失败的B")
-        await insert_queued(pod, sid, "任务C")
+        await insert_queued(pod, sid, "grove sun sky wood failure ofB")
+        await insert_queued(pod, sid, "taskC")
 
         async def always_fail(item, *, turn_id):
-            raise RuntimeError("workdir 在排队期间被删除")
+            raise RuntimeError("workdir shore fir grove frost delete")
 
         monkeypatch.setattr(qm, "_publish_dequeued", always_fail)
         result = await qm.run_now(sid, (await pod.store.list_queued_tasks(sid))[0]["queue_id"])
@@ -514,7 +522,7 @@ async def test_enqueue_resolves_provider_default_and_fails_fast(podium_config) -
                 session_id=sid,
                 provider=None,
                 workdir="/tmp/x",
-                prompt_blocks=[{"type": "text", "text": "任务B"}],
+                prompt_blocks=[{"type": "text", "text": "taskB"}],
             )
         assert await pod.store.count_queued_tasks(sid) == 0  # fail-fast, no queued row
 
@@ -525,7 +533,7 @@ async def test_enqueue_resolves_provider_default_and_fails_fast(podium_config) -
             session_id=sid_default,
             provider=None,
             workdir="/tmp/x",
-            prompt_blocks=[{"type": "text", "text": "任务B"}],
+            prompt_blocks=[{"type": "text", "text": "taskB"}],
         )
         assert isinstance(result, PublishEnqueued)
         row = await pod.store.get_queued_task(result.queue_id)
@@ -537,7 +545,7 @@ async def test_enqueue_resolves_provider_default_and_fails_fast(podium_config) -
         body = {
             "name": "no-provider",
             "entry": "a",
-            "steps": {"a": {"config": "做 A"}},
+            "steps": {"a": {"config": "do A"}},
         }
         await pod.store.insert_template(
             name="no-provider",
@@ -550,7 +558,7 @@ async def test_enqueue_resolves_provider_default_and_fails_fast(podium_config) -
             session_id=sid,
             provider=None,
             workdir="/tmp/x",
-            prompt_blocks=[{"type": "text", "text": "编排B"}],
+            prompt_blocks=[{"type": "text", "text": "orchestrationB"}],
             template_row=template_row,
         )
         assert isinstance(result, PublishEnqueued)
@@ -569,11 +577,11 @@ async def test_frame_order_terminal_then_dequeue_then_pending(podium_config) -> 
         sid = await make_session(pod.store)
         sub = subscribe(pod, sid)
         ctx_a = await make_busy(pod, sid, "A")
-        queue_b = await publish_or_enqueue(pod, sid, "任务B")
+        queue_b = await publish_or_enqueue(pod, sid, "taskB")
         drain_frames(sub)  # drop the pending / enqueue frames from before
 
         await pod.turn_manager._finalize(ctx_a, status="cancelled")  # noqa: SLF001
-        await eventually(lambda: find_turn_by_prompt(pod.store, sid, "任务B"))
+        await eventually(lambda: find_turn_by_prompt(pod.store, sid, "taskB"))
         frames = drain_frames(sub)
         # Find the three key frames in order: previous turn terminal -> dequeue -> new turn pending
         seq = [
@@ -602,7 +610,7 @@ async def test_publish_or_enqueue_starts_when_idle(podium_config) -> None:
     """Idle with an empty queue: publish_or_enqueue executes directly (PublishStarted), behavior unchanged."""
     async with running_podium(fake_config(podium_config)) as pod:
         sid = await make_session(pod.store)
-        result = await publish_or_enqueue(pod, sid, "任务A")
+        result = await publish_or_enqueue(pod, sid, "taskA")
         assert isinstance(result, PublishStarted)
         assert result.ctx.task is not None
         row = await wait_turn_terminal(pod.store, result.ctx.turn_id)

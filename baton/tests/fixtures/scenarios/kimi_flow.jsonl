@@ -6,5 +6,5 @@
 {"op":"notify","update":{"sessionUpdate":"tool_call_update","toolCallId":"0:tool_a1","title":"Running: sed -n '1p' f","kind":"execute","status":"completed","content":[{"type":"content","content":{"type":"text","text":"hello"}}],"rawOutput":"hello"}}
 {"op":"notify","update":{"sessionUpdate":"tool_call","toolCallId":"0:tool_r1","title":"Read","kind":"read","status":"pending","rawInput":{"file_path":"note.txt"},"content":[{"type":"content","content":{"type":"text","text":""}}]}}
 {"op":"notify","update":{"sessionUpdate":"tool_call_update","toolCallId":"0:tool_r1","title":"Read","kind":"read","status":"completed","content":[{"type":"content","content":{"type":"text","text":"note body"}}],"rawOutput":"note body"}}
-{"op":"notify","update":{"sessionUpdate":"agent_message_chunk","messageId":"kimi_msg_1","content":{"type":"text","text":"完成"}}}
+{"op":"notify","update":{"sessionUpdate":"agent_message_chunk","messageId":"kimi_msg_1","content":{"type":"text","text":"completed"}}}
 {"op":"stop","stopReason":"end_turn"}

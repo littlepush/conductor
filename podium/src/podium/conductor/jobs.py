@@ -58,11 +58,11 @@ logger = logging.getLogger("podium.jobs")
 STDERR_TAIL_MAX = 4096
 # The cumulative cap of the continuous stderr / stdout draining (prevents the pipe from filling up and blocking the subprocess)
 STDERR_DRAIN_CAP = 64 * 1024
-# exit 4 且 stdout / stderr 均无输出时落库的兜底说明（Issue #57）
+
 EXIT4_NO_CAPTURE_MESSAGE = (
     "baton exited with code 4 and no error output was captured (both stdout and stderr are empty)"
 )
-# exit 2 且 stdout / stderr 均无输出时落库的固定说明（Issue #90：与 exit 4 同一处理）
+
 EXIT2_NO_CAPTURE_MESSAGE = (
     "baton exited with code 2 and no error output was captured (both stdout and stderr are empty)"
 )
@@ -117,10 +117,7 @@ class ActiveTurn:
     # baton settles the provider default. Orchestration step jobs keep it None (the step-level model
     # field is a later template-DSL extension).
     model: str | None = None
-    # 无响应双计时（Issue #278）：非 None 时 spawn argv 带
-    # --first-token-timeout=<v> / --event-gap-timeout=<v>（baton 侧执行）；
-    # None = 不传，baton 两个计时都关闭（旧行为）。编排步骤由引擎按候选
-    # 数算值；简单 turn / 格式化执行取单 provider 长值
+
     first_token_timeout_seconds: float | None = None
     event_gap_timeout_seconds: float | None = None
     job_id: str | None = None
@@ -170,10 +167,7 @@ class ActiveTurn:
     # An answer that has been submitted but not yet delivered to baton (stored while the WS is down during a pause wait;
     # resent after reconnect, the delivered flag marks whether it has been delivered)
     human_answer: dict[str, Any] | None = None
-    # agent_question 应答提交时已物化 origin=human 消息（api/turns.py
-    # _submit_agent_answer，Issue #120）：置位后 baton 的 §7.1.7 接续原文 chunk
-    # 不再重复落库 / 转发（internal/baton_ws.py 摄取处判本标记）。内存标记，
-    # podium 在等待期重启会丢——那时退化成两条重复记录，可接受的降级。
+
     human_answer_recorded: bool = False
     # The latest event_id from baton that has been persisted for this turn (advanced batch by batch by the write confirmation pipeline
     # internal/ingest.py; the attach_ack on reconnect carries it, and baton only resends frames after this
@@ -213,16 +207,11 @@ def reconcile_exit(
         # exit 0 but turn_finished never arrived (reconciliation fallback)
         return "incomplete", None, None
     if exit_code == 2:
-        # 启动自检失败的原因取法与 exit 4 对齐（Issue #90）：baton 把"启动自检失败：
-        # <原因>"打印在 stdout（out_print），此前只读 stderr 导致原因全部落空——
-        # 界面只能看到 startup_check_failed 编码，看不到"未知 agent id"之类的真因。
         message = stdout_tail.strip() or stderr_tail.strip()
         return "failed", "startup_check_failed", (message or EXIT2_NO_CAPTURE_MESSAGE)
     if exit_code == 3:
         return "failed", "attach_rejected", None
-    # exit 4（turn error）：baton 的 stdout / stderr 尾巴是原始错误信息来源，带回 error_message
-    # （baton 把"agent 会话建立失败：<原因>"打在 stdout，优先取 stdout；
-    #   两路都空时给一句固定兜底说明，不再落库为空——否则界面只能显示 unknown）
+
     if exit_code == 4:
         message = stdout_tail.strip() or stderr_tail.strip()
         return "error", None, (message or EXIT4_NO_CAPTURE_MESSAGE)
@@ -379,8 +368,7 @@ class JobRunner:
             argv.append(f"--thought-level={ctx.thought_level}")
         if getattr(ctx, "model", None):
             argv.append(f"--model={ctx.model}")
-        # 无响应双计时（Issue #278）：与 --model 同一的等号写法（数值无注入
-        # 风险，风格保持一致）；%g 输出 180 / 600 / 1.5 这类紧凑形式
+
         if getattr(ctx, "first_token_timeout_seconds", None):
             argv.append(f"--first-token-timeout={ctx.first_token_timeout_seconds:g}")
         if getattr(ctx, "event_gap_timeout_seconds", None):
@@ -403,8 +391,6 @@ class JobRunner:
             proc = await asyncio.create_subprocess_exec(
                 *self.build_spawn_argv(ctx),
                 env=env,
-                # stdout 不再丢弃（Issue #57）：baton 把"agent 会话建立失败：<原因>"
-                # 打在 stdout，必须采集才能作为 exit=4 对账的原始错误信息
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
             )
@@ -513,8 +499,7 @@ class JobRunner:
                 error_message=(spawn_error or "")[:STDERR_TAIL_MAX],
             )
         ctx.process = proc
-        # spawn 成功即启动两路输出采集（越早越好，缩小子进程写满管道无人排空的窗口）；
-        # 后续任何一步抛异常时在 finally 里取消任务并收尾，避免 drain 任务游离
+
         stdout_task = asyncio.get_running_loop().create_task(drain_stderr(proc.stdout))
         stderr_task = asyncio.get_running_loop().create_task(drain_stderr(proc.stderr))
         try:
@@ -533,7 +518,7 @@ class JobRunner:
         stdout_task: asyncio.Task,
         stderr_task: asyncio.Task,
     ) -> JobOutcome:
-        """等待进程退出 -> 等事件流排空 -> 收尾巴 -> 对账落库（_execute_once 的后半段）。"""
+        """Run and reconcile."""
         if ctx.job_id is not None:
             started_at = now_ts()
             launch_id = ctx.launch_id

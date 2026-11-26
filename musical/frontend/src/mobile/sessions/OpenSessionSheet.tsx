@@ -58,7 +58,7 @@ export function OpenSessionSheet() {
   );
 }
 
-/** NEW BLANK：server chips + workdir 输入行（CREATE 行内）+ 补全浮层 */
+
 function BlankTab() {
   const navigate = useNavigate();
   const servers = useServersStore((s) => s.servers);
@@ -75,7 +75,7 @@ function BlankTab() {
   const health = useServersHealth(server ? [server] : [], null);
   const online = health[0]?.kind === "ok";
 
-  // 补全：本地最近（本服务器）置顶 + 服务器目录候选（GET /api/fs 按父目录）
+
   const parent = workdir.includes("/") ? workdir.slice(0, workdir.lastIndexOf("/")) : "";
   const dirsQuery = useQuery({
     queryKey: ["m-fs", serverId, parent],
@@ -83,8 +83,8 @@ function BlankTab() {
     retry: 0,
     queryFn: () => listServerDirectories(server as NonNullable<typeof server>, parent),
   });
-  // 最近记录在 localStorage（不响应式）：不 useMemo，每次渲染直接读
-  //（浮层重开 / 换服务器时自然重读最新值，量小无性能问题）
+
+
   const recents = loadRecentWorkdirs().filter((r) => r.serverId === serverId).slice(0, 3);
   const dirCandidates = useMemo(() => {
     const entries = dirsQuery.data?.entries ?? [];
@@ -195,7 +195,7 @@ function BlankTab() {
   );
 }
 
-/** OPEN HISTORY：server chips + 服务端搜索 + 列表 + ✕ 删除 + OPEN SELECTED */
+
 function HistoryTab() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -276,7 +276,7 @@ function HistoryTab() {
                 >
                   <span className={styles.historyTitle}>{item.title}</span>
                   <span className={styles.historyMeta}>
-                    {/* 首段文案口径见 sessionMetaFirstLabel（模板会话回退首个模板名，Issue #115） */}
+                    {}
                     {server.name} · {sessionMetaFirstLabel(item)} · {item.active_turn ? "…" : ""}
                   </span>
                 </button>
@@ -324,7 +324,7 @@ function HistoryTab() {
   );
 }
 
-/** 历史列表查询（各服务器 ?q= 全局搜索，防抖由 staleTime + 手动触发近似） */
+
 function useQueriesWrapper(
   servers: ReturnType<typeof useServersStore.getState>["servers"],
   q: string,

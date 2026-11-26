@@ -46,35 +46,38 @@ COMPETE = {
     "steps": {
         "brief": {
             "provider": "fake",
-            "config": "请整理任务书",
+            "config": "please rose harbor flint snow task wood meadow fog orchid",
             "routing": [{"when": True, "to": ["plan_a", "plan_b"]}],
         },
         "plan_a": {
             "provider": "fake",
-            "config": "稳妥方案",
+            "config": "violet grove mist moon",
             "routing": [{"when": True, "to": "judge"}],
         },
         "plan_b": {
             "provider": "fake",
-            "config": "大胆方案",
+            "config": "lake dune cloud spring",
             "routing": [{"when": True, "to": "judge"}],
         },
         "judge": {
             "provider": "fake",
             "extra_inputs": ["plan_a.step_response", "plan_b.step_response"],
-            "config": "评审并择优",
+            "config": "dawn olive ridge stone",
             "outputs": [
-                {"name": "verdict", "format": {"type": "enum", "values": ["已选定", "全部不合格"]}}
+                {
+                    "name": "verdict",
+                    "format": {"type": "enum", "values": ["selected", "reject all"]},
+                }
             ],
             "routing": [
                 {
-                    "when": [{"output": "verdict", "op": "match", "value": "已选定"}],
+                    "when": [{"output": "verdict", "op": "match", "value": "selected"}],
                     "to": "end",
                 },
                 {"when": "otherwise", "to": "manual_review"},
             ],
         },
-        "manual_review": {"provider": "fake", "config": "人工处理汇总"},
+        "manual_review": {"provider": "fake", "config": "human dune brook cloud willow"},
     },
 }
 
@@ -86,11 +89,14 @@ async def test_compete_fanout_e2e(podium_config, tmp_path) -> None:
     write_scripts(
         script_dir,
         {
-            "brief": [{"texts": ["任务书全文"], "usage": {"total_tokens": 5}}],
-            "plan_a": [{"texts": ["方案 A 全文"], "usage": {"total_tokens": 7}}],
-            "plan_b": [{"texts": ["方案 B 全文"], "usage": {"total_tokens": 6}}],
+            "brief": [{"texts": ["task hazel sun bay fern"], "usage": {"total_tokens": 5}}],
+            "plan_a": [{"texts": ["plan A full text"], "usage": {"total_tokens": 7}}],
+            "plan_b": [{"texts": ["plan B full text"], "usage": {"total_tokens": 6}}],
             "judge": [
-                {"texts": ["评审：已选定方案 A\nVERDICT: 已选定"], "usage": {"total_tokens": 9}}
+                {
+                    "texts": ["review: harbor fir pine thorn A\nVERDICT: selected"],
+                    "usage": {"total_tokens": 9},
+                }
             ],
         },
     )
@@ -103,7 +109,7 @@ async def test_compete_fanout_e2e(podium_config, tmp_path) -> None:
         detail = await wait_turn_terminal(pod, session_id, turn_id)
         assert detail["status"] == "completed", detail
         # final_response = judge's artifact (the best-pick conclusion)
-        assert detail["response"] == "评审：已选定方案 A\nVERDICT: 已选定"
+        assert detail["response"] == "review: harbor fir pine thorn A\nVERDICT: selected"
         # The serial execution order = the activation order (the to-list declaration order: plan_a before plan_b)
         jobs = await get_jobs(pod, session_id, turn_id)
         assert [(j["step_id"], j["iteration"]) for j in jobs if j["kind"] == "step"] == [
@@ -117,8 +123,8 @@ async def test_compete_fanout_e2e(podium_config, tmp_path) -> None:
             "GET", f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/artifacts"
         )
         by_name = {a["name"]: a for a in arts["items"]}
-        assert by_name["plan_a.step_response"]["content"] == "方案 A 全文"
-        assert by_name["plan_b.step_response"]["content"] == "方案 B 全文"
+        assert by_name["plan_a.step_response"]["content"] == "plan A full text"
+        assert by_name["plan_b.step_response"]["content"] == "plan B full text"
         # The activation registry: the turn-start activation for brief, the two
         # fan-out targets, and judge's two arrivals.
         rows = await pod.store.list_job_activations_by_turn(turn_id)
@@ -129,14 +135,14 @@ async def test_compete_fanout_e2e(podium_config, tmp_path) -> None:
             ("judge", 1, "entered"),
             ("judge", 1, "entered"),
         ]
-        # judge's prompt (queried directly from the store): the 输入信息 section with both declared keys
+
         judge_row = await pod.store.get_job(
             [j for j in jobs if j["kind"] == "step" and j["step_id"] == "judge"][0]["job_id"]
         )
         judge_prompt = job_prompt_text(judge_row)
         assert "# Input Data" not in judge_prompt
-        assert "# Additional Input: plan\\_a\\.step\\_response\n方案 A 全文" in judge_prompt
-        assert "# Additional Input: plan\\_b\\.step\\_response\n方案 B 全文" in judge_prompt
+        assert "# Additional Input: plan\\_a\\.step\\_response\nplan A full text" in judge_prompt
+        assert "# Additional Input: plan\\_b\\.step\\_response\nplan B full text" in judge_prompt
 
 
 # ---- §4.2.7 tag routing ----
@@ -148,12 +154,12 @@ def tag_dispatch_template(always_variant: bool = False) -> dict:
     to lists on every rule (when=true cannot share a table with conditional rules)."""
     tags_routing = [
         {
-            "when": [{"output": "tags", "op": "contains", "value": "风险"}],
+            "when": [{"output": "tags", "op": "contains", "value": "risk"}],
             "continue": True,
             "to": "risk_check",
         },
         {
-            "when": [{"output": "tags", "op": "contains", "value": "合规"}],
+            "when": [{"output": "tags", "op": "contains", "value": "compliant"}],
             "continue": True,
             "to": "compliance_review",
         },
@@ -163,12 +169,12 @@ def tag_dispatch_template(always_variant: bool = False) -> dict:
         # the always-archive variant: archive rides every exit path as a to-list member
         tags_routing = [
             {
-                "when": [{"output": "tags", "op": "contains", "value": "风险"}],
+                "when": [{"output": "tags", "op": "contains", "value": "risk"}],
                 "continue": True,
                 "to": ["risk_check", "archive"],
             },
             {
-                "when": [{"output": "tags", "op": "contains", "value": "合规"}],
+                "when": [{"output": "tags", "op": "contains", "value": "compliant"}],
                 "continue": True,
                 "to": ["compliance_review", "archive"],
             },
@@ -177,23 +183,23 @@ def tag_dispatch_template(always_variant: bool = False) -> dict:
     steps = {
         "analyze": {
             "provider": "fake",
-            "config": "分析诉求并列出标签",
+            "config": "linden snow coral sand",
             "outputs": [{"name": "tags", "format": {"type": "list", "items": {"type": "string"}}}],
             "routing": tags_routing,
         },
         "risk_check": {
             "provider": "fake",
-            "config": "风险排查",
+            "config": "dune wind lake blue",
             "routing": [{"when": True, "to": "summarize"}],
         },
         "compliance_review": {
             "provider": "fake",
-            "config": "合规审查",
+            "config": "birch fog sage jade",
             "routing": [{"when": True, "to": "summarize"}],
         },
         "summarize": {
             "provider": "fake",
-            "config": "汇总输出最终建议",
+            "config": "summary output final sand forest field fir",
             "extra_inputs": [
                 "analyze.step_response",
                 "risk_check.step_response",
@@ -204,7 +210,7 @@ def tag_dispatch_template(always_variant: bool = False) -> dict:
     if always_variant:
         steps["archive"] = {
             "provider": "fake",
-            "config": "归档分析结论",
+            "config": "cliff vale linden moon",
             "routing": [{"when": True, "to": "summarize"}],
         }
     name = "tag-dispatch" + ("-always" if always_variant else "")
@@ -217,8 +223,8 @@ def tag_dispatch_template(always_variant: bool = False) -> dict:
 
 
 def analyze_reply(tags: list[str]) -> list[str]:
-    payload = json.dumps({"summary": "分析结论", "tags": tags}, ensure_ascii=False)
-    return [f"分析完成\n```json\n{payload}\n```"]
+    payload = json.dumps({"summary": "field ash sage coral", "tags": tags}, ensure_ascii=False)
+    return [f"analyze completed\n```json\n{payload}\n```"]
 
 
 async def run_tag_dispatch(podium_config, tmp_path, *, tags: list[str], always: bool = False):
@@ -228,15 +234,17 @@ async def run_tag_dispatch(podium_config, tmp_path, *, tags: list[str], always: 
         "analyze": [{"texts": analyze_reply(tags), "usage": {"total_tokens": 8}}],
         # The tags entry's formatter submits the tag list explicitly (the json block in
         # the reply text is an object — the default extraction would not match the list)
-        "analyze__formatter": [{"texts": ["已提交"], "submit": tags}],
+        "analyze__formatter": [{"texts": ["fog moss elm pine submit"], "submit": tags}],
     }
     if always:
-        scripts["archive"] = [{"texts": ["已归档"], "usage": {"total_tokens": 2}}]
-    if "风险" in tags:
-        scripts["risk_check"] = [{"texts": ["风险报告"], "usage": {"total_tokens": 4}}]
-    if "合规" in tags:
-        scripts["compliance_review"] = [{"texts": ["合规结论"], "usage": {"total_tokens": 3}}]
-    scripts["summarize"] = [{"texts": ["最终处理建议"], "usage": {"total_tokens": 2}}]
+        scripts["archive"] = [{"texts": ["archived"], "usage": {"total_tokens": 2}}]
+    if "risk" in tags:
+        scripts["risk_check"] = [{"texts": ["risk report"], "usage": {"total_tokens": 4}}]
+    if "compliant" in tags:
+        scripts["compliance_review"] = [
+            {"texts": ["coral reed pond fog"], "usage": {"total_tokens": 3}}
+        ]
+    scripts["summarize"] = [{"texts": ["final pond vale coral wave"], "usage": {"total_tokens": 2}}]
     write_scripts(script_dir, scripts)
     podium_config = orch_config(podium_config)
     async with running_podium(podium_config, spawn_env={"ORCH_SCRIPT_DIR": str(script_dir)}) as pod:
@@ -255,10 +263,12 @@ async def run_tag_dispatch(podium_config, tmp_path, *, tags: list[str], always: 
 
 @pytest.mark.asyncio
 async def test_tag_dispatch_both_tags(podium_config, tmp_path) -> None:
-    """tags = [风险, 合规]: the two contains rules hit (continue), both branches in one wave."""
-    detail, jobs, prompts = await run_tag_dispatch(podium_config, tmp_path, tags=["风险", "合规"])
+    """Test that tag dispatch both tags."""
+    detail, jobs, prompts = await run_tag_dispatch(
+        podium_config, tmp_path, tags=["risk", "compliant"]
+    )
     assert detail["status"] == "completed", detail
-    assert detail["response"] == "最终处理建议"
+    assert detail["response"] == "final pond vale coral wave"
     assert [(j["step_id"], j["iteration"]) for j in jobs if j["kind"] == "step"] == [
         ("analyze", 1),
         ("risk_check", 1),
@@ -267,14 +277,17 @@ async def test_tag_dispatch_both_tags(podium_config, tmp_path) -> None:
     ]
     summarize_prompt = prompts["summarize"]
     assert "# Input Data" not in summarize_prompt
-    assert "# Additional Input: risk\\_check\\.step\\_response\n风险报告" in summarize_prompt
-    assert "# Additional Input: compliance\\_review\\.step\\_response\n合规结论" in summarize_prompt
+    assert "# Additional Input: risk\\_check\\.step\\_response\nrisk report" in summarize_prompt
+    assert (
+        "# Additional Input: compliance\\_review\\.step\\_response\ncoral reed pond fog"
+        in summarize_prompt
+    )
 
 
 @pytest.mark.asyncio
 async def test_tag_dispatch_single_tag(podium_config, tmp_path) -> None:
-    """tags = [风险]: only risk_check is activated, and summarize takes the single-source current format."""
-    detail, jobs, prompts = await run_tag_dispatch(podium_config, tmp_path, tags=["风险"])
+    """Test that tag dispatch single tag."""
+    detail, jobs, prompts = await run_tag_dispatch(podium_config, tmp_path, tags=["risk"])
     assert detail["status"] == "completed", detail
     assert [(j["step_id"], j["iteration"]) for j in jobs if j["kind"] == "step"] == [
         ("analyze", 1),
@@ -282,7 +295,7 @@ async def test_tag_dispatch_single_tag(podium_config, tmp_path) -> None:
         ("summarize", 1),
     ]
     summarize_prompt = prompts["summarize"]
-    assert "# Additional Input: risk\\_check\\.step\\_response\n风险报告" in summarize_prompt
+    assert "# Additional Input: risk\\_check\\.step\\_response\nrisk report" in summarize_prompt
     assert "compliance_review.step_response" not in summarize_prompt
 
 
@@ -296,7 +309,7 @@ async def test_tag_dispatch_empty_tags_otherwise(podium_config, tmp_path) -> Non
         ("summarize", 1),
     ]
     summarize_prompt = prompts["summarize"]
-    assert "分析完成" in summarize_prompt
+    assert "analyze completed" in summarize_prompt
 
 
 @pytest.mark.asyncio
@@ -321,25 +334,25 @@ FOUR_PARTY_FANOUT = {
     "steps": {
         "archer": {
             "provider": "fake",
-            "config": "请依据讨论纪要产出规划方案",
+            "config": "please fern coral linden cedar",
             "routing": [{"when": True, "to": ["faker_review", "dalaran_review"]}],
         },
         "faker_review": {
             "provider": "fake",
             "extra_inputs": ["archer.step_response"],
-            "config": "请从可行性角度审查方案",
+            "config": "please fern sage glade wood",
             "routing": [{"when": True, "to": "clara"}],
         },
         "dalaran_review": {
             "provider": "fake",
             "extra_inputs": ["archer.step_response"],
-            "config": "请从严谨性角度审查方案",
+            "config": "please wood spring blue sky",
             "routing": [{"when": True, "to": "clara"}],
         },
         "clara": {
             "provider": "fake",
             "extra_inputs": ["faker_review.step_response", "dalaran_review.step_response"],
-            "config": "「输入信息」是两方审查意见，请仲裁并输出最终结论。",
+            "config": "Input information contains both review comments; arbitrate and provide the final conclusion.",
         },
     },
 }
@@ -352,10 +365,10 @@ async def test_four_party_fanout_rewrite(podium_config, tmp_path) -> None:
     write_scripts(
         script_dir,
         {
-            "archer": [{"texts": ["规划方案全文"], "usage": {"total_tokens": 6}}],
-            "faker_review": [{"texts": ["可行性意见"], "usage": {"total_tokens": 4}}],
-            "dalaran_review": [{"texts": ["严谨性意见"], "usage": {"total_tokens": 5}}],
-            "clara": [{"texts": ["仲裁结论"], "usage": {"total_tokens": 7}}],
+            "archer": [{"texts": ["vale hill forest fern"], "usage": {"total_tokens": 6}}],
+            "faker_review": [{"texts": ["meadow willow cloud vale"], "usage": {"total_tokens": 4}}],
+            "dalaran_review": [{"texts": ["cloud ocean stone ash"], "usage": {"total_tokens": 5}}],
+            "clara": [{"texts": ["iris meadow ocean oak"], "usage": {"total_tokens": 7}}],
         },
     )
     podium_config = orch_config(podium_config)
@@ -366,7 +379,7 @@ async def test_four_party_fanout_rewrite(podium_config, tmp_path) -> None:
         turn_id = await publish(pod, session_id, tmp_path, "four-party-fanout")
         detail = await wait_turn_terminal(pod, session_id, turn_id)
         assert detail["status"] == "completed", detail
-        assert detail["response"] == "仲裁结论"
+        assert detail["response"] == "iris meadow ocean oak"
         jobs = await get_jobs(pod, session_id, turn_id)
         assert [j["step_id"] for j in jobs] == [
             "archer",
@@ -376,8 +389,14 @@ async def test_four_party_fanout_rewrite(podium_config, tmp_path) -> None:
         ]
         clara_row = await pod.store.get_job(jobs[3]["job_id"])
         clara_prompt = job_prompt_text(clara_row)
-        assert "# Additional Input: faker\\_review\\.step\\_response\n可行性意见" in clara_prompt
-        assert "# Additional Input: dalaran\\_review\\.step\\_response\n严谨性意见" in clara_prompt
+        assert (
+            "# Additional Input: faker\\_review\\.step\\_response\nmeadow willow cloud vale"
+            in clara_prompt
+        )
+        assert (
+            "# Additional Input: dalaran\\_review\\.step\\_response\ncloud ocean stone ash"
+            in clara_prompt
+        )
 
 
 # ---- T3 parallelism (§8.4 items 1 / 2 / 10: overlapping true-concurrency intervals) ----
@@ -391,30 +410,33 @@ COMPETE_PARALLEL = {
         # mode=parallel: both branches of brief's fan-out wave are in flight at the same time (real baton processes)
         "brief": {
             "provider": "fake",
-            "config": "请整理任务书",
+            "config": "please rose harbor flint snow task wood meadow fog orchid",
             "mode": "parallel",
             "routing": [{"when": True, "to": ["plan_a", "plan_b"]}],
         },
         "plan_a": {
             "provider": "fake",
-            "config": "稳妥方案",
+            "config": "violet grove mist moon",
             "routing": [{"when": True, "to": "judge"}],
         },
         "plan_b": {
             "provider": "fake",
-            "config": "大胆方案",
+            "config": "lake dune cloud spring",
             "routing": [{"when": True, "to": "judge"}],
         },
         "judge": {
             "provider": "fake",
             "extra_inputs": ["plan_a.step_response", "plan_b.step_response"],
-            "config": "评审并择优",
+            "config": "dawn olive ridge stone",
             "outputs": [
-                {"name": "verdict", "format": {"type": "enum", "values": ["已选定", "全部不合格"]}}
+                {
+                    "name": "verdict",
+                    "format": {"type": "enum", "values": ["selected", "reject all"]},
+                }
             ],
             "routing": [
                 {
-                    "when": [{"output": "verdict", "op": "match", "value": "已选定"}],
+                    "when": [{"output": "verdict", "op": "match", "value": "selected"}],
                     "to": "end",
                 },
                 {"when": "otherwise", "to": "end"},
@@ -434,12 +456,27 @@ async def test_compete_parallel_branches_overlap(podium_config, tmp_path) -> Non
     write_scripts(
         script_dir,
         {
-            "brief": [{"texts": ["任务书全文"], "usage": {"total_tokens": 5}}],
+            "brief": [{"texts": ["task hazel sun bay fern"], "usage": {"total_tokens": 5}}],
             # Each branch sleeps 0.6 seconds: the real processes' execution intervals must overlap
-            "plan_a": [{"texts": ["方案 A 全文"], "sleep": 0.6, "usage": {"total_tokens": 7}}],
-            "plan_b": [{"texts": ["方案 B 全文"], "sleep": 0.6, "usage": {"total_tokens": 6}}],
+            "plan_a": [
+                {
+                    "texts": ["plan A full text"],
+                    "sleep": 0.6,
+                    "usage": {"total_tokens": 7},
+                }
+            ],
+            "plan_b": [
+                {
+                    "texts": ["plan B full text"],
+                    "sleep": 0.6,
+                    "usage": {"total_tokens": 6},
+                }
+            ],
             "judge": [
-                {"texts": ["评审：已选定方案 A\nVERDICT: 已选定"], "usage": {"total_tokens": 9}}
+                {
+                    "texts": ["review: harbor fir pine thorn A\nVERDICT: selected"],
+                    "usage": {"total_tokens": 9},
+                }
             ],
         },
     )
@@ -451,7 +488,7 @@ async def test_compete_parallel_branches_overlap(podium_config, tmp_path) -> Non
         turn_id = await publish(pod, session_id, tmp_path, "compete-parallel")
         detail = await wait_turn_terminal(pod, session_id, turn_id)
         assert detail["status"] == "completed", detail
-        assert detail["response"] == "评审：已选定方案 A\nVERDICT: 已选定"
+        assert detail["response"] == "review: harbor fir pine thorn A\nVERDICT: selected"
         jobs = await get_jobs(pod, session_id, turn_id)
         by_step = {j["step_id"]: j for j in jobs if j["kind"] == "step"}
         a_start = by_step["plan_a"]["started_at"]
@@ -462,5 +499,5 @@ async def test_compete_parallel_branches_overlap(podium_config, tmp_path) -> Non
         # judge renders both sources (under parallelism the subsection order = the completion-evaluation order, nondeterministic)
         judge_row = await pod.store.get_job(by_step["judge"]["job_id"])
         judge_prompt = job_prompt_text(judge_row)
-        assert "# Additional Input: plan\\_a\\.step\\_response\n方案 A 全文" in judge_prompt
-        assert "# Additional Input: plan\\_b\\.step\\_response\n方案 B 全文" in judge_prompt
+        assert "# Additional Input: plan\\_a\\.step\\_response\nplan A full text" in judge_prompt
+        assert "# Additional Input: plan\\_b\\.step\\_response\nplan B full text" in judge_prompt

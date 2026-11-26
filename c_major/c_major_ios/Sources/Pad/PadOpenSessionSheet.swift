@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// The iPad's open-session sheet, the native form of the web's S1 modal
-/// (designs/web/navigation.md「S1 打开会话弹窗」): one sheet with a NEW
+
 /// SESSION tab (the creation form) and an OPEN HISTORY tab. The sidebar
 /// lists only opened sessions, so this sheet is also the way back to any
 /// session on the server.
@@ -65,7 +65,7 @@ struct PadOpenSessionSheet: View {
     }
 }
 
-/// The OPEN HISTORY tab (navigation.md S1 历史页): the five most recent
+
 /// reopenable sessions — the request asks for 5 + openedCount rows and the
 /// result excludes the sessions the server reports as opened — plus a
 /// server-side debounced search, a total footnote, a row-end ✕ that
@@ -98,7 +98,7 @@ struct PadHistoryListView: View {
     @State private var selectedID: String?
     @State private var pendingDelete: SessionItem?
     @State private var confirmingDelete = false
-    /// The light note a rejected delete leaves (web: 409 → 轻提示).
+
     @State private var deleteError: String?
 
     private static let defaultLimit = 5

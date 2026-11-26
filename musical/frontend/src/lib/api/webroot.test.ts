@@ -33,7 +33,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("getWebroot", () => {
+describe("documented behavior", () => {
   it("returns the current directory and the startup directory", async () => {
     stubRaw(
       200,
@@ -63,7 +63,7 @@ describe("getWebroot", () => {
   });
 });
 
-describe("putWebroot", () => {
+describe("documented behavior", () => {
   it("sends the directory as the JSON body and returns the updated values", async () => {
     stubRaw(
       200,

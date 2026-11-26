@@ -85,19 +85,14 @@ from podium.usage import aggregate_job_usage, usage_json
 
 logger = logging.getLogger("podium.turn")
 
-# 新建会话备用提示词里「最近成功结果」的节选上限（Issue #289）：够展示进度，
-# 不把整段历史复制进提示词；全文经环境提示里的历史入口可查。
+
 FRESH_SESSION_RESULT_CHARS = 4000
 
 SHUTDOWN_GRACE_SECONDS = 10.0
-# 取消动作的升级窗口（§6.5）：取消命令与 SIGTERM 都可能被无声忽略——命令写入
-# socket 即算成功（agent 可以完全不理）；baton 对 SIGTERM 的处理也是优雅路径
-# （置取消标记后仍走 session/stop 通知）。zcode 忽略 session/stop 时（2026-11-04
-# 排查实例：SIGTERM 补发后回合依旧不收尾），两级窗口过后必须 SIGKILL：进程被杀
-# → 退出对账 → incomplete 终态，回合一定结束。每级窗口 1 秒，两级共 2 秒——这是
-# 前端体验的上限，抢占点击 / 停止点击超过这个时间仍无变化就会被感知为"没反应"。
+
+
 CANCEL_COMMAND_ESCALATE_SECONDS = 1.0
-# 升级窗口内的轮询间隔（检查回合是否已离开在途表；纯内存判断，轮询开销可忽略）
+
 _CANCEL_ESCALATE_POLL_SECONDS = 0.05
 # The reconciliation task join cap of shutdown_gracefully (§4.3): the writes after a dead
 # process are usually far faster than the 2-second event drain cap, 10 seconds is the ceiling
@@ -880,8 +875,7 @@ class TurnManager:
             started_at=now,
             ended_at=now,
         )
-        # user_input 一等事件（编排 turn：不归属 job，turn 级事件；与用户
-        # message 行同源同刻）。先写库，帧在 turn 帧之后广播
+
         user_input_envelope = await self._store.insert_podium_event(
             turn_id=turn_id,
             session_id=session_id,
@@ -1248,9 +1242,7 @@ class TurnManager:
             ended_at=now,
             job_id=job_id,
         )
-        # user_input 一等事件（2026-11-03 事件模型定稿：用户输入是 turn 级原子
-        # 事件，事件流自足可重放；与用户 message 行同源同刻，归属于隐式 _main
-        # job）。先写库，帧在 turn 帧之后广播（客户端先有 turn 条目）
+
         user_input_envelope = await self._store.insert_podium_event(
             turn_id=turn_id,
             session_id=session_id,
@@ -1274,8 +1266,6 @@ class TurnManager:
             created_at=now,
             thought_level=thought_level,
             model=model,
-            # 无响应双计时（Issue #278）：简单 turn 是单 provider 执行（无候选
-            # 可切换），取长值；随 spawn argv 下发给 baton 执行
             first_token_timeout_seconds=FIRST_TOKEN_TIMEOUT_LAST_CANDIDATE,
             event_gap_timeout_seconds=EVENT_GAP_TIMEOUT_SECONDS,
             job_id=job_id,
@@ -1409,8 +1399,6 @@ class TurnManager:
                 )
                 is not None
             ),
-            # baton 的 stdout 失败原因：只认报告确认的两类恢复失败形态的稳定
-            # 标记（quota / 登录等显式建立失败不触发备用尝试）
             failure_message=row["error_message"],
         ):
             return None
@@ -1581,22 +1569,17 @@ class TurnManager:
             )
             if messages:
                 fields["response_text"] = messages[-1]["content_text"]
-        # 终态时长补算（Issue #136）：简单 turn 的 duration_ms 由 baton 自报，进程被杀
-        # （exit -9 / 服务器重启）时上报不到。这里在写终态前读一次 turn 行：行里缺
-        # duration_ms 且 started_at 存在时，服务端按 finished_at - started_at 补算；
-        # 行里已有值（baton 正常上报）不覆盖。
+
         turn_row = await self._store.get_turn(ctx.turn_id)
         if turn_row is not None and turn_row["duration_ms"] is None and turn_row["started_at"]:
             fields["duration_ms"] = duration_ms(turn_row["started_at"], fields["finished_at"])
         jobs = await self._store.list_jobs_by_turn(ctx.turn_id)
         fields["usage_json"] = usage_json(aggregate_job_usage(jobs).total)
         await self._store.update_turn(ctx.turn_id, **fields)
-        # 工具调用的收尾结算随 tool_calls 表移除（2026-11-03 事件模型定稿）：
-        # 未闭合快照的结算由客户端在收到 turn 终态帧时完成（musical 侧）
+
         # The second refresh point of the "most recent task activity" semantics: the turn terminal-state write
         await self._store.touch_session_activity(ctx.session_id, fields["finished_at"])
-        # final_response 一等事件：turn 的回复进入事件流（completed 且回复非空
-        # 才有；失败 / 中断终态按 §4.2 回复为空，不产生事件）
+
         response = fields.get("response_text")
         if status == "completed" and response:
             envelope = await self._store.insert_podium_event(
@@ -1654,7 +1637,7 @@ class TurnManager:
             "server_restarted", recovered_at
         )
         self._restarted_turns = await self._store.select_interrupted_turns()
-        # 工具调用的启动结算随 tool_calls 表移除：客户端按 turn 终态帧结算
+
         if count or job_count:
             logger.warning(
                 "startup recovery: %s non-terminal turns and %s non-terminal jobs marked"

@@ -40,7 +40,7 @@ function waitingSession(requestStartedOrder: number, responseReceivedOrder: numb
   };
 }
 
-describe("useVisualInputState", () => {
+describe("documented behavior", () => {
   it("keeps each confirmed session wait pending until a later job update", () => {
     const { result, rerender } = renderHook(
       ({ timeline, session }) => useVisualInputState(timeline, session),

@@ -19,13 +19,13 @@ wheels/
 .installed.cfg
 *.egg
 
-# ===== 虚拟环境 =====
+# ===== Virtual environments =====
 .venv/
 venv/
 ENV/
 env/
 
-# ===== 测试与质量工具 =====
+# ===== Tests and quality tools =====
 .pytest_cache/
 .coverage
 .coverage.*
@@ -36,51 +36,51 @@ htmlcov/
 .nox/
 hypothesis/
 
-# ===== 打包（PyInstaller）=====
-# 因为要从源码打包成二进制，打包产物一律不进仓库
+# ===== Packaging (PyInstaller) =====
+# Generated binary packages do not belong in source control.
 *.spec
 bin/
 
-# ===== 日志与运行时文件 =====
+# ===== Logs and runtime files =====
 *.log
 logs/
 *.pid
 *.sock
 
-# ===== 编辑器与系统文件 =====
+# ===== Editors and operating systems =====
 .idea/
 .vscode/
 *.swp
 *.swo
 .DS_Store
 
-# ===== OpenCode 工作区（临时文件禁止提交）=====
+# ===== OpenCode workspace =====
 .opencode/
 
-# ===== musical 前端（Node 依赖与调试日志）=====
+# ===== Musical frontend dependencies and debug logs =====
 node_modules/
 npm-debug.log*
-# musical 前端构建输出不进版本库：musical/src/conductor/musical/ 是构建输出
-# 目录，打包 / 发版前由 npm run build 现场生成（CI 的 macOS / Linux 打包 job
-# 均已自带构建步骤）；目录里只有 __init__.py（版本号载体）入库
+# The Musical frontend build output is generated in
+# musical/src/conductor/musical/ by `npm run build` before packaging. Only
+# __init__.py, which contains the package version, is tracked in this directory.
 musical/src/conductor/musical/*
 !musical/src/conductor/musical/__init__.py
 
-# ===== stand（Swift 菜单栏应用）=====
-# SwiftPM 构建中间产物不进仓库；.app / DMG 统一输出到 dist/（上面已忽略）
+# ===== Stand (Swift menu bar application) =====
+# SwiftPM intermediates are ignored; app and DMG outputs go to dist/.
 **/.build/
 
-# ===== 本地环境与敏感配置 =====
+# ===== Local environment and sensitive configuration =====
 .env
 .env.*
 !.env.example
 
-# 打包配置入库（可复现构建）
+# Track packaging specifications for reproducible builds.
 !podium.spec
 !baton.spec
 
-# 浏览器自动化工具的页面快照残片（playwright-cli 会话产物，不进版本库）
+# Ignore browser automation snapshots.
 .playwright-cli/
 
-# vite / vitest 本地缓存
+# Vite and Vitest local cache.
 musical/.vite/

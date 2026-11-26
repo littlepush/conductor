@@ -63,8 +63,7 @@ def turn_to_api(row: dict[str, Any]) -> dict[str, Any]:
             result[key] = value
     steps_total = _steps_total_from_template(row.get("template_json"))
     result["steps_total"] = steps_total if steps_total is not None else 1
-    # prompt_summary：v0.2.0 起发布时写入；此前库里恒为 NULL——读取时从
-    # prompt_json 推导（turn 行头信息完整，历史数据零迁移）
+
     if not result.get("prompt_summary"):
         try:
             blocks = json.loads(row["prompt_json"]) if row.get("prompt_json") else []

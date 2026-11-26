@@ -1,9 +1,9 @@
-// QueueSection（QUEUED 区 + C-Queue_Row 700×28）：
-// - 区头 "QUEUED n" + 右侧 dim 说明 "run sequentially after current turn"（可折叠）；
-// - 排队行（bg-elevated）：抓手 + 序号 + 文本 + 附件数 + 三动作——
-//   ▶ 立即执行（POST …/queue/{id}/run，§4.2h 三种 202 形态）/
-//   ✎ 编辑（撤销 → 回填输入区草稿，api.md §4.2h 约定模式）/ ✕ 撤销（DELETE）。
-// 队列数据 = 时间线 store 的队列快照（WS 帧 + 重连快照重建；轮询通道同构）。
+
+
+
+
+
+
 
 import { memo, useState } from "react";
 
@@ -22,7 +22,7 @@ interface QueueSectionProps {
   onError: (message: string) => void;
 }
 
-/** 排队项的展示文本（第一个 text 块）与附件数（resource_link 块数）。 */
+
 export function queueItemText(item: QueueItem): string {
   const block = item.prompt.find((entry) => entry.type === "text");
   return block && block.type === "text" ? block.text : "(attachment only)";
@@ -126,7 +126,7 @@ function QueueSectionInner({ server, sessionId, queue, draftKey, onChanged, onEr
         throw error;
       });
 
-  /** 编辑回填：撤销排队项 → prompt 块写回输入区草稿（api.md §4.2h 约定模式）。 */
+
   const edit = (item: QueueItem) => {
     setBusyId(item.queue_id);
     withdraw(item)
@@ -198,5 +198,5 @@ function QueueSectionInner({ server, sessionId, queue, draftKey, onChanged, onEr
 
 export const QueueSection = memo(QueueSectionInner);
 
-/** 单个排队行（C-Queue_Row 700×28；组件预览路由用）。 */
+
 export const QueueRow = memo(QueueRowInner);

@@ -1,7 +1,7 @@
-/* S3.8 扩展配置页（designs/web/screens/S3.8-settings-extensions.png）：
-   四区布局（同步状态条 / AGENTS.md / MCP / SKILLS）+ MCP 编辑抽屉（S3.8.1）
-   + 技能详情 / 新建抽屉。间距、颜色、圆角全部取自 design-tokens.md
-   （经皮肤变量），不另起新值。 */
+
+
+
+
 
 .page {
   padding: 22px 28px;
@@ -19,7 +19,7 @@
   color: var(--text-primary);
 }
 
-/* ── 区一：同步状态条 ── */
+
 
 .syncBar {
   display: flex;
@@ -107,7 +107,7 @@
   white-space: nowrap;
 }
 
-/* ── 区头（label + count + 弹簧 + 动作按钮）── */
+
 
 .section {
   display: flex;
@@ -115,8 +115,8 @@
   gap: 8px;
 }
 
-/* 区头不写死高度：右侧带按钮（高约 32）时行高随内容撑开，
-   写死 18px 会让按钮下半截被下方卡片盖住（Issue #65） */
+
+
 .sectionHead {
   display: flex;
   align-items: center;
@@ -157,7 +157,7 @@
   padding: 8px 6px;
 }
 
-/* ── 区二：AGENTS.md ── */
+
 
 .tabsRow {
   display: flex;
@@ -221,13 +221,13 @@
   border-color: var(--border-strong);
 }
 
-/* AGENTS.md 编辑区：最小高度约 21 行（Issue #65：原 122px 只看得见 7 行且
-   禁止拖高）；保留 resize: vertical（基础类），用户还能继续拖高 */
+
+
 .agentsEditor {
   min-height: 366px;
 }
 
-/* SKILL.md 编辑区（详情抽屉 / 新建抽屉共用） */
+
 .skillEditor {
   min-height: 300px;
 }
@@ -239,7 +239,7 @@
   margin-top: 8px;
 }
 
-/* ── 区三：MCP 表 ── */
+
 
 .mcpCard {
   padding: 4px 0 6px;
@@ -317,7 +317,7 @@
   color: var(--text-dim);
 }
 
-/* ── 启用开关（24 × 14，design components.md「启用开关」）── */
+
 
 .toggle {
   width: 24px;
@@ -352,7 +352,7 @@
   background: var(--bg-base);
 }
 
-/* ── 列表行（skills / custom agents）── */
+
 
 .listRow {
   display: flex;
@@ -393,7 +393,7 @@
   white-space: nowrap;
 }
 
-/* ── 抽屉（S3.8.1 / S3.8.2）── */
+
 
 .drawer {
   background: var(--bg-panel);
@@ -415,8 +415,8 @@
   color: var(--text-secondary);
 }
 
-/* 表单滚动视口：占满标题行以下的剩余高度（Issue #222：原生滚动条不得
-   出现，滚动由 ScrollViewport 的浮动拇指承接） */
+
+
 .drawerScroll {
   flex: 1 1 0%;
   min-height: 0;

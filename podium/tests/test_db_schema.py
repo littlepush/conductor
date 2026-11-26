@@ -43,12 +43,7 @@ async def test_turns_table_has_thought_level_column(tmp_path: Path) -> None:
         ):
             archive_indexes = {row[1] for row in await cursor.fetchall()}
         assert "idx_stats_turns_archive_turn_id" in archive_indexes
-        # v17：产物消费标记列 + job 输入快照列（模板数据流升级）；模板版本号列删除
-        # （Issue #82，templates 表重建为无 version 形态）；v18：template_canvas
-        # 画布形态表新增（与模板规则体分开存储）；v19：custom_skins 自定义皮肤
-        # 表新增（api.md §4.8，外观页皮肤库跟服务端走）；v22：agent 步骤多 provider
-        # 候选的尝试记录两列（attempt_no / previous_job_id）；v23：jobs.step_type
-        # 步骤类型列 + job_execution_records 执行记录表
+
         async with (
             aiosqlite.connect(db_path) as conn,
             conn.execute("PRAGMA table_info(template_canvas)") as cursor,
@@ -88,16 +83,14 @@ async def test_turns_table_has_thought_level_column(tmp_path: Path) -> None:
             conn.execute("PRAGMA table_info(templates)") as cursor,
         ):
             assert "version" not in {row[1] for row in await cursor.fetchall()}
-        # v12：会话标题来源标记（'derived' 派生 / 'user' 手动改名 / 'provider'
-        # agent 侧标题更新——provider 标题不覆盖用户手改的守卫位）
+
         async with (
             aiosqlite.connect(db_path) as conn,
             conn.execute("PRAGMA table_info(sessions)") as cursor,
         ):
             session_columns = {row[1] for row in await cursor.fetchall()}
         assert "title_source" in session_columns
-        # v13：扩展配置统一管理新表存在（v14 删 custom_agents 后剩五张，
-        # 且 custom_agents 不得再出现）
+
         async with (
             aiosqlite.connect(db_path) as conn,
             conn.execute("SELECT name FROM sqlite_master WHERE type='table'") as cursor,
@@ -113,7 +106,7 @@ async def test_turns_table_has_thought_level_column(tmp_path: Path) -> None:
         ):
             assert table in tables, table
         assert "custom_agents" not in tables
-        # v10：统计归档表（删除会话不回收已产生的用量统计）
+
         async with (
             aiosqlite.connect(db_path) as conn,
             conn.execute(
@@ -125,22 +118,21 @@ async def test_turns_table_has_thought_level_column(tmp_path: Path) -> None:
                 "stats_turns_archive",
                 "stats_jobs_archive",
             }
-        # v11：已打开会话清单（侧栏清单跟服务端走）
+
         async with (
             aiosqlite.connect(db_path) as conn,
             conn.execute("PRAGMA table_info(opened_sessions)") as cursor,
         ):
             opened_columns = {row[1] for row in await cursor.fetchall()}
         assert {"session_id", "opened_at"} <= opened_columns
-        # v15：新建会话的上次选择记忆（单行表：id 恒为 1）
+
         async with (
             aiosqlite.connect(db_path) as conn,
             conn.execute("PRAGMA table_info(last_selected)") as cursor,
         ):
             last_selected_columns = {row[1] for row in await cursor.fetchall()}
         assert {"id", "payload_json", "updated_at"} <= last_selected_columns
-        # 事件表带 step 归属（session -> turn -> step -> event_list 嵌套）；
-        # tool_calls 表已删（事件是原子记录，聚合投影不再保留）
+
         async with (
             aiosqlite.connect(db_path) as conn,
             conn.execute("PRAGMA table_info(events)") as cursor,
@@ -204,9 +196,9 @@ async def test_v26_to_v27_migration_adds_message_request_id(tmp_path: Path) -> N
 
 @pytest.mark.asyncio
 async def test_v11_to_v12_migration_adds_title_source(tmp_path: Path) -> None:
-    """存量 v11 库启动补列：sessions.title_source 带 'derived' 默认值，存量行标题不动。"""
+    """Test that v11 to v12 migration adds title source."""
     db_path = tmp_path / "podium.db"
-    # 手工搭一个 v11 形态的最小库（sessions 无 title_source 列，meta 记 11）
+
     async with aiosqlite.connect(db_path) as conn:
         await conn.execute("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
         await conn.execute("INSERT INTO meta(key, value) VALUES ('schema_version', '11')")
@@ -216,7 +208,7 @@ async def test_v11_to_v12_migration_adds_title_source(tmp_path: Path) -> None:
         )
         await conn.execute(
             "INSERT INTO sessions(session_id, title, created_at, updated_at)"
-            " VALUES ('cs_1', '旧标题', '2026-01-01T00:00:00+00:00', '2026-01-01T00:00:00+00:00')"
+            " VALUES ('cs_1', 'old title', '2026-01-01T00:00:00+00:00', '2026-01-01T00:00:00+00:00')"
         )
         await conn.commit()
     db = Database(db_path)
@@ -231,15 +223,14 @@ async def test_v11_to_v12_migration_adds_title_source(tmp_path: Path) -> None:
             ) as cursor,
         ):
             row = await cursor.fetchone()
-        assert row == ("旧标题", "derived")
+        assert row == ("old title", "derived")
     finally:
         await db.close()
 
 
 @pytest.mark.asyncio
 async def test_v13_to_v14_migration_drops_custom_agents(tmp_path: Path) -> None:
-    """存量 v13 库启动迁移：custom_agents 表删除，provision_ledger 里 kind='agents'
-    的记账行清掉，其他 kind 的行不动（Issue #65 自定义 agent 功能移除）。"""
+    """Test that v13 to v14 migration drops custom agents."""
     db_path = tmp_path / "podium.db"
     async with aiosqlite.connect(db_path) as conn:
         await conn.execute("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
@@ -278,7 +269,7 @@ async def test_v13_to_v14_migration_drops_custom_agents(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_v14_to_v15_migration_adds_last_selected(tmp_path: Path) -> None:
-    """存量 v14 库启动迁移：补出 last_selected 表（纯新表，不动存量数据）。"""
+    """Test that v14 to v15 migration adds last selected."""
     db_path = tmp_path / "podium.db"
     async with aiosqlite.connect(db_path) as conn:
         await conn.execute("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")

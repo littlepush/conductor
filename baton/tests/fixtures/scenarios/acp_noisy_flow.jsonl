@@ -1,20 +1,20 @@
 {"op": "caps", "resume": true, "loadSession": true}
-{"op": "notify", "update": {"sessionUpdate": "agent_message_chunk", "messageId": "m1", "content": {"type": "text", "text": "第一段"}}, "delay_seconds": 0.02}
-{"op": "notify", "update": {"sessionUpdate": "tool_call", "toolCallId": "t1", "title": "读取 a", "name": "Read", "kind": "read", "status": "pending", "rawInput": {"file_path": "a"}}, "delay_seconds": 0.02}
+{"op": "notify", "update": {"sessionUpdate": "agent_message_chunk", "messageId": "m1", "content": {"type": "text", "text": "first section"}}, "delay_seconds": 0.02}
+{"op": "notify", "update": {"sessionUpdate": "tool_call", "toolCallId": "t1", "title": "read a", "name": "Read", "kind": "read", "status": "pending", "rawInput": {"file_path": "a"}}, "delay_seconds": 0.02}
 {"op": "notify", "update": {"sessionUpdate": "tool_call_update", "toolCallId": "t1", "status": "completed"}, "delay_seconds": 0.02}
-{"op": "notify", "update": {"sessionUpdate": "agent_message_chunk", "messageId": "m2", "content": {"type": "text", "text": "第二段"}}, "delay_seconds": 0.02}
-{"op": "notify", "update": {"sessionUpdate": "tool_call", "toolCallId": "t2", "title": "读取 b", "name": "Read", "kind": "read", "status": "pending", "rawInput": {"file_path": "b"}}, "delay_seconds": 0.02}
+{"op": "notify", "update": {"sessionUpdate": "agent_message_chunk", "messageId": "m2", "content": {"type": "text", "text": "second section"}}, "delay_seconds": 0.02}
+{"op": "notify", "update": {"sessionUpdate": "tool_call", "toolCallId": "t2", "title": "read b", "name": "Read", "kind": "read", "status": "pending", "rawInput": {"file_path": "b"}}, "delay_seconds": 0.02}
 {"op": "notify", "update": {"sessionUpdate": "tool_call_update", "toolCallId": "t2", "status": "completed"}, "delay_seconds": 0.02}
-{"op": "notify", "update": {"sessionUpdate": "agent_message_chunk", "messageId": "m3", "content": {"type": "text", "text": "第三段"}}, "delay_seconds": 0.02}
-{"op": "notify", "update": {"sessionUpdate": "tool_call", "toolCallId": "t3", "title": "读取 c", "name": "Read", "kind": "read", "status": "pending", "rawInput": {"file_path": "c"}}, "delay_seconds": 0.02}
+{"op": "notify", "update": {"sessionUpdate": "agent_message_chunk", "messageId": "m3", "content": {"type": "text", "text": "glade cloud grove fir"}}, "delay_seconds": 0.02}
+{"op": "notify", "update": {"sessionUpdate": "tool_call", "toolCallId": "t3", "title": "read c", "name": "Read", "kind": "read", "status": "pending", "rawInput": {"file_path": "c"}}, "delay_seconds": 0.02}
 {"op": "notify", "update": {"sessionUpdate": "tool_call_update", "toolCallId": "t3", "status": "completed"}, "delay_seconds": 0.02}
-{"op": "notify", "update": {"sessionUpdate": "agent_message_chunk", "messageId": "m4", "content": {"type": "text", "text": "第四段"}}, "delay_seconds": 0.02}
-{"op": "notify", "update": {"sessionUpdate": "tool_call", "toolCallId": "t4", "title": "读取 d", "name": "Read", "kind": "read", "status": "pending", "rawInput": {"file_path": "d"}}, "delay_seconds": 0.02}
+{"op": "notify", "update": {"sessionUpdate": "agent_message_chunk", "messageId": "m4", "content": {"type": "text", "text": "field leaf sand meadow"}}, "delay_seconds": 0.02}
+{"op": "notify", "update": {"sessionUpdate": "tool_call", "toolCallId": "t4", "title": "read d", "name": "Read", "kind": "read", "status": "pending", "rawInput": {"file_path": "d"}}, "delay_seconds": 0.02}
 {"op": "notify", "update": {"sessionUpdate": "tool_call_update", "toolCallId": "t4", "status": "completed"}, "delay_seconds": 0.02}
-{"op": "notify", "update": {"sessionUpdate": "agent_message_chunk", "messageId": "m5", "content": {"type": "text", "text": "第五段"}}, "delay_seconds": 0.02}
-{"op": "notify", "update": {"sessionUpdate": "tool_call", "toolCallId": "t5", "title": "读取 e", "name": "Read", "kind": "read", "status": "pending", "rawInput": {"file_path": "e"}}, "delay_seconds": 0.02}
+{"op": "notify", "update": {"sessionUpdate": "agent_message_chunk", "messageId": "m5", "content": {"type": "text", "text": "dawn birch cedar moon"}}, "delay_seconds": 0.02}
+{"op": "notify", "update": {"sessionUpdate": "tool_call", "toolCallId": "t5", "title": "read e", "name": "Read", "kind": "read", "status": "pending", "rawInput": {"file_path": "e"}}, "delay_seconds": 0.02}
 {"op": "notify", "update": {"sessionUpdate": "tool_call_update", "toolCallId": "t5", "status": "completed"}, "delay_seconds": 0.02}
-{"op": "notify", "update": {"sessionUpdate": "agent_message_chunk", "messageId": "m6", "content": {"type": "text", "text": "第六段"}}, "delay_seconds": 0.02}
-{"op": "notify", "update": {"sessionUpdate": "tool_call", "toolCallId": "t6", "title": "读取 f", "name": "Read", "kind": "read", "status": "pending", "rawInput": {"file_path": "f"}}, "delay_seconds": 0.02}
+{"op": "notify", "update": {"sessionUpdate": "agent_message_chunk", "messageId": "m6", "content": {"type": "text", "text": "sky oak wind shore"}}, "delay_seconds": 0.02}
+{"op": "notify", "update": {"sessionUpdate": "tool_call", "toolCallId": "t6", "title": "read f", "name": "Read", "kind": "read", "status": "pending", "rawInput": {"file_path": "f"}}, "delay_seconds": 0.02}
 {"op": "notify", "update": {"sessionUpdate": "tool_call_update", "toolCallId": "t6", "status": "completed"}, "delay_seconds": 0.02}
 {"op": "stop", "stopReason": "end_turn"}

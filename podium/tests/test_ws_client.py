@@ -176,12 +176,9 @@ async def test_subscribe_requires_scope(podium_config) -> None:
             await close_client(ws_session)
 
 
-# ---- Server scope（api.md §7 服务器作用域通知帧）----
-
-
 @pytest.mark.asyncio
 async def test_server_scope_subscribe_lifecycle(podium_config) -> None:
-    """subscribe {scope:"server"} -> sub_ack {scope:{server:true}}；publish_server 帧送达；退订后不再送达。"""
+    """Test that server scope subscribe lifecycle."""
     async with running_podium(podium_config) as pod:
         ws_session = await connect_client(pod)
         ws = ws_session[0]
@@ -199,8 +196,7 @@ async def test_server_scope_subscribe_lifecycle(podium_config) -> None:
             assert frame == {"frame": "sessions_changed", "action": "created", "session_id": "cs_x"}
 
             await send(ws, {"frame": "unsubscribe", "sub_id": ack["sub_id"]})
-            # ping -> pong 往返确认服务端已处理 unsubscribe（处理顺序与入队一致），
-            # 避免「退订还没生效就发布」的测试竞态
+
             await send(ws, {"frame": "ping"})
             assert await recv_frame(ws) == {"frame": "pong"}
             pod.bus.publish_server(
@@ -218,7 +214,7 @@ async def test_server_scope_subscribe_lifecycle(podium_config) -> None:
 
 @pytest.mark.asyncio
 async def test_server_scope_rejects_invalid_subscribes(podium_config) -> None:
-    """scope 与 session_id 同给、scope 值非法 -> protocol_error，连接保持打开。"""
+    """Test that server scope rejects invalid subscribes."""
     async with running_podium(podium_config) as pod:
         ws_session = await connect_client(pod)
         ws = ws_session[0]
@@ -231,7 +227,6 @@ async def test_server_scope_rejects_invalid_subscribes(podium_config) -> None:
             err = await recv_frame(ws)
             assert err["frame"] == "error" and err["code"] == "protocol_error"
 
-            # 连接仍可用：合法订阅照常确认
             await send(ws, {"frame": "subscribe", "scope": "server"})
             ack = await recv_frame(ws)
             assert ack["scope"] == {"server": True}
@@ -241,7 +236,7 @@ async def test_server_scope_rejects_invalid_subscribes(podium_config) -> None:
 
 @pytest.mark.asyncio
 async def test_server_scope_frames_reach_only_server_subscribers(podium_config) -> None:
-    """服务器作用域帧只送达 server 订阅连接；会话订阅连接收不到；反之亦然。"""
+    """Test that server scope frames reach only server subscribers."""
     async with running_podium(podium_config) as pod:
         session_id = await make_session(pod.store, default_workdir=WORKDIR)
         server_ws_session = await connect_client(pod)
@@ -252,7 +247,6 @@ async def test_server_scope_frames_reach_only_server_subscribers(podium_config) 
             await send(session_ws_session[0], {"frame": "subscribe", "session_id": session_id})
             assert (await recv_frame(session_ws_session[0]))["scope"] == {"session_id": session_id}
 
-            # 服务器作用域帧：server 连接收到，session 连接收不到
             pod.bus.publish_server(
                 frame={"frame": "sessions_changed", "action": "created", "session_id": "cs_new"}
             )
@@ -261,7 +255,6 @@ async def test_server_scope_frames_reach_only_server_subscribers(podium_config) 
             with pytest.raises(asyncio.TimeoutError):
                 await recv_frame(session_ws_session[0], timeout=0.5)
 
-            # 会话作用域帧：session 连接收到，server 连接收不到
             pod.bus.publish(
                 session_id=session_id,
                 frame={
@@ -324,7 +317,7 @@ async def test_session_subscription_receives_all_frame_kinds(podium_config) -> N
                                 message_id="m1",
                                 role="assistant",
                                 block_index=0,
-                                content={"type": "text", "text": "聚合"},
+                                content={"type": "text", "text": "teal dune cloud hill"},
                                 synthetic_message_id=False,
                             )
                         )
@@ -354,7 +347,7 @@ async def test_session_subscription_receives_all_frame_kinds(podium_config) -> N
                 await feed()
                 # session_started triggers the server to send down the prompt (received on the baton connection)
                 prompt = await asyncio.wait_for(bws.receive(), timeout=5)
-                # 写确认引入的 ack 帧可能先到，跳过它等目标命令
+
                 while json.loads(prompt.data).get("cmd") == "ack":
                     prompt = await asyncio.wait_for(bws.receive(), timeout=5)
                 assert json.loads(prompt.data)["cmd"] == "prompt"
@@ -380,7 +373,7 @@ async def test_session_subscription_receives_all_frame_kinds(podium_config) -> N
                 assert "running" in turn_statuses
                 assert turn_statuses[-1] not in ("pending", "running")
                 # Event frames are forwarded as-is (the envelope fields are checkable);
-                # podium 自生的 user_input 事件在 baton 事件之前（发布时写入）
+
                 ev_frames = [f for f in frames if f["frame"] == "event"]
                 ev_ids = [f["event"]["event_id"] for f in ev_frames]
                 assert ev_frames[0]["event"]["event"] == "user_input"
@@ -401,8 +394,7 @@ async def test_session_subscription_receives_all_frame_kinds(podium_config) -> N
                 assert user_payload["origin"] == "podium"
                 assert user_payload["message_id"] == f"p_{ctx.turn_id}"
                 assert user_payload["text"] == "hi"
-                # 帧序：turn 帧 → user_input 事件帧 → 用户输入 message 帧（客户端
-                # 先有 turn 条目再渲染消息）；baton 事件帧都在用户输入帧之后
+
                 first_baton_event_index = frames.index(
                     next(
                         f
@@ -416,7 +408,7 @@ async def test_session_subscription_receives_all_frame_kinds(podium_config) -> N
                 assert payload["message_id"] == "m1"
                 assert payload["role"] == "assistant"
                 assert payload["origin"] == "agent"
-                assert payload["text"] == "聚合"
+                assert payload["text"] == "teal dune cloud hill"
                 assert payload["id"] > 0
                 await ctx.task  # process wrap-up
             finally:
@@ -531,7 +523,7 @@ async def test_reconnect_subscribe_then_history_no_gap_no_dup(podium_config) -> 
                 aiohttp.ClientSession() as http,
                 http.post(
                     f"{pod.base_url}/api/sessions",
-                    json={"provider": "fake", "workdir": WORKDIR, "text": "第一个"},
+                    json={"provider": "fake", "workdir": WORKDIR, "text": "first"},
                 ) as resp,
             ):
                 assert resp.status == 202
@@ -561,7 +553,7 @@ async def test_reconnect_subscribe_then_history_no_gap_no_dup(podium_config) -> 
                     aiohttp.ClientSession() as http,
                     http.post(
                         f"{pod.base_url}/api/sessions/{session_id}/turns",
-                        json={"text": "第二个"},
+                        json={"text": "second"},
                     ) as resp,
                 ):
                     assert resp.status == 202
@@ -593,15 +585,14 @@ async def test_reconnect_subscribe_then_history_no_gap_no_dup(podium_config) -> 
                         continue
                     if frame["frame"] == "event":
                         realtime_ids.add(frame["event"]["event_id"])
-                # turn2 发布时 podium 写入的 user_input 事件也在实时帧里
-                # （event_id 是 podium 生成的 ULID；从库里取它的 id）
+
                 user_input_id = next(
                     row["event_id"]
                     for row in await pod.store.get_events(turn2)
                     if row["event"] == "user_input"
                 )
                 assert realtime_ids == {"ev_new_1", "ev_new_2", "ev_finish_2", user_input_id}
-                # 两个 turn 发布时 podium 写入的 user_input 事件（全集对账用）
+
                 podium_event_ids = {
                     row["event_id"]
                     for tid in (turn1, turn2)

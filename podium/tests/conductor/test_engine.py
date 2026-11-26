@@ -330,7 +330,7 @@ async def test_formatter_prompt_failure_releases_job_position(
 
 
 def auto_submit_value(prompt_text: str):
-    """从 formatter 提示词的格式描述猜一个合法提交值（enum 取首值，string/number/boolean/list 给类型占位）。"""
+    """Auto submit value."""
     enum_match = re.search(r"one of the following enum values: (.+)", prompt_text)
     if enum_match:
         first = enum_match.group(1).split(",")[0].strip()
@@ -365,20 +365,20 @@ class FakeRunner:
         # The parsed submit tokens per formatter job (the rerun round's correction prompt has no URL;
         # the token of the first round is reused)
         self._submit_tokens: dict[str, str] = {}
-        # submit 覆盖（step 槽 script 登记、formatter 槽消费）
+
         self._submit_overrides: dict[str, Any] = {}
 
-    AUTO_SUBMIT = "auto"  # 哨兵：从 formatter 提示词的枚举行取第一个值提交（模拟服从要求的 agent）
+    AUTO_SUBMIT = "auto"
 
     def bind(self, engine) -> None:
-        """绑定引擎的提交接收；未显式指定 submit_value 时按 AUTO_SUBMIT 解析枚举首值。"""
+        """Bind."""
         self.on_submit = engine.resolve_output_submit
         if self.submit_value is None:
             self.submit_value = FakeRunner.AUTO_SUBMIT
 
     def script(self, kind: str, step_id: str, *rounds: tuple[list[str], str]) -> None:
         self.scripts[(kind, step_id)] = list(rounds)
-        # submit 覆盖登记：step 槽脚本里声明的 submit 由该步骤的 formatter 槽消费（跨槽传递）
+
         first = rounds[0] if rounds else None
         if isinstance(first, dict) and "submit" in first:
             self._submit_overrides[step_id] = first["submit"]
@@ -440,7 +440,6 @@ class FakeRunner:
                     self._submit_tokens[ctx.job_id] = token
             step_key = key[1].removesuffix("__formatter")
             if step_key in self._submit_overrides:
-                # 不弹出：rework 场景下同一行为重复（每轮 formatter 都用同一提交值）
                 submit = self._submit_overrides[step_key]
             elif submit_override is not _MISSING:
                 submit = submit_override
@@ -504,7 +503,7 @@ async def make_turn(store: Store, session_id: str, turn_id: str) -> None:
         provider=None,
         agent=None,
         workdir="/tmp/x",
-        prompt_blocks=[{"type": "text", "text": "用户输入"}],
+        prompt_blocks=[{"type": "text", "text": "user input"}],
         status="pending",
         created_at=now_ts(),
         mode="orchestrated",
@@ -517,8 +516,16 @@ def make_template(**overrides) -> dict:
         "version": 1,
         "entry": "a",
         "steps": {
-            "a": {"provider": "fake", "config": "做 A", "routing": [{"when": True, "to": "b"}]},
-            "b": {"provider": "fake", "config": "做 B", "routing": [{"when": True, "to": "end"}]},
+            "a": {
+                "provider": "fake",
+                "config": "do A",
+                "routing": [{"when": True, "to": "b"}],
+            },
+            "b": {
+                "provider": "fake",
+                "config": "do B",
+                "routing": [{"when": True, "to": "end"}],
+            },
         },
     }
     body.update(overrides)
@@ -534,7 +541,7 @@ async def run_engine(store: Store, template: dict, *, prompt_blocks=None) -> dic
         session_id="cs_e",
         template=template,
         workdir="/tmp/x",
-        prompt_blocks=prompt_blocks or [{"type": "text", "text": "用户输入"}],
+        prompt_blocks=prompt_blocks or [{"type": "text", "text": "user input"}],
         default_provider="fake",
     )
     row = await store.get_turn(turn_id)
@@ -904,7 +911,7 @@ async def test_for_each_runs_each_item_once(store, items, finish_after_loop) -> 
         "steps": {
             "plan": {
                 "provider": "fake",
-                "config": "列出任务",
+                "config": "frost plum fir elm task",
                 "outputs": [
                     {"name": "todos", "format": {"type": "list", "items": {"type": "string"}}}
                 ],
@@ -923,7 +930,7 @@ async def test_for_each_runs_each_item_once(store, items, finish_after_loop) -> 
             },
             "code": {
                 "provider": "fake",
-                "config": "处理当前项",
+                "config": "handle current item",
                 "extra_inputs": ["each.item"],
                 "extra_input_titles": {"each.item": "Current item"},
                 "conversation_scope": "item",
@@ -931,12 +938,12 @@ async def test_for_each_runs_each_item_once(store, items, finish_after_loop) -> 
             },
             "review": {
                 "provider": "fake",
-                "config": "检查当前项",
+                "config": "check current item",
                 "routing": [{"when": True, "to": "mr"}],
             },
             "mr": {
                 "provider": "fake",
-                "config": "提交当前项",
+                "config": "submit current item",
                 "routing": [{"when": True, "to": "each"}],
             },
         },
@@ -944,7 +951,7 @@ async def test_for_each_runs_each_item_once(store, items, finish_after_loop) -> 
     if finish_after_loop:
         template["steps"]["finish"] = {
             "provider": "fake",
-            "config": "汇总处理结果",
+            "config": "elm shore wind willow result",
             "routing": [{"when": True, "to": "end"}],
         }
     await engine.run_turn(
@@ -952,7 +959,7 @@ async def test_for_each_runs_each_item_once(store, items, finish_after_loop) -> 
         session_id="cs_e",
         template=template,
         workdir="/tmp/x",
-        prompt_blocks=[{"type": "text", "text": "开始"}],
+        prompt_blocks=[{"type": "text", "text": "start"}],
         default_provider="fake",
     )
     turn = await store.get_turn(turn_id)
@@ -1016,7 +1023,7 @@ async def test_for_each_uses_input_version_after_merge_request(store, retry_targ
         "steps": {
             "get_plan_todos": {
                 "provider": "fake",
-                "config": "计划",
+                "config": "sage hazel river spring",
                 "outputs": [
                     {
                         "name": "todo_list",
@@ -1042,18 +1049,18 @@ async def test_for_each_uses_input_version_after_merge_request(store, retry_targ
             },
             "coding": {
                 "provider": "fake",
-                "config": "编码",
+                "config": "encode",
                 "extra_inputs": ["todo_for_each.item"],
                 "routing": [{"when": True, "to": "code_review"}],
             },
             "code_review": {
                 "provider": "fake",
-                "config": "审查",
+                "config": "review",
                 "routing": [{"when": True, "to": "todo_for_each"}],
             },
             "merge_request": {
                 "provider": "fake",
-                "config": "合并",
+                "config": "merge",
                 "outputs": [{"name": "mr_done", "format": {"type": "boolean"}}],
                 "routing": [
                     {"when": [{"output": "mr_done", "op": "match", "value": True}], "to": "end"},
@@ -1070,7 +1077,7 @@ async def test_for_each_uses_input_version_after_merge_request(store, retry_targ
         session_id="cs_e",
         template=template,
         workdir="/tmp/x",
-        prompt_blocks=[{"type": "text", "text": "开始"}],
+        prompt_blocks=[{"type": "text", "text": "start"}],
         default_provider="fake",
     )
     turn = await store.get_turn(turn_id)
@@ -1125,7 +1132,7 @@ async def test_for_each_resume_keeps_failed_item_and_snapshot(store) -> None:
         "steps": {
             "plan": {
                 "provider": "fake",
-                "config": "列出任务",
+                "config": "frost plum fir elm task",
                 "outputs": [
                     {"name": "todos", "format": {"type": "list", "items": {"type": "string"}}}
                 ],
@@ -1141,7 +1148,7 @@ async def test_for_each_resume_keeps_failed_item_and_snapshot(store) -> None:
             },
             "code": {
                 "provider": "fake",
-                "config": "处理",
+                "config": "handle",
                 "extra_inputs": ["each.item"],
                 "routing": [{"when": True, "to": "each"}],
             },
@@ -1158,7 +1165,7 @@ async def test_for_each_resume_keeps_failed_item_and_snapshot(store) -> None:
         session_id="cs_e",
         template=template,
         workdir="/tmp/x",
-        prompt_blocks=[{"type": "text", "text": "开始"}],
+        prompt_blocks=[{"type": "text", "text": "start"}],
         default_provider="fake",
     )
     assert (await store.get_turn(first_turn))["status"] == "failed"
@@ -1187,7 +1194,7 @@ async def test_for_each_resume_keeps_failed_item_and_snapshot(store) -> None:
         provider=None,
         agent=None,
         workdir="/tmp/x",
-        prompt_blocks=[{"type": "text", "text": "继续"}],
+        prompt_blocks=[{"type": "text", "text": "continue"}],
         status="pending",
         created_at=now_ts(),
         mode="orchestrated",
@@ -1203,7 +1210,7 @@ async def test_for_each_resume_keeps_failed_item_and_snapshot(store) -> None:
         session_id="cs_e",
         template=template,
         workdir="/tmp/x",
-        prompt_blocks=[{"type": "text", "text": "继续"}],
+        prompt_blocks=[{"type": "text", "text": "continue"}],
         default_provider="fake",
         resume_plan=ResumePlan(start_step="code", template=template),
     )
@@ -1223,8 +1230,8 @@ async def test_linear_flow_completes_with_default_response(store) -> None:
     turn_id = new_turn_id()
     await make_turn(store, "cs_e", turn_id)
     runner = FakeRunner(store)
-    runner.script("step", "a", (["A 的输出"], "completed"))
-    runner.script("step", "b", (["B 的输出"], "completed"))
+    runner.script("step", "a", (["A of output"], "completed"))
+    runner.script("step", "b", (["B of output"], "completed"))
     engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
     template = make_template()
     await engine.run_turn(
@@ -1232,28 +1239,28 @@ async def test_linear_flow_completes_with_default_response(store) -> None:
         session_id="cs_e",
         template=template,
         workdir="/tmp/x",
-        prompt_blocks=[{"type": "text", "text": "用户输入"}],
+        prompt_blocks=[{"type": "text", "text": "user input"}],
         default_provider="fake",
     )
     row = await store.get_turn(turn_id)
     assert row["status"] == "completed"
-    assert row["response_text"] == "B 的输出"
+    assert row["response_text"] == "B of output"
     jobs = await store.list_jobs_by_turn(turn_id)
     assert [(j["step_id"], j["seq"], j["status"]) for j in jobs] == [
         ("a", 1, "completed"),
         ("b", 2, "completed"),
     ]
-    # Three-section assembly: the entry step has no 输入信息 section; b declares no
+
     # inputs either (no implicit previous-output section since the dataflow upgrade) —
     # a's output lives in the built-in entry (a.step_response), readable without declaration
     assert runner.executions[0]["prompt"] == (
-        "# Current Turn Input\n用户输入\n\n# What You Are To Do\n做 A"
+        "# Current Turn Input\nuser input\n\n# What You Are To Do\ndo A"
     )
     assert runner.executions[1]["prompt"] == (
-        "# Current Turn Input\n用户输入\n\n# What You Are To Do\n做 B"
+        "# Current Turn Input\nuser input\n\n# What You Are To Do\ndo B"
     )
     auto = await store.get_artifact(turn_id, "a.step_response")
-    assert auto is not None and auto["content"] == "A 的输出" and auto["consume"] == "always"
+    assert auto is not None and auto["content"] == "A of output" and auto["consume"] == "always"
     # Transition auditing: one row per job terminal state (query the audit table directly)
     async with store._conn.execute(  # noqa: SLF001 - test direct access to the audit table
         "SELECT step_id, matched, next_step_id FROM job_transitions WHERE turn_id = ? ORDER BY id",
@@ -1269,25 +1276,30 @@ async def test_marker_condition_routes(store) -> None:
     turn_id = new_turn_id()
     await make_turn(store, "cs_e", turn_id)
     runner = FakeRunner(store)
-    runner.script("step", "review", (["审阅意见\nVERDICT: 需修改"], "completed"))
-    runner.script("step", "fix", (["修复完成\nVERDICT: 通过"], "completed"))
-    runner.script("step", "final", (["交付"], "completed"))
+    runner.script(
+        "step", "review", (["marsh fern blue dune\nVERDICT: requires changes"], "completed")
+    )
+    runner.script("step", "fix", (["fix completed\nVERDICT: approve"], "completed"))
+    runner.script("step", "final", (["delivery"], "completed"))
     engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
     runner.on_submit = engine.resolve_output_submit
-    runner.submit_value = {"review": "需修改", "fix": "通过"}
+    runner.submit_value = {"review": "requires changes", "fix": "approve"}
     template = {
         "name": "t",
         "entry": "review",
         "steps": {
             "review": {
                 "provider": "fake",
-                "config": "审查",
+                "config": "review",
                 "outputs": [
-                    {"name": "verdict", "format": {"type": "enum", "values": ["通过", "需修改"]}}
+                    {
+                        "name": "verdict",
+                        "format": {"type": "enum", "values": ["approve", "requires changes"]},
+                    }
                 ],
                 "routing": [
                     {
-                        "when": [{"output": "verdict", "op": "match", "value": "需修改"}],
+                        "when": [{"output": "verdict", "op": "match", "value": "requires changes"}],
                         "to": "fix",
                     },
                     {"when": "otherwise", "to": "end"},
@@ -1295,21 +1307,24 @@ async def test_marker_condition_routes(store) -> None:
             },
             "fix": {
                 "provider": "fake",
-                "config": "修复",
+                "config": "fix",
                 "extra_inputs": ["review.step_response"],
                 "extra_input_titles": {"review.step_response": "Review result"},
                 "outputs": [
-                    {"name": "verdict", "format": {"type": "enum", "values": ["通过", "需修改"]}}
+                    {
+                        "name": "verdict",
+                        "format": {"type": "enum", "values": ["approve", "requires changes"]},
+                    }
                 ],
                 "routing": [
                     {
-                        "when": [{"output": "verdict", "op": "match", "value": "通过"}],
+                        "when": [{"output": "verdict", "op": "match", "value": "approve"}],
                         "to": "final",
                     },
                     {"when": "otherwise", "to": "end"},
                 ],
             },
-            "final": {"provider": "fake", "config": "收尾"},
+            "final": {"provider": "fake", "config": "finalize"},
         },
     }
     await engine.run_turn(
@@ -1334,8 +1349,10 @@ async def test_marker_condition_routes(store) -> None:
     # by the job sequence (review -> fix -> final) and the fix step reads the review output
     # via the built-in entry (review.step_response)
     artifact = await store.get_artifact(turn_id, "verdict")
-    assert json.loads(artifact["content"]) == "通过"
-    assert "# Additional Input: Review result\n审阅意见" in runner.executions[2]["prompt"]
+    assert json.loads(artifact["content"]) == "approve"
+    assert (
+        "# Additional Input: Review result\nmarsh fern blue dune" in runner.executions[2]["prompt"]
+    )
 
 
 @pytest.mark.asyncio
@@ -1349,23 +1366,26 @@ async def test_loop_check_step_routes_to_manual_at_limit(store) -> None:
     await make_turn(store, "cs_e", turn_id)
     runner = FakeRunner(store)
     runner.script("step", "review", (["V1"], "completed"), (["V2"], "completed"))
-    runner.script("step", "manual", (["人工报告"], "completed"))
+    runner.script("step", "manual", (["human oak wind lake thorn"], "completed"))
     engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
     runner.on_submit = engine.resolve_output_submit
-    runner.submit_value = {"review": "需修改"}
+    runner.submit_value = {"review": "requires changes"}
     template = {
         "name": "t",
         "entry": "review",
         "steps": {
             "review": {
                 "provider": "fake",
-                "config": "审查",
+                "config": "review",
                 "outputs": [
-                    {"name": "verdict", "format": {"type": "enum", "values": ["通过", "需修改"]}}
+                    {
+                        "name": "verdict",
+                        "format": {"type": "enum", "values": ["approve", "requires changes"]},
+                    }
                 ],
                 "routing": [
                     {
-                        "when": [{"output": "verdict", "op": "match", "value": "需修改"}],
+                        "when": [{"output": "verdict", "op": "match", "value": "requires changes"}],
                         "to": "loop_check",
                     },
                     {"when": "otherwise", "to": "end"},
@@ -1382,7 +1402,7 @@ async def test_loop_check_step_routes_to_manual_at_limit(store) -> None:
                     {"when": [{"output": "loop", "op": "match", "value": True}], "to": "manual"},
                 ],
             },
-            "manual": {"provider": "fake", "config": "人工汇报"},
+            "manual": {"provider": "fake", "config": "human report"},
         },
     }
     await engine.run_turn(
@@ -1396,8 +1416,7 @@ async def test_loop_check_step_routes_to_manual_at_limit(store) -> None:
     row = await store.get_turn(turn_id)
     assert row["status"] == "completed"
     jobs = await store.list_jobs_by_turn(turn_id)
-    # review(1) 需修改 -> loop_check(iterations=1 < 2, 未达到) -> review(2) 需修改
-    # -> loop_check(2 >= 2, 达到上限) -> manual
+
     assert [(j["step_id"], j["kind"], j["status"]) for j in jobs] == [
         ("review", "step", "completed"),
         ("review", "formatter", "completed"),
@@ -1417,14 +1436,19 @@ async def test_loop_check_step_routes_to_manual_at_limit(store) -> None:
 
 
 def verdict_review_step(targets_check: str = "loop_check") -> dict:
-    """审查步骤：enum 条目 verdict（需修改 → detector，otherwise → end）。"""
+    """Verdict review step."""
     return {
         "provider": "fake",
-        "config": "审查",
-        "outputs": [{"name": "verdict", "format": {"type": "enum", "values": ["通过", "需修改"]}}],
+        "config": "review",
+        "outputs": [
+            {
+                "name": "verdict",
+                "format": {"type": "enum", "values": ["approve", "requires changes"]},
+            }
+        ],
         "routing": [
             {
-                "when": [{"output": "verdict", "op": "match", "value": "需修改"}],
+                "when": [{"output": "verdict", "op": "match", "value": "requires changes"}],
                 "to": targets_check,
             },
             {"when": "otherwise", "to": "end"},
@@ -1433,7 +1457,7 @@ def verdict_review_step(targets_check: str = "loop_check") -> dict:
 
 
 def detector_step(watch: str, limit: int, false_to: str, true_to: Any) -> dict:
-    """loop_count_detector：false / true 双分支（true_to 可以是列表做 fan-out）。"""
+    """Detector step."""
     return {
         "type": "loop_count_detector",
         "watch": watch,
@@ -1446,7 +1470,7 @@ def detector_step(watch: str, limit: int, false_to: str, true_to: Any) -> dict:
 
 
 def audit_resets(audits: list[dict]) -> list[dict]:
-    """按审计行 id 序收集全部重置事件（detail_json.resets）。"""
+    """Audit resets."""
     collected: list[dict] = []
     for row in audits:
         detail = json.loads(row["detail_json"])
@@ -1456,16 +1480,17 @@ def audit_resets(audits: list[dict]) -> list[dict]:
 
 @pytest.mark.asyncio
 async def test_loop_detector_auto_reset_restarts_counting(store) -> None:
-    """判 true 跳出即自动重置（Issue #158）：人工处理完回循环体后新一轮从零计数，
-    再次达到上限仍正确拦截；job 行 iteration 全 turn 单调递增（执行事实不改写）。"""
+    """Test that loop detector auto reset restarts counting."""
     turn_id = new_turn_id()
     await make_turn(store, "cs_e", turn_id)
     runner = FakeRunner(store)
     runner.script("step", "review", *([(["R"], "completed")] * 5))
-    runner.script("step", "manual", (["人工处理完"], "completed"))
+    runner.script("step", "manual", (["human maple orchid sun harbor"], "completed"))
     engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
     runner.on_submit = engine.resolve_output_submit
-    submits = iter(["需修改", "需修改", "需修改", "需修改", "通过"])
+    submits = iter(
+        ["requires changes", "requires changes", "requires changes", "requires changes", "approve"]
+    )
     runner.submit_value = lambda step_id, prompt: next(submits)
     template = {
         "name": "t",
@@ -1475,7 +1500,7 @@ async def test_loop_detector_auto_reset_restarts_counting(store) -> None:
             "loop_check": detector_step("review", 2, "review", "manual"),
             "manual": {
                 "provider": "fake",
-                "config": "人工处理",
+                "config": "human handle",
                 "routing": [{"when": "otherwise", "to": "review"}],
             },
         },
@@ -1491,8 +1516,7 @@ async def test_loop_detector_auto_reset_restarts_counting(store) -> None:
     row = await store.get_turn(turn_id)
     assert row["status"] == "completed"
     jobs = await store.list_jobs_by_turn(turn_id)
-    # 第 1 轮：review×2 → 判 true（N=2 ≥ 2）转 manual（自动重置 B:=2）；
-    # 第 2 轮：review(3) 本轮 1 次、review(4) 本轮 2 次 → 再次判 true（B:=4）→ manual → review(5) 通过收尾
+
     assert [(j["step_id"], j["iteration"]) for j in jobs if j["kind"] == "step"] == [
         ("review", 1),
         ("loop_check", 1),
@@ -1511,7 +1535,7 @@ async def test_loop_detector_auto_reset_restarts_counting(store) -> None:
         {"detector": "loop_check", "watch": "review", "base": 2, "kind": "auto"},
         {"detector": "loop_check", "watch": "review", "base": 4, "kind": "auto"},
     ]
-    # 第 3 次求值的展示文本带轮内计数（累计 3 − 轮基准 2 = 本轮 1 次）
+
     check_jobs = [j for j in jobs if j["step_id"] == "loop_check" and j["kind"] == "step"]
     third_prompt = json.loads(check_jobs[2]["prompt_json"])[0]["text"]
     assert "ran 1 times this turn" in third_prompt and "(total 3)" in third_prompt
@@ -1519,16 +1543,15 @@ async def test_loop_detector_auto_reset_restarts_counting(store) -> None:
 
 @pytest.mark.asyncio
 async def test_loop_detector_false_detour_keeps_counting(store) -> None:
-    """判 false 转去其他步骤再回来不清零、计数延续（Issue #158 的疑问场景）：
-    两次求值之间隔着非 watch 步骤，第二次按累计数判 true 后去向 end 仍记录自动重置。"""
+    """Test that loop detector false detour keeps counting."""
     turn_id = new_turn_id()
     await make_turn(store, "cs_e", turn_id)
     runner = FakeRunner(store)
     runner.script("step", "review", (["R1"], "completed"), (["R2"], "completed"))
-    runner.script("step", "other", (["绕路"], "completed"))
+    runner.script("step", "other", (["oak rose cloud leaf"], "completed"))
     engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
     runner.on_submit = engine.resolve_output_submit
-    submits = iter(["需修改", "需修改"])
+    submits = iter(["requires changes", "requires changes"])
     runner.submit_value = lambda step_id, prompt: next(submits)
     template = {
         "name": "t",
@@ -1538,7 +1561,7 @@ async def test_loop_detector_false_detour_keeps_counting(store) -> None:
             "loop_check": detector_step("review", 2, "other", "end"),
             "other": {
                 "provider": "fake",
-                "config": "绕路",
+                "config": "oak rose cloud leaf",
                 "routing": [{"when": "otherwise", "to": "review"}],
             },
         },
@@ -1554,7 +1577,7 @@ async def test_loop_detector_false_detour_keeps_counting(store) -> None:
     row = await store.get_turn(turn_id)
     assert row["status"] == "completed"
     jobs = await store.list_jobs_by_turn(turn_id)
-    # 计数跨绕路延续：第 2 次求值 N=2（含绕路前的第 1 次）判 true
+
     assert [(j["step_id"], j["iteration"]) for j in jobs if j["kind"] == "step"] == [
         ("review", 1),
         ("loop_check", 1),
@@ -1563,7 +1586,7 @@ async def test_loop_detector_false_detour_keeps_counting(store) -> None:
         ("loop_check", 2),
     ]
     audits = await store.list_job_transitions_by_turn(turn_id)
-    # 判 false 的转移不重置；判 true 转 end（无目标视同跳出）记录自动重置
+
     assert audit_resets(audits) == [
         {"detector": "loop_check", "watch": "review", "base": 2, "kind": "auto"}
     ]
@@ -1571,7 +1594,7 @@ async def test_loop_detector_false_detour_keeps_counting(store) -> None:
 
 @pytest.mark.asyncio
 async def test_loop_detector_true_back_to_watch_no_reset(store) -> None:
-    """判 true 但转移目标就是 watch（作者显式回循环体）：不清零，计数继续增长。"""
+    """Test that loop detector true back to watch no reset."""
     turn_id = new_turn_id()
     await make_turn(store, "cs_e", turn_id)
     runner = FakeRunner(store)
@@ -1580,7 +1603,7 @@ async def test_loop_detector_true_back_to_watch_no_reset(store) -> None:
     )
     engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
     runner.on_submit = engine.resolve_output_submit
-    submits = iter(["需修改", "需修改", "通过"])
+    submits = iter(["requires changes", "requires changes", "approve"])
     runner.submit_value = lambda step_id, prompt: next(submits)
     template = {
         "name": "t",
@@ -1601,7 +1624,7 @@ async def test_loop_detector_true_back_to_watch_no_reset(store) -> None:
     row = await store.get_turn(turn_id)
     assert row["status"] == "completed"
     jobs = await store.list_jobs_by_turn(turn_id)
-    # 目标含 watch：两次求值都不重置，第 2 次判 true 后回到 review（第 3 次通过收尾）
+
     assert [(j["step_id"], j["iteration"]) for j in jobs if j["kind"] == "step"] == [
         ("review", 1),
         ("loop_check", 1),
@@ -1614,7 +1637,7 @@ async def test_loop_detector_true_back_to_watch_no_reset(store) -> None:
 
 @pytest.mark.asyncio
 async def test_loop_detector_true_fanout_with_watch_no_reset(store) -> None:
-    """判 true 的 fan-out 目标含 watch（部分分支仍在循环中）：不清零。"""
+    """Test that loop detector true fanout with watch no reset."""
     turn_id = new_turn_id()
     await make_turn(store, "cs_e", turn_id)
     runner = FakeRunner(store)
@@ -1623,7 +1646,7 @@ async def test_loop_detector_true_fanout_with_watch_no_reset(store) -> None:
     )
     engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
     runner.on_submit = engine.resolve_output_submit
-    submits = iter(["需修改", "需修改", "通过"])
+    submits = iter(["requires changes", "requires changes", "approve"])
     runner.submit_value = lambda step_id, prompt: next(submits)
     template = {
         "name": "t",
@@ -1631,7 +1654,7 @@ async def test_loop_detector_true_fanout_with_watch_no_reset(store) -> None:
         "steps": {
             "review": verdict_review_step(),
             "loop_check": detector_step("review", 2, "review", ["split", "review"]),
-            "split": {"provider": "fake", "config": "分路"},
+            "split": {"provider": "fake", "config": "meadow frost pine forest"},
         },
     }
     await engine.run_turn(
@@ -1645,7 +1668,7 @@ async def test_loop_detector_true_fanout_with_watch_no_reset(store) -> None:
     row = await store.get_turn(turn_id)
     assert row["status"] == "completed"
     jobs = await store.list_jobs_by_turn(turn_id)
-    # 第 2 次求值 fan-out 目标 [split, review] 含 watch：不重置；review 第 3 次通过收尾
+
     assert sorted((j["step_id"], j["iteration"]) for j in jobs if j["kind"] == "step") == sorted(
         [
             ("review", 1),
@@ -1661,16 +1684,15 @@ async def test_loop_detector_true_fanout_with_watch_no_reset(store) -> None:
 
 @pytest.mark.asyncio
 async def test_explicit_reset_restarts_round(store) -> None:
-    """规则级 reset:true（绕过 detector 的重启路径）：走这条边进入 watch 即宣告
-    新一轮，轮基准落库进转移审计行（kind=explicit）。"""
+    """Test that explicit reset restarts round."""
     turn_id = new_turn_id()
     await make_turn(store, "cs_e", turn_id)
     runner = FakeRunner(store)
     runner.script("step", "review", *([(["R"], "completed")] * 4))
-    runner.script("step", "manual", (["收尾"], "completed"))
+    runner.script("step", "manual", (["finalize"], "completed"))
     engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
     runner.on_submit = engine.resolve_output_submit
-    submits = iter(["作废", "需修改", "需修改", "需修改"])
+    submits = iter(["obsolete", "requires changes", "requires changes", "requires changes"])
     runner.submit_value = lambda step_id, prompt: next(submits)
     template = {
         "name": "t",
@@ -1678,20 +1700,23 @@ async def test_explicit_reset_restarts_round(store) -> None:
         "steps": {
             "review": {
                 "provider": "fake",
-                "config": "审查",
+                "config": "review",
                 "outputs": [
                     {
                         "name": "verdict",
-                        "format": {"type": "enum", "values": ["作废", "需修改", "通过"]},
+                        "format": {
+                            "type": "enum",
+                            "values": ["obsolete", "requires changes", "approve"],
+                        },
                     }
                 ],
                 "routing": [
                     {
-                        "when": [{"output": "verdict", "op": "match", "value": "作废"}],
+                        "when": [{"output": "verdict", "op": "match", "value": "obsolete"}],
                         "to": "scrap",
                     },
                     {
-                        "when": [{"output": "verdict", "op": "match", "value": "需修改"}],
+                        "when": [{"output": "verdict", "op": "match", "value": "requires changes"}],
                         "to": "loop_check",
                     },
                     {"when": "otherwise", "to": "end"},
@@ -1700,12 +1725,12 @@ async def test_explicit_reset_restarts_round(store) -> None:
             "loop_check": detector_step("review", 3, "review", "manual"),
             "scrap": {
                 "provider": "fake",
-                "config": "作废重来",
+                "config": "sun frost fog vale",
                 "routing": [{"when": "otherwise", "to": "review", "reset": True}],
             },
             "manual": {
                 "provider": "fake",
-                "config": "人工处理",
+                "config": "human handle",
                 "routing": [{"when": "otherwise", "to": "end"}],
             },
         },
@@ -1721,8 +1746,7 @@ async def test_explicit_reset_restarts_round(store) -> None:
     row = await store.get_turn(turn_id)
     assert row["status"] == "completed"
     jobs = await store.list_jobs_by_turn(turn_id)
-    # scrap→review 的 reset 把轮基准定为当时累计数 1：第 1 次求值 N=2 本轮 1 次、
-    # 第 2 次 N=3 本轮 2 次（无 reset 时这里就已判 true）、第 3 次 N=4 本轮 3 次判 true
+
     assert [(j["step_id"], j["iteration"]) for j in jobs if j["kind"] == "step"] == [
         ("review", 1),
         ("scrap", 1),
@@ -1735,8 +1759,7 @@ async def test_explicit_reset_restarts_round(store) -> None:
         ("manual", 1),
     ]
     audits = await store.list_job_transitions_by_turn(turn_id)
-    # scrap→review 记录显式重置（base=1，当时累计数）；lc#3 判 true 转 manual
-    # （非 watch）随后记录自动重置（base=4）
+
     assert audit_resets(audits) == [
         {"detector": "loop_check", "watch": "review", "base": 1, "kind": "explicit"},
         {"detector": "loop_check", "watch": "review", "base": 4, "kind": "auto"},
@@ -1749,10 +1772,10 @@ async def test_no_transition_fails(store) -> None:
     turn_id = new_turn_id()
     await make_turn(store, "cs_e", turn_id)
     runner = FakeRunner(store)
-    runner.script("step", "a", (["输出"], "completed"))
+    runner.script("step", "a", (["output"], "completed"))
     engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
     runner.on_submit = engine.resolve_output_submit
-    runner.submit_value = {"a": "需修改"}
+    runner.submit_value = {"a": "requires changes"}
     template = {
         "name": "t",
         "entry": "a",
@@ -1761,10 +1784,13 @@ async def test_no_transition_fails(store) -> None:
                 "provider": "fake",
                 "config": "c",
                 "outputs": [
-                    {"name": "v", "format": {"type": "enum", "values": ["通过", "需修改"]}}
+                    {
+                        "name": "v",
+                        "format": {"type": "enum", "values": ["approve", "requires changes"]},
+                    }
                 ],
                 "routing": [
-                    {"when": [{"output": "v", "op": "match", "value": "通过"}], "to": "end"}
+                    {"when": [{"output": "v", "op": "match", "value": "approve"}], "to": "end"}
                 ],
             }
         },
@@ -1818,17 +1844,17 @@ async def test_failed_job_closes_mechanically_with_own_error_code(store) -> None
 
 @pytest.mark.asyncio
 async def test_business_termination_is_a_result_value(store) -> None:
-    """Business "cannot proceed" is a Result value (#134 §4.3 case 3): verify outputs 不通过,
-    the branch routes to a wrap-up step whose completion is a successful ending — the turn
-    closes completed and the business outcome lives in the results, not in a failed target."""
+    """Test that business termination is a result value."""
     turn_id = new_turn_id()
     await make_turn(store, "cs_e", turn_id)
     runner = FakeRunner(store)
-    runner.script("step", "verify", (["校验不通过"], "completed"))
-    runner.script("step", "wrapup", (["已按人工流程接手"], "completed"))
+    runner.script("step", "verify", (["cliff bay rose lake approve"], "completed"))
+    runner.script(
+        "step", "wrapup", (["grove coral jade maple human teal ash marsh fir"], "completed")
+    )
     engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
     runner.on_submit = engine.resolve_output_submit
-    runner.submit_value = {"verify": "不通过"}
+    runner.submit_value = {"verify": "moss vale linden ash approve"}
     template = {
         "name": "t",
         "entry": "verify",
@@ -1838,16 +1864,27 @@ async def test_business_termination_is_a_result_value(store) -> None:
                 "provider": "fake",
                 "config": "c",
                 "outputs": [
-                    {"name": "v", "format": {"type": "enum", "values": ["通过", "不通过"]}}
+                    {
+                        "name": "v",
+                        "format": {
+                            "type": "enum",
+                            "values": ["approve", "moss vale linden ash approve"],
+                        },
+                    }
                 ],
                 "routing": [
-                    {"when": [{"output": "v", "op": "match", "value": "通过"}], "to": "end"},
-                    {"when": [{"output": "v", "op": "match", "value": "不通过"}], "to": "wrapup"},
+                    {"when": [{"output": "v", "op": "match", "value": "approve"}], "to": "end"},
+                    {
+                        "when": [
+                            {"output": "v", "op": "match", "value": "moss vale linden ash approve"}
+                        ],
+                        "to": "wrapup",
+                    },
                 ],
             },
             "wrapup": {
                 "provider": "fake",
-                "config": "收尾",
+                "config": "finalize",
             },
         },
     }
@@ -1861,7 +1898,7 @@ async def test_business_termination_is_a_result_value(store) -> None:
     )
     row = await store.get_turn(turn_id)
     assert row["status"] == "completed"
-    assert row["response_text"] == "已按人工流程接手"
+    assert row["response_text"] == "grove coral jade maple human teal ash marsh fir"
 
 
 @pytest.mark.asyncio
@@ -1872,7 +1909,7 @@ async def test_failed_job_never_routes_even_with_tables_declared(store) -> None:
     await make_turn(store, "cs_e", turn_id)
     runner = FakeRunner(store)
     runner.script("step", "a", ([], "failed"))
-    runner.script("step", "manual", (["失败汇报"], "completed"))
+    runner.script("step", "manual", (["failure report"], "completed"))
     engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
     template = {
         "name": "t",
@@ -1880,7 +1917,7 @@ async def test_failed_job_never_routes_even_with_tables_declared(store) -> None:
         "steps": {
             # A declared routing table must not rescue a failed job (v3: no status routing)
             "a": {"provider": "fake", "config": "c", "routing": [{"when": True, "to": "manual"}]},
-            "manual": {"provider": "fake", "config": "汇报"},
+            "manual": {"provider": "fake", "config": "report"},
         },
     }
     await engine.run_turn(
@@ -1930,15 +1967,15 @@ async def test_human_request_terminate_closes_turn_with_question(store) -> None:
     runner = FakeRunner(store)
     # The agent produced no output after receiving the terminate error code (observed: opencode's behavior)
     runner.script("step", "a", ([], "completed"))
-    runner.script("step", "b", (["B 的输出"], "completed"))
+    runner.script("step", "b", (["B of output"], "completed"))
     runner.human_request(
         "step",
         "a",
         {
             "request_id": "hr_1",
             "kind": "question",
-            "title": "请确认数据库类型",
-            "description": "PostgreSQL 还是 MySQL",
+            "title": "please confirm database type",
+            "description": "PostgreSQL or MySQL",
             "action": "terminate",
         },
     )
@@ -1956,7 +1993,7 @@ async def test_human_request_terminate_closes_turn_with_question(store) -> None:
     assert row["stop_reason"] == "human_request"
     assert row["error_code"] is None
     # The reply = the question text (composed from the title and body in the event)
-    assert row["response_text"] == "请确认数据库类型\nPostgreSQL 还是 MySQL"
+    assert row["response_text"] == "please confirm database type\nPostgreSQL or MySQL"
     # The flow stops at the asking step: later steps do not execute
     jobs = await store.list_jobs_by_turn(turn_id)
     assert [j["step_id"] for j in jobs] == ["a"]
@@ -1973,7 +2010,7 @@ async def test_human_request_terminate_reply_prefers_assistant_question(store) -
     runner.script(
         "step",
         "a",
-        (["我的问题是：PostgreSQL 还是 MySQL，请确认"], "completed"),
+        (["pond pond mist meadow:PostgreSQL or MySQL, please confirm"], "completed"),
     )
     runner.human_request(
         "step",
@@ -1981,8 +2018,8 @@ async def test_human_request_terminate_reply_prefers_assistant_question(store) -
         {
             "request_id": "hr_1",
             "kind": "question",
-            "title": "请确认数据库类型",
-            "description": "PostgreSQL 还是 MySQL",
+            "title": "please confirm database type",
+            "description": "PostgreSQL or MySQL",
             "action": "terminate",
         },
     )
@@ -1998,7 +2035,7 @@ async def test_human_request_terminate_reply_prefers_assistant_question(store) -
     row = await store.get_turn(turn_id)
     assert row["status"] == "completed"
     assert row["stop_reason"] == "human_request"
-    assert row["response_text"] == "我的问题是：PostgreSQL 还是 MySQL，请确认"
+    assert row["response_text"] == "pond pond mist meadow:PostgreSQL or MySQL, please confirm"
 
 
 @pytest.mark.asyncio
@@ -2016,8 +2053,8 @@ async def test_human_request_terminate_wins_over_failed_job(store) -> None:
         {
             "request_id": "hr_1",
             "kind": "question",
-            "title": "请确认数据库类型",
-            "description": "PostgreSQL 还是 MySQL",
+            "title": "please confirm database type",
+            "description": "PostgreSQL or MySQL",
             "action": "terminate",
         },
     )
@@ -2034,7 +2071,7 @@ async def test_human_request_terminate_wins_over_failed_job(store) -> None:
     assert row["status"] == "completed"
     assert row["stop_reason"] == "human_request"
     assert row["error_code"] is None
-    assert row["response_text"] == "请确认数据库类型\nPostgreSQL 还是 MySQL"
+    assert row["response_text"] == "please confirm database type\nPostgreSQL or MySQL"
     # The job itself is still a failure (reconciliation records it truthfully); the flow stops at the asking step
     jobs = await store.list_jobs_by_turn(turn_id)
     assert [(j["step_id"], j["status"]) for j in jobs] == [("a", "failed")]
@@ -2052,15 +2089,15 @@ async def test_human_request_terminate_ignores_final_response(store) -> None:
     turn_id = new_turn_id()
     await make_turn(store, "cs_e", turn_id)
     runner = FakeRunner(store)
-    runner.script("step", "a", (["方案正文"], "completed"))
+    runner.script("step", "a", (["plan body"], "completed"))
     runner.human_request(
         "step",
         "a",
         {
             "request_id": "hr_1",
             "kind": "question",
-            "title": "请确认数据库类型",
-            "description": "PostgreSQL 还是 MySQL",
+            "title": "please confirm database type",
+            "description": "PostgreSQL or MySQL",
             "action": "terminate",
         },
     )
@@ -2069,7 +2106,7 @@ async def test_human_request_terminate_ignores_final_response(store) -> None:
         steps={
             "a": {
                 "provider": "fake",
-                "config": "做 A",
+                "config": "do A",
                 "outputs": [{"name": "plan", "format": "origin"}],
             }
         },
@@ -2087,7 +2124,7 @@ async def test_human_request_terminate_ignores_final_response(store) -> None:
     assert row["status"] == "completed"
     assert row["stop_reason"] == "human_request"
     # The reply is the question text, not the artifact
-    assert row["response_text"] == "请确认数据库类型\nPostgreSQL 还是 MySQL"
+    assert row["response_text"] == "please confirm database type\nPostgreSQL or MySQL"
     # The asking step did not achieve its goal -> no artifact is written (the artifact is not this run's deliverable)
     assert await store.get_artifact(turn_id, "plan") is None
 
@@ -2109,7 +2146,7 @@ async def test_format_retry_rerun_then_pass(store, monkeypatch: pytest.MonkeyPat
     turn_id = new_turn_id()
     await make_turn(store, "cs_e", turn_id)
     runner = FakeRunner(store)
-    runner.script("step", "a", (["原始回复"], "completed"))
+    runner.script("step", "a", (["original reply"], "completed"))
     engine = Engine(store=store, bus=Bus(), runner=runner, manager=None, submit_grace_seconds=0.1)
     runner.on_submit = engine.resolve_output_submit
 
@@ -2126,7 +2163,7 @@ async def test_format_retry_rerun_then_pass(store, monkeypatch: pytest.MonkeyPat
         assert position.step_id == "later"
         position.seq = 2
         position.step_id = "a"
-        return "通过"
+        return "approve"
 
     runner.submit_value = submit_after_missing_first_round
     template = make_template(
@@ -2135,11 +2172,16 @@ async def test_format_retry_rerun_then_pass(store, monkeypatch: pytest.MonkeyPat
                 "provider": "fake",
                 "config": "c",
                 "outputs": [
-                    {"name": "v", "format": {"type": "enum", "values": ["通过", "需修改"]}}
+                    {
+                        "name": "v",
+                        "format": {"type": "enum", "values": ["approve", "requires changes"]},
+                    }
                 ],
-                "routing": [{"when": [{"output": "v", "op": "match", "value": "通过"}], "to": "b"}],
+                "routing": [
+                    {"when": [{"output": "v", "op": "match", "value": "approve"}], "to": "b"}
+                ],
             },
-            "b": {"provider": "fake", "config": "做 B"},
+            "b": {"provider": "fake", "config": "do B"},
         },
     )
     await engine.run_turn(
@@ -2157,7 +2199,7 @@ async def test_format_retry_rerun_then_pass(store, monkeypatch: pytest.MonkeyPat
     assert jobs[1]["kind"] == "formatter" and jobs[1]["format_retry_count"] == 1
     # The extracted value lands in the artifacts table and drives the transition
     artifact = await store.get_artifact(turn_id, "v")
-    assert json.loads(artifact["content"]) == "通过"
+    assert json.loads(artifact["content"]) == "approve"
     # The rerun is the same formatter job (no new row): a's iteration is unchanged
     assert [(j["step_id"], j["kind"]) for j in jobs] == [
         ("a", "step"),
@@ -2186,11 +2228,11 @@ async def test_step_and_formatter_environment_hint(store) -> None:
     turn_id = new_turn_id()
     await make_turn(store, "cs_hint", turn_id)
     runner = FakeRunner(store)
-    runner.script("step", "a", (["原始回复"], "completed"))
+    runner.script("step", "a", (["original reply"], "completed"))
     engine = Engine(store=store, bus=Bus(), runner=runner, manager=None, submit_grace_seconds=0.1)
     runner.on_submit = engine.resolve_output_submit
     # Submit on the first round: no rerun, the formatter job keeps its initial prompt
-    runner.submit_value = lambda step_id, prompt: "通过"
+    runner.submit_value = lambda step_id, prompt: "approve"
     template = make_template(
         steps={
             "a": {
@@ -2200,12 +2242,14 @@ async def test_step_and_formatter_environment_hint(store) -> None:
                 "outputs": [
                     {
                         "name": "v",
-                        "format": {"type": "enum", "values": ["通过", "需修改"]},
+                        "format": {"type": "enum", "values": ["approve", "requires changes"]},
                     }
                 ],
-                "routing": [{"when": [{"output": "v", "op": "match", "value": "通过"}], "to": "b"}],
+                "routing": [
+                    {"when": [{"output": "v", "op": "match", "value": "approve"}], "to": "b"}
+                ],
             },
-            "b": {"provider": "fake", "config": "做 B"},
+            "b": {"provider": "fake", "config": "do B"},
         },
     )
     await engine.run_turn(
@@ -2320,7 +2364,7 @@ async def test_format_retry_exhausted_output_format_error(store) -> None:
     turn_id = new_turn_id()
     await make_turn(store, "cs_e", turn_id)
     runner = FakeRunner(store)
-    runner.script("step", "a", (["没有标记"], "completed"))
+    runner.script("step", "a", (["shore meadow rose cedar with mark"], "completed"))
     engine = Engine(store=store, bus=Bus(), runner=runner, manager=None, submit_grace_seconds=0.1)
     template = make_template(
         steps={
@@ -2328,7 +2372,7 @@ async def test_format_retry_exhausted_output_format_error(store) -> None:
                 "provider": "fake",
                 "config": "c",
                 "format_retries": 0,
-                "outputs": [{"name": "v", "format": {"type": "enum", "values": ["通过"]}}],
+                "outputs": [{"name": "v", "format": {"type": "enum", "values": ["approve"]}}],
             }
         },
     )
@@ -2360,17 +2404,17 @@ async def test_contract_requirement_appended(store) -> None:
     runner.script("step", "a", (["ok"], "completed"))
     engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
     runner.on_submit = engine.resolve_output_submit
-    runner.submit_value = {"a": "通过"}
+    runner.submit_value = {"a": "approve"}
     template = make_template(
         steps={
             "a": {
                 "provider": "fake",
-                "config": "做 A",
+                "config": "do A",
                 "outputs": [
                     {
                         "name": "v",
-                        "format": {"type": "enum", "values": ["通过", "需修改"]},
-                        "routing": [{"when": "通过", "to": "end"}],
+                        "format": {"type": "enum", "values": ["approve", "requires changes"]},
+                        "routing": [{"when": "approve", "to": "end"}],
                     }
                 ],
             }
@@ -2385,12 +2429,12 @@ async def test_contract_requirement_appended(store) -> None:
         default_provider="fake",
     )
     step_prompt = runner.executions[0]["prompt"]
-    assert "编排系统附加" not in step_prompt
+    assert "pond olive cliff sand" not in step_prompt
     assert "VERDICT" not in step_prompt
     # The formatter prompt carries the schema description and the submit endpoint + token
     fmt_prompt = runner.executions[1]["prompt"]
     assert "The format requirement is:" in fmt_prompt
-    assert "one of the following enum values: 通过, 需修改" in fmt_prompt
+    assert "one of the following enum values: approve, requires changes" in fmt_prompt
     assert "POST /api/internal/output-submit" in fmt_prompt
     assert "Authorization: Bearer " in fmt_prompt
 
@@ -2401,21 +2445,25 @@ async def test_artifact_overwrite_and_extra_inputs(store) -> None:
     turn_id = new_turn_id()
     await make_turn(store, "cs_e", turn_id)
     runner = FakeRunner(store)
-    runner.script("step", "a", (["方案全文 PLAN"], "completed"))
-    runner.script("step", "b", (["审阅"], "completed"))
-    runner.script("step", "c", (["实现完成"], "completed"))
+    runner.script("step", "a", (["full plan PLAN"], "completed"))
+    runner.script("step", "b", (["review"], "completed"))
+    runner.script("step", "c", (["teal violet sky pine completed"], "completed"))
     engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
     template = make_template(
         steps={
             "a": {
                 "provider": "fake",
-                "config": "方案",
+                "config": "plan",
                 "routing": [{"when": True, "to": "b"}],
             },
-            "b": {"provider": "fake", "config": "审查", "routing": [{"when": True, "to": "c"}]},
+            "b": {
+                "provider": "fake",
+                "config": "review",
+                "routing": [{"when": True, "to": "c"}],
+            },
             "c": {
                 "provider": "fake",
-                "config": "实现",
+                "config": "teal violet sky pine",
                 "extra_inputs": ["a.step_response"],
                 "extra_input_titles": {"a.step_response": "Approved plan"},
             },
@@ -2430,12 +2478,12 @@ async def test_artifact_overwrite_and_extra_inputs(store) -> None:
         default_provider="fake",
     )
     artifact = await store.get_artifact(turn_id, "a.step_response")
-    assert artifact["content"] == "方案全文 PLAN"
+    assert artifact["content"] == "full plan PLAN"
     assert artifact["formatted"] == 0
     # Step c receives the full plan text under its configured heading. The
     # executions sequence is a, b, c (executions[2] is c).
     c_prompt = runner.executions[2]["prompt"]
-    assert "# Additional Input: Approved plan\n方案全文 PLAN" in c_prompt
+    assert "# Additional Input: Approved plan\nfull plan PLAN" in c_prompt
     c_job = next(job for job in await store.list_jobs_by_turn(turn_id) if job["step_id"] == "c")
     assert json.loads(c_job["inputs_json"]) == [
         {"name": "a.step_response", "present": True, "prompt_title": "Approved plan"}
@@ -2448,16 +2496,15 @@ async def test_artifact_append_accumulates(store) -> None:
     turn_id = new_turn_id()
     await make_turn(store, "cs_e", turn_id)
     runner = FakeRunner(store)
-    runner.script("step", "a", (["第一轮"], "completed"), (["第二轮"], "completed"))
-    runner.script("step", "b", (["读取"], "completed"))
+    runner.script("step", "a", (["first round"], "completed"), (["second round"], "completed"))
+    runner.script("step", "b", (["read"], "completed"))
     engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
     runner.on_submit = engine.resolve_output_submit
-    log_submits = iter(["第一轮", "第二轮"])
-    verdict_submits = iter(["需修改", "通过"])
+    log_submits = iter(["first round", "second round"])
+    verdict_submits = iter(["requires changes", "approve"])
 
     def take_submit(step_id, prompt):
-        # 两个条目各走一次 formatter：字符串条目提交轮次文案，枚举条目提交路由值
-        # （提交值按声明顺序消费：log 在前、v 在后）
+
         if "a string" in prompt:
             return next(log_submits)
         return next(verdict_submits)
@@ -2470,14 +2517,20 @@ async def test_artifact_append_accumulates(store) -> None:
                 "config": "c",
                 "outputs": [
                     {"name": "log", "format": {"type": "string"}, "update_mode": "append"},
-                    {"name": "v", "format": {"type": "enum", "values": ["通过", "需修改"]}},
+                    {
+                        "name": "v",
+                        "format": {"type": "enum", "values": ["approve", "requires changes"]},
+                    },
                 ],
                 "routing": [
-                    {"when": [{"output": "v", "op": "match", "value": "需修改"}], "to": "a"},
-                    {"when": [{"output": "v", "op": "match", "value": "通过"}], "to": "b"},
+                    {
+                        "when": [{"output": "v", "op": "match", "value": "requires changes"}],
+                        "to": "a",
+                    },
+                    {"when": [{"output": "v", "op": "match", "value": "approve"}], "to": "b"},
                 ],
             },
-            "b": {"provider": "fake", "config": "读", "extra_inputs": ["log"]},
+            "b": {"provider": "fake", "config": "read", "extra_inputs": ["log"]},
         },
     )
     await engine.run_turn(
@@ -2490,9 +2543,9 @@ async def test_artifact_append_accumulates(store) -> None:
     )
     artifact = await store.get_artifact(turn_id, "log")
     # A formatted entry's value lands as its JSON text; append accumulates round by round
-    assert artifact["content"] == '"第一轮"\n\n---\n\n"第二轮"'
+    assert artifact["content"] == '"first round"\n\n---\n\n"second round"'
     b_prompt = runner.executions[6]["prompt"]
-    assert '"第一轮"\n\n---\n\n"第二轮"' in b_prompt
+    assert '"first round"\n\n---\n\n"second round"' in b_prompt
 
 
 @pytest.mark.asyncio
@@ -2501,11 +2554,11 @@ async def test_formatter_formats_artifact(store) -> None:
     turn_id = new_turn_id()
     await make_turn(store, "cs_e", turn_id)
     runner = FakeRunner(store)
-    runner.script("step", "a", (["原始输出"], "completed"))
-    runner.script("step", "b", (["下一步"], "completed"))
+    runner.script("step", "a", (["original output"], "completed"))
+    runner.script("step", "b", (["under birch harbor birch orchid"], "completed"))
     engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
     runner.on_submit = engine.resolve_output_submit
-    runner.submit_value = {"a": "通过"}
+    runner.submit_value = {"a": "approve"}
     template = make_template(
         formatter={"provider": "cheap"},
         steps={
@@ -2513,11 +2566,14 @@ async def test_formatter_formats_artifact(store) -> None:
                 "provider": "fake",
                 "config": "c",
                 "outputs": [
-                    {"name": "out", "format": {"type": "enum", "values": ["通过", "需修改"]}}
+                    {
+                        "name": "out",
+                        "format": {"type": "enum", "values": ["approve", "requires changes"]},
+                    }
                 ],
                 "routing": [{"when": True, "to": "b"}],
             },
-            "b": {"provider": "fake", "config": "下一步"},
+            "b": {"provider": "fake", "config": "under birch harbor birch orchid"},
         },
     )
     await engine.run_turn(
@@ -2538,8 +2594,11 @@ async def test_formatter_formats_artifact(store) -> None:
     ]
     artifact = await store.get_artifact(turn_id, "out")
     assert artifact["formatted"] == 1
-    assert json.loads(artifact["content"]) == "通过"
-    assert json.loads(artifact["format_json"]) == {"type": "enum", "values": ["通过", "需修改"]}
+    assert json.loads(artifact["content"]) == "approve"
+    assert json.loads(artifact["format_json"]) == {
+        "type": "enum",
+        "values": ["approve", "requires changes"],
+    }
 
 
 @pytest.mark.asyncio
@@ -2548,7 +2607,7 @@ async def test_formatter_failure_is_output_format_error(store) -> None:
     turn_id = new_turn_id()
     await make_turn(store, "cs_e", turn_id)
     runner = FakeRunner(store)
-    runner.script("step", "a", (["原始输出"], "completed"))
+    runner.script("step", "a", (["original output"], "completed"))
     engine = Engine(store=store, bus=Bus(), runner=runner, manager=None, submit_grace_seconds=0.1)
     template = make_template(
         steps={
@@ -2556,7 +2615,7 @@ async def test_formatter_failure_is_output_format_error(store) -> None:
                 "provider": "fake",
                 "config": "c",
                 "format_retries": 0,
-                "outputs": [{"name": "out", "format": {"type": "enum", "values": ["通过"]}}],
+                "outputs": [{"name": "out", "format": {"type": "enum", "values": ["approve"]}}],
             }
         },
     )
@@ -2582,7 +2641,7 @@ async def test_artifact_overflow(store) -> None:
     turn_id = new_turn_id()
     await make_turn(store, "cs_e", turn_id)
     runner = FakeRunner(store)
-    runner.script("step", "a", (["字" * (2 * 1024 * 1024 + 1)], "completed"))
+    runner.script("step", "a", (["character" * (2 * 1024 * 1024 + 1)], "completed"))
     engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
     template = make_template(
         steps={
@@ -2616,8 +2675,8 @@ async def test_final_response_from_artifact(store) -> None:
     turn_id = new_turn_id()
     await make_turn(store, "cs_e", turn_id)
     runner = FakeRunner(store)
-    runner.script("step", "report", (["交付报告全文"], "completed"))
-    runner.script("step", "verify", (["校验通过"], "completed"))
+    runner.script("step", "report", (["full delivery report"], "completed"))
+    runner.script("step", "verify", (["validate approve"], "completed"))
     engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
     template = make_template(
         entry="report",
@@ -2628,7 +2687,7 @@ async def test_final_response_from_artifact(store) -> None:
                 "config": "c",
                 "routing": [{"when": True, "to": "verify"}],
             },
-            "verify": {"provider": "fake", "config": "校验"},
+            "verify": {"provider": "fake", "config": "validate"},
         },
     )
     await engine.run_turn(
@@ -2641,7 +2700,7 @@ async def test_final_response_from_artifact(store) -> None:
     )
     row = await store.get_turn(turn_id)
     assert row["status"] == "completed"
-    assert row["response_text"] == "交付报告全文"
+    assert row["response_text"] == "full delivery report"
 
 
 @pytest.mark.asyncio
@@ -2675,8 +2734,7 @@ async def test_user_cancel_propagation(store) -> None:
     """User cancellation: advancement stops after the current job's terminal state, the turn is cancelled, and the reply is empty."""
     turn_id = new_turn_id()
     await make_turn(store, "cs_e", turn_id)
-    # Issue #136：该单测不走发布路径（turn 行没有 started_at），手动补上，
-    # 验证取消终态的 duration 补算（job 聚合为 0 时的服务端回填）
+
     await store.update_turn(turn_id, started_at=now_ts())
 
     class CancellingRunner(FakeRunner):
@@ -2702,7 +2760,7 @@ async def test_user_cancel_propagation(store) -> None:
     row = await store.get_turn(turn_id)
     assert row["status"] == "cancelled"
     assert row["response_text"] is None
-    # Issue #136：取消终态也带服务端补算的 duration_ms（job 聚合为 0 时按 started_at 回填）
+
     assert isinstance(row["duration_ms"], int) and row["duration_ms"] >= 0
     jobs = await store.list_jobs_by_turn(turn_id)
     assert [j["step_id"] for j in jobs] == ["a"]  # b does not execute
@@ -2762,7 +2820,7 @@ async def test_step_level_timeout_closes_mechanically(store) -> None:
 
     runner = HangRunner(store)
     runner.script("step", "a", ())
-    runner.script("step", "fallback", (["降级完成"], "completed"))
+    runner.script("step", "fallback", (["fallback completed"], "completed"))
     engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
     template = make_template(
         steps={
@@ -2772,7 +2830,7 @@ async def test_step_level_timeout_closes_mechanically(store) -> None:
                 "timeout_seconds": 0.1,
                 "routing": [{"when": True, "to": "fallback"}],
             },
-            "fallback": {"provider": "fake", "config": "降级"},
+            "fallback": {"provider": "fake", "config": "fallback"},
         },
     )
     await engine.run_turn(
@@ -2830,19 +2888,19 @@ async def test_loop_check_counts_are_independent_per_watched_step(store) -> None
     runner.script(
         "step",
         "review",
-        (["R1\nVERDICT: 需修改"], "completed"),
-        (["R2\nVERDICT: 通过"], "completed"),
+        (["R1\nVERDICT: requires changes"], "completed"),
+        (["R2\nVERDICT: approve"], "completed"),
     )
     runner.script(
         "step",
         "recheck",
-        (["C1\nVERDICT: 需修改"], "completed"),
-        (["C2\nVERDICT: 通过"], "completed"),
+        (["C1\nVERDICT: requires changes"], "completed"),
+        (["C2\nVERDICT: approve"], "completed"),
     )
-    runner.script("step", "final", (["交付"], "completed"))
+    runner.script("step", "final", (["delivery"], "completed"))
     engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
     runner.on_submit = engine.resolve_output_submit
-    submits = iter(["需修改", "通过", "需修改", "通过"])
+    submits = iter(["requires changes", "approve", "requires changes", "approve"])
 
     def take_submit(step_id, prompt):
         return next(submits)
@@ -2850,12 +2908,20 @@ async def test_loop_check_counts_are_independent_per_watched_step(store) -> None
     runner.submit_value = take_submit
 
     def verdict_outputs() -> list[dict]:
-        return [{"name": "verdict", "format": {"type": "enum", "values": ["通过", "需修改"]}}]
+        return [
+            {
+                "name": "verdict",
+                "format": {"type": "enum", "values": ["approve", "requires changes"]},
+            }
+        ]
 
     def verdict_routing(targets: list[str]) -> list[dict]:
         return [
-            {"when": [{"output": "verdict", "op": "match", "value": "需修改"}], "to": targets[0]},
-            {"when": [{"output": "verdict", "op": "match", "value": "通过"}], "to": targets[1]},
+            {
+                "when": [{"output": "verdict", "op": "match", "value": "requires changes"}],
+                "to": targets[0],
+            },
+            {"when": [{"output": "verdict", "op": "match", "value": "approve"}], "to": targets[1]},
         ]
 
     def loop_check(watch, back, done):
@@ -2875,19 +2941,19 @@ async def test_loop_check_counts_are_independent_per_watched_step(store) -> None
         "steps": {
             "review": {
                 "provider": "fake",
-                "config": "审查",
+                "config": "review",
                 "outputs": verdict_outputs(),
                 "routing": verdict_routing(["review_check", "recheck"]),
             },
             "review_check": loop_check("review", "review", "recheck"),
             "recheck": {
                 "provider": "fake",
-                "config": "复核",
+                "config": "reed teal shore frost",
                 "outputs": verdict_outputs(),
                 "routing": verdict_routing(["recheck_check", "final"]),
             },
             "recheck_check": loop_check("recheck", "recheck", "final"),
-            "final": {"provider": "fake", "config": "收尾"},
+            "final": {"provider": "fake", "config": "finalize"},
         },
     }
     await engine.run_turn(
@@ -2922,15 +2988,15 @@ async def test_formatter_provider_reuses_step_provider(store) -> None:
     turn_id = new_turn_id()
     await make_turn(store, "cs_e", turn_id)
     runner = FakeRunner(store)
-    runner.script("step", "a", (["原始输出"], "completed"))
-    runner.script("formatter", "a__formatter", (['```json\n"通过"\n```'], "completed"))
+    runner.script("step", "a", (["original output"], "completed"))
+    runner.script("formatter", "a__formatter", (['```json\n"approve"\n```'], "completed"))
     engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
     template = make_template(
         steps={
             "a": {
                 "provider": "fake",
                 "config": "c",
-                "outputs": [{"name": "out", "format": {"type": "enum", "values": ["通过"]}}],
+                "outputs": [{"name": "out", "format": {"type": "enum", "values": ["approve"]}}],
             }
         },
     )
@@ -2961,15 +3027,15 @@ async def test_cancel_during_formatter_wins_over_format_failed(store) -> None:
             return await super()._execute_once(ctx, key)
 
     runner = CancelInFormatter(store)
-    runner.script("step", "a", (["原始输出"], "completed"))
-    runner.script("formatter", "a__formatter", (['```json\n"通过"\n```'], "completed"))
+    runner.script("step", "a", (["original output"], "completed"))
+    runner.script("formatter", "a__formatter", (['```json\n"approve"\n```'], "completed"))
     engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
     template = make_template(
         steps={
             "a": {
                 "provider": "fake",
                 "config": "c",
-                "outputs": [{"name": "out", "format": {"type": "enum", "values": ["通过"]}}],
+                "outputs": [{"name": "out", "format": {"type": "enum", "values": ["approve"]}}],
             }
         },
     )
@@ -3002,8 +3068,8 @@ async def test_turn_timeout_during_formatter_wins(store) -> None:
             return outcome
 
     runner = SlowFormatter(store)
-    runner.script("step", "a", (["原始输出"], "completed"))
-    runner.script("formatter", "a__formatter", (['```json\n"通过"\n```'], "completed"))
+    runner.script("step", "a", (["original output"], "completed"))
+    runner.script("formatter", "a__formatter", (['```json\n"approve"\n```'], "completed"))
     engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
     template = make_template(
         timeout_seconds=0.2,
@@ -3011,7 +3077,7 @@ async def test_turn_timeout_during_formatter_wins(store) -> None:
             "a": {
                 "provider": "fake",
                 "config": "c",
-                "outputs": [{"name": "out", "format": {"type": "enum", "values": ["通过"]}}],
+                "outputs": [{"name": "out", "format": {"type": "enum", "values": ["approve"]}}],
             }
         },
     )
@@ -3084,7 +3150,7 @@ async def test_attachment_hint_counts_into_prompt_budget(store) -> None:
             [{"type": "resource_link", "uri": "file:///" + "a" * 400, "name": "a" * 400}]
         )[0]["text"].encode("utf-8")
     )
-    config = "字" * ((1024 * 1024 - 200 - env_size - attach_size // 2) // 3)
+    config = "x" * (1024 * 1024 - 200 - env_size - attach_size // 2)
     template = make_template(
         steps={"a": {"provider": "fake", "config": config}},
     )
@@ -3157,7 +3223,7 @@ async def test_consume_once_serial_loop_freshness(store) -> None:
         steps={
             "design": {
                 "provider": "fake",
-                "config": "设计",
+                "config": "vale thorn field spring",
                 "extra_inputs": ["review-opinion", "human-verdict"],
                 "extra_input_titles": {
                     "review-opinion": "Review notes",
@@ -3166,25 +3232,32 @@ async def test_consume_once_serial_loop_freshness(store) -> None:
             },
             "review": {
                 "provider": "fake",
-                "config": "评审",
+                "config": "review",
                 "extra_inputs": ["design.step_response"],
                 "outputs": [
                     {
                         "name": "review-result",
-                        "format": {"type": "enum", "values": ["通过", "需修改", "需人工确认"]},
+                        "format": {
+                            "type": "enum",
+                            "values": [
+                                "approve",
+                                "requires changes",
+                                "frost olive linden rain human confirm",
+                            ],
+                        },
                     },
                     {"name": "review-opinion", "format": {"type": "string"}, "consume": "once"},
                 ],
             },
             "human_confirm": {
                 "type": "human",
-                "config": "请人工确认",
+                "config": "please human confirm",
                 "extra_inputs": ["review-opinion"],
                 "extra_input_titles": {"review-opinion": "Review notes"},
                 "outputs": [
                     {
                         "name": "human-verdict",
-                        "format": {"type": "enum", "values": ["打回", "认可"]},
+                        "format": {"type": "enum", "values": ["return for changes", "approve"]},
                         "consume": "once",
                     },
                 ],
@@ -3193,46 +3266,61 @@ async def test_consume_once_serial_loop_freshness(store) -> None:
     )
     template["steps"]["design"]["routing"] = [{"when": True, "to": "review"}]
     template["steps"]["review"]["routing"] = [
-        {"when": [{"output": "review-result", "op": "match", "value": "需修改"}], "to": "design"},
         {
-            "when": [{"output": "review-result", "op": "match", "value": "需人工确认"}],
+            "when": [{"output": "review-result", "op": "match", "value": "requires changes"}],
+            "to": "design",
+        },
+        {
+            "when": [
+                {
+                    "output": "review-result",
+                    "op": "match",
+                    "value": "frost olive linden rain human confirm",
+                }
+            ],
             "to": "human_confirm",
         },
-        {"when": [{"output": "review-result", "op": "match", "value": "通过"}], "to": "end"},
+        {"when": [{"output": "review-result", "op": "match", "value": "approve"}], "to": "end"},
     ]
     template["steps"]["human_confirm"]["routing"] = [
-        {"when": [{"output": "human-verdict", "op": "match", "value": "打回"}], "to": "design"},
-        {"when": [{"output": "human-verdict", "op": "match", "value": "认可"}], "to": "end"},
+        {
+            "when": [{"output": "human-verdict", "op": "match", "value": "return for changes"}],
+            "to": "design",
+        },
+        {
+            "when": [{"output": "human-verdict", "op": "match", "value": "approve"}],
+            "to": "end",
+        },
     ]
     runner.script(
         "step",
         "design",
-        (["design 产出 1"], "completed"),
-        (["design 产出 2"], "completed"),
-        (["design 产出 3"], "completed"),
-        (["design 产出 4"], "completed"),
+        (["design output 1"], "completed"),
+        (["design output 2"], "completed"),
+        (["design output 3"], "completed"),
+        (["design output 4"], "completed"),
     )
     runner.script(
         "step",
         "review",
-        (["意见 v1：需修改"], "completed"),
-        (["意见 v2：需人工确认"], "completed"),
-        (["意见 v3：需修改"], "completed"),
-        (["终审意见：通过"], "completed"),
+        (["feedback v1: requires changes"], "completed"),
+        (["feedback v2: frost olive linden rain human confirm"], "completed"),
+        (["feedback v3: requires changes"], "completed"),
+        (["sage ash rain linden: approve"], "completed"),
     )
     # The review formatter submits two values per round in declaration order:
     # the review-result enum first, followed by the review-opinion string.
     runner.script(
         "formatter",
         "review__formatter",
-        {"submit": "需修改"},
-        {"submit": "意见 v1：需修改"},
-        {"submit": "需人工确认"},
-        {"submit": "意见 v2：需人工确认"},
-        {"submit": "需修改"},
-        {"submit": "意见 v3：需修改"},
-        {"submit": "通过"},
-        {"submit": "终审意见：通过"},
+        {"submit": "requires changes"},
+        {"submit": "feedback v1: requires changes"},
+        {"submit": "frost olive linden rain human confirm"},
+        {"submit": "feedback v2: frost olive linden rain human confirm"},
+        {"submit": "requires changes"},
+        {"submit": "feedback v3: requires changes"},
+        {"submit": "approve"},
+        {"submit": "sage ash rain linden: approve"},
     )
     task = asyncio.get_running_loop().create_task(
         engine.run_turn(
@@ -3240,7 +3328,7 @@ async def test_consume_once_serial_loop_freshness(store) -> None:
             session_id="cs_e",
             template=template,
             workdir="/tmp/x",
-            prompt_blocks=[{"type": "text", "text": "做一个方案"}],
+            prompt_blocks=[{"type": "text", "text": "sage maple dawn sand"}],
             default_provider="fake",
         )
     )
@@ -3263,7 +3351,7 @@ async def test_consume_once_serial_loop_freshness(store) -> None:
     banner = json.loads(job["waiting_request_json"])
     expected_human_input = {
         "name": "review-opinion",
-        "content": '"意见 v2：需人工确认"',
+        "content": '"feedback v2: frost olive linden rain human confirm"',
         "prompt_title": "Review notes",
     }
     assert banner["inputs"] == [expected_human_input]
@@ -3281,9 +3369,9 @@ async def test_consume_once_serial_loop_freshness(store) -> None:
         session_id="cs_e",
         name="human-verdict",
         job_id=job["job_id"],
-        content=json.dumps("打回", ensure_ascii=False),
+        content=json.dumps("return for changes", ensure_ascii=False),
         formatted=True,
-        format_spec={"type": "enum", "values": ["打回", "认可"]},
+        format_spec={"type": "enum", "values": ["return for changes", "approve"]},
         update_mode="overwrite",
         consume="once",
         created_at=now_ts(),
@@ -3295,13 +3383,15 @@ async def test_consume_once_serial_loop_freshness(store) -> None:
         message_id=f"hu_{job['job_id']}",
         role="user",
         origin="human",
-        content_blocks=[{"type": "text", "text": "人工补充意见"}],
-        content_text="人工补充意见",
+        content_blocks=[{"type": "text", "text": "human mist bay shore wind"}],
+        content_text="human mist bay shore wind",
         started_at=now_ts(),
         ended_at=now_ts(),
         job_id=job["job_id"],
     )
-    assert engine.resolve_human_input(turn_id, {"text": "人工补充意见", "verdict": "打回"})
+    assert engine.resolve_human_input(
+        turn_id, {"text": "human mist bay shore wind", "verdict": "return for changes"}
+    )
     await asyncio.wait_for(task, timeout=10)
     row = await store.get_turn(turn_id)
     assert row["status"] == "completed", (row["error_code"], row["error_message"])
@@ -3316,14 +3406,14 @@ async def test_consume_once_serial_loop_freshness(store) -> None:
     # design(1): no additional input has a value.
     assert "# Additional Input:" not in prompts[0]
     # design(2): only review-opinion v1 is available.
-    assert '# Additional Input: Review notes\n"意见 v1：需修改"' in prompts[1]
+    assert '# Additional Input: Review notes\n"feedback v1: requires changes"' in prompts[1]
     assert "# Additional Input: Human decision" not in prompts[1]
     # design(3): only human-verdict is available because the banner consumed v2.
-    assert '# Additional Input: Human decision\n"打回"' in prompts[2]
+    assert '# Additional Input: Human decision\n"return for changes"' in prompts[2]
     assert "# Additional Input: Review notes" not in prompts[2]
     # design(4): review(3) rewrote review-opinion, while human-verdict remains
     # consumed because it was submitted only once.
-    assert '# Additional Input: Review notes\n"意见 v3：需修改"' in prompts[3]
+    assert '# Additional Input: Review notes\n"feedback v3: requires changes"' in prompts[3]
     assert "# Additional Input: Human decision" not in prompts[3]
     # Every entry stores the ordered input snapshot and its configured titles.
     design_jobs = [
@@ -3356,9 +3446,9 @@ async def test_consume_once_serial_loop_freshness(store) -> None:
             "prompt_title": "Human decision",
         },
     ]
-    # 人工步骤的内置条目 = 提交全文
+
     human_auto = await store.get_artifact(turn_id, "human_confirm.step_response")
-    assert human_auto is not None and human_auto["content"] == "人工补充意见"
+    assert human_auto is not None and human_auto["content"] == "human mist bay shore wind"
 
 
 @pytest.mark.asyncio
@@ -3375,7 +3465,11 @@ async def test_builtin_human_response_loop_consumption(store: Store, consume: st
         "human_more_requirement.step_response",
         "review.step_response",
     ]
-    human = {"type": "human", "config": "意见", "routing": [{"when": True, "to": "design"}]}
+    human = {
+        "type": "human",
+        "config": "feedback",
+        "routing": [{"when": True, "to": "design"}],
+    }
     if consume is not None:
         human["step_response"] = {"consume": consume}
     template = make_template(
@@ -3386,13 +3480,13 @@ async def test_builtin_human_response_loop_consumption(store: Store, consume: st
             "human_more_requirement": dict(human),
             "design": {
                 "provider": "fake",
-                "config": "设计",
+                "config": "vale thorn field spring",
                 "extra_inputs": keys,
                 "routing": [{"when": True, "to": "review"}],
             },
             "review": {
                 "provider": "fake",
-                "config": "审查",
+                "config": "review",
                 "extra_inputs": ["design.step_response"],
                 "outputs": [
                     {
@@ -3431,7 +3525,7 @@ async def test_builtin_human_response_loop_consumption(store: Store, consume: st
             session_id="cs_e",
             template=template,
             workdir=".",
-            prompt_blocks=[{"type": "text", "text": "需求"}],
+            prompt_blocks=[{"type": "text", "text": "request"}],
             default_provider="fake",
         )
     )
@@ -3537,7 +3631,7 @@ async def test_builtin_agent_once_and_detector_loop_independent(store: Store) ->
         session_id="cs_e",
         template=template,
         workdir=".",
-        prompt_blocks=[{"type": "text", "text": "需求"}],
+        prompt_blocks=[{"type": "text", "text": "request"}],
         default_provider="fake",
     )
     row = await store.get_turn(turn_id)
@@ -3550,14 +3644,11 @@ async def test_builtin_agent_once_and_detector_loop_independent(store: Store) ->
     assert (await store.get_artifact(turn_id, "check.loop"))["consume"] == "always"
 
 
-# ---- agent 步骤多 provider 候选（顺序切换）----
-
-
 def make_providers_template(candidates: list, *, step_overrides: dict | None = None) -> dict:
-    """单步模板：agent 步骤 a 使用 providers 候选列表，路由直达 end。"""
+    """Make providers template."""
     step = {
         "providers": candidates,
-        "config": "做 A",
+        "config": "do A",
         "routing": [{"when": True, "to": "end"}],
     }
     step.update(step_overrides or {})
@@ -3584,8 +3675,7 @@ async def run_providers_turn(store: Store, runner, template: dict) -> str:
 
 @pytest.mark.asyncio
 async def test_provider_switch_on_error_tries_next_candidate(store) -> None:
-    """第一家 error（额度不足类）→ 切第二家继续；两家 job 同一 iteration，
-    attempt_no / previous_job_id 记录尝试链；只有成功 job 的正文进 step_response。"""
+    """Test that provider switch on error tries next candidate."""
     runner = FakeRunner(store)
     runner.script(
         "step",
@@ -3608,17 +3698,17 @@ async def test_provider_switch_on_error_tries_next_candidate(store) -> None:
     assert second["previous_job_id"] == first["job_id"]
     assert first["iteration"] == second["iteration"] == 1
     assert first["step_id"] == second["step_id"] == "a"
-    # 只有成功 job 的正文写入步骤产物；失败尝试的正文不进产物
+
     artifact = await store.get_artifact(turn_id, "a.step_response")
     assert artifact["content"] == "second provider finished the step"
-    # 每次尝试的提示词都带自己 provider 的环境说明
+
     assert "as the kimi agent" in first["prompt_json"]
     assert "as the codex agent" in second["prompt_json"]
 
 
 @pytest.mark.asyncio
 async def test_provider_switch_on_failed_startup_error(store) -> None:
-    """启动失败（failed / startup_check_failed）同样切换到下一家。"""
+    """Test that provider switch on failed startup error."""
     runner = FakeRunner(store)
     runner.script(
         "step",
@@ -3637,7 +3727,7 @@ async def test_provider_switch_on_failed_startup_error(store) -> None:
 
 @pytest.mark.asyncio
 async def test_provider_switch_on_unexpected_incomplete(store) -> None:
-    """进程意外退出产生的 incomplete（无取消 / 超时原因）也切换。"""
+    """Test that provider switch on unexpected incomplete."""
     runner = FakeRunner(store)
     runner.script(
         "step",
@@ -3656,7 +3746,7 @@ async def test_provider_switch_on_unexpected_incomplete(store) -> None:
 
 @pytest.mark.asyncio
 async def test_provider_no_switch_on_max_tokens_completion(store) -> None:
-    """正常结束（含 stop_reason=max_tokens 的 completed 口径）不切换：只有一次尝试。"""
+    """Test that provider no switch on max tokens completion."""
     runner = FakeRunner(store)
     runner.script("step", "a", (["reached the length cap"], "completed"))
     turn_id = await run_providers_turn(
@@ -3671,7 +3761,7 @@ async def test_provider_no_switch_on_max_tokens_completion(store) -> None:
 
 @pytest.mark.asyncio
 async def test_provider_no_switch_on_step_timeout(store) -> None:
-    """步骤超时（job 状态 cancelled、无取消标记）不切换：超时是步骤的截止时间。"""
+    """Test that provider no switch on step timeout."""
     runner = FakeRunner(store)
     runner.script("step", "a", (["too slow"], "cancelled"), (["never runs"], "completed"))
     turn_id = await run_providers_turn(
@@ -3686,7 +3776,7 @@ async def test_provider_no_switch_on_step_timeout(store) -> None:
 
 @pytest.mark.asyncio
 async def test_provider_no_switch_on_user_cancel(store) -> None:
-    """用户取消标记置位后不切换：取消优先于候选切换。"""
+    """Test that provider no switch on user cancel."""
 
     class CancellingRunner(FakeRunner):
         async def _execute_once(self, ctx, key):
@@ -3713,7 +3803,7 @@ async def test_provider_no_switch_on_user_cancel(store) -> None:
 
 @pytest.mark.asyncio
 async def test_provider_no_switch_on_turn_deadline(store) -> None:
-    """turn 总超时标记置位后不切换。"""
+    """Test that provider no switch on turn deadline."""
 
     class DeadlineRunner(FakeRunner):
         async def _execute_once(self, ctx, key):
@@ -3740,7 +3830,7 @@ async def test_provider_no_switch_on_turn_deadline(store) -> None:
 
 @pytest.mark.asyncio
 async def test_provider_all_candidates_failed_lists_every_attempt(store) -> None:
-    """全部候选失败：turn 错误信息列出每家 provider 与失败原因，错误码取最后一家。"""
+    """Test that provider all candidates failed lists every attempt."""
     runner = FakeRunner(store)
     runner.script(
         "step",
@@ -3786,14 +3876,14 @@ async def test_provider_switch_success_feeds_downstream_and_usage(store) -> None
             },
             "a": {
                 "providers": [{"provider": "kimi"}, {"provider": "codex"}],
-                "config": "做 A",
+                "config": "do A",
                 "extra_inputs": ["seed.step_response"],
                 "extra_input_titles": {"seed.step_response": "Stable context"},
                 "routing": [{"when": True, "to": "b"}],
             },
             "b": {
                 "provider": "fake",
-                "config": "做 B",
+                "config": "do B",
                 "extra_inputs": ["a.step_response"],
                 "extra_input_titles": {"a.step_response": "Successful provider result"},
                 "routing": [{"when": True, "to": "end"}],
@@ -3819,9 +3909,9 @@ async def test_provider_switch_success_feeds_downstream_and_usage(store) -> None
 
 @pytest.mark.asyncio
 async def test_provider_reentry_restarts_from_first_candidate(store) -> None:
-    """步骤重入（路由回到该步骤）：候选从第一家重新开始，不继承上次的进度。"""
+    """Test that provider reentry restarts from first candidate."""
     runner = FakeRunner(store)
-    # 第一次进入：第一家失败、第二家成功（路由回到 a 重入）；第二次进入：第一家就成功
+
     runner.script(
         "step",
         "a",
@@ -3847,7 +3937,7 @@ async def test_provider_reentry_restarts_from_first_candidate(store) -> None:
             },
             "a": {
                 "providers": [{"provider": "kimi"}, {"provider": "codex"}],
-                "config": "做 A",
+                "config": "do A",
                 "routing": [{"when": True, "to": "loop"}],
             },
         },
@@ -3865,7 +3955,7 @@ async def test_provider_reentry_restarts_from_first_candidate(store) -> None:
 
 @pytest.mark.asyncio
 async def test_provider_formatter_uses_successful_provider(store) -> None:
-    """模板级 formatter 未声明 provider 时，用实际成功的那家执行格式化。"""
+    """Test that provider formatter uses successful provider."""
     runner = FakeRunner(store)
     runner.script(
         "step",
@@ -3890,11 +3980,10 @@ async def test_provider_formatter_uses_successful_provider(store) -> None:
 
 @pytest.mark.asyncio
 async def test_provider_step_timeout_deadline_carries_across_attempts(store) -> None:
-    """步骤级超时是整个进入的截止时间：切换不重置。第一家耗掉 0.2 秒后失败，
-    传给第二次尝试的超时是剩余时间（约 0.05 秒），不是重新计的 0.25 秒。"""
+    """Test that provider step timeout deadline carries across attempts."""
 
     class TimedRunner(FakeRunner):
-        """第一家执行耗时 0.2 秒再失败（模拟额度报错前的长时间运行）。"""
+        """Timed Runner."""
 
         async def _execute_once(self, ctx, key):
             if ctx.provider == "kimi":
@@ -3916,7 +4005,7 @@ async def test_provider_step_timeout_deadline_carries_across_attempts(store) -> 
     await make_turn(store, "cs_e", turn_id)
     engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
     runner.on_submit = engine.resolve_output_submit
-    # 记录每次尝试拿到的超时预算（切换后必须是剩余时间）
+
     timeouts_seen: list[float | None] = []
     original_run_with_timeout = engine._run_with_step_timeout
 
@@ -3937,20 +4026,24 @@ async def test_provider_step_timeout_deadline_carries_across_attempts(store) -> 
     assert row["status"] == "completed", row["error_message"]
     assert len(timeouts_seen) == 2
     assert timeouts_seen[0] is not None and timeouts_seen[0] <= 0.25
-    # 第二次的预算 = 0.25 - 第一次已耗时间（远小于重新计的 0.25，也严格大于 0）
+
     assert timeouts_seen[1] is not None and timeouts_seen[1] < 0.15
 
 
 @pytest.mark.asyncio
 async def test_provider_single_format_writes_attempt_fields(store) -> None:
-    """旧单 provider 格式按单候选执行，job 行同样带 attempt_no=1（previous_job_id 为空）。"""
+    """Test that provider single format writes attempt fields."""
     runner = FakeRunner(store)
     runner.script("step", "a", (["done"], "completed"))
     template = {
         "name": "t",
         "entry": "a",
         "steps": {
-            "a": {"provider": "fake", "config": "做 A", "routing": [{"when": True, "to": "end"}]}
+            "a": {
+                "provider": "fake",
+                "config": "do A",
+                "routing": [{"when": True, "to": "end"}],
+            }
         },
     }
     turn_id = await run_providers_turn(store, runner, template)
@@ -3963,13 +4056,9 @@ async def test_provider_single_format_writes_attempt_fields(store) -> None:
     assert jobs[0]["previous_job_id"] is None
 
 
-# ---- 接续说明（provider 切换后的下一家读 podium 记录）----
-
-
 @pytest.mark.asyncio
 async def test_provider_switch_appends_continuation_note(store) -> None:
-    """第二家的提示词附独立英文接续说明块：前任 provider / job / 失败原因与
-    可直接查询的只读接口地址；原任务文本仍是第一个文本块；说明随 job 行保存。"""
+    """Test that provider switch appends continuation note."""
     runner = FakeRunner(store)
     runner.script(
         "step",
@@ -3985,23 +4074,23 @@ async def test_provider_switch_appends_continuation_note(store) -> None:
     jobs = await store.list_jobs_by_turn(turn_id)
     first_prompt_blocks = json.loads(jobs[0]["prompt_json"])
     second_prompt_blocks = json.loads(jobs[1]["prompt_json"])
-    # 第一次尝试无接续说明；原任务文本是第一个块
+
     assert "# Continuation Note" not in first_prompt_blocks[0]["text"]
     assert first_prompt_blocks[0]["text"].startswith("# Current Turn Input")
-    # 第二次尝试：接续说明是独立块，位于原任务之后、执行规则与环境信息之前
+
     assert second_prompt_blocks[0]["text"].startswith("# Current Turn Input")
     note_index = next(
         index
         for index, block in enumerate(second_prompt_blocks)
         if block["text"].startswith("# Continuation Note")
     )
-    assert 0 < note_index < len(second_prompt_blocks) - 2  # 末两块 = 执行规则 + 环境信息
+    assert 0 < note_index < len(second_prompt_blocks) - 2
     note = second_prompt_blocks[note_index]["text"]
-    # 前任信息与失败原因
+
     assert "The previous provider, kimi, stopped before completing this step (step a)" in note
     assert "quota_exceeded" in note
     assert f"Its job ID is {jobs[0]['job_id']}" in note
-    # 可直接查询的只读地址（turn 详情 / 前任 job / 消息 / 工具快照 / 事件顺序）
+
     assert f"GET /api/sessions/cs_e/turns/{turn_id} " in f" {note}" or (
         f"/api/sessions/cs_e/turns/{turn_id}" in note
     )
@@ -4009,15 +4098,14 @@ async def test_provider_switch_appends_continuation_note(store) -> None:
     assert f"/api/sessions/cs_e/turns/{turn_id}/messages" in note
     assert f"/api/sessions/cs_e/turns/{turn_id}/snapshot" in note
     assert f"/api/sessions/cs_e/turns/{turn_id}/events?after_seq=0&limit=200" in note
-    # 401 处理与"不要凭前任文字断定完成"的要求在文内
+
     assert "returns 401, do not retry it" in note
     assert "do not repeat completed actions without checking" in note
 
 
 @pytest.mark.asyncio
 async def test_provider_continuation_note_counts_into_prompt_budget(store) -> None:
-    """接续说明计入 1 MiB 提示词上限：第一家失败后，第二家"原任务 + 接续说明 +
-    环境信息"超限时按 prompt_assembly_error 失败，不切换第三次、不截断。"""
+    """Test that provider continuation note counts into prompt budget."""
     from podium.conductor.renderer import render_continuation_note
 
     turn_id = new_turn_id()
@@ -4041,9 +4129,8 @@ async def test_provider_continuation_note_counts_into_prompt_budget(store) -> No
             server_base_url="",
         )["text"].encode("utf-8")
     )
-    # 预算留口：base + env 恰好不超限（余量 = 说明大小的一半 + 装配固定开销），
-    # 加上说明后必超限（实测三段装配的固定开销约 900 字节，留 1000 余量覆盖上下浮动）
-    config = "字" * ((1024 * 1024 - 1000 - env_size - note_size // 2) // 3)
+
+    config = "x" * (1024 * 1024 - 1000 - env_size - note_size // 2)
     template = make_providers_template(
         [{"provider": "kimi"}, {"provider": "codex"}],
         step_overrides={"config": config},
@@ -4059,15 +4146,14 @@ async def test_provider_continuation_note_counts_into_prompt_budget(store) -> No
     row = await store.get_turn(turn_id)
     assert row["status"] == "failed"
     assert row["error_code"] == "prompt_assembly_error"
-    # 说明块计入预算的失败发生在第二次装配（第一次尝试正常执行并失败）
+
     jobs = await store.list_jobs_by_turn(turn_id)
     assert len(jobs) == 1 and jobs[0]["provider"] == "kimi"
 
 
 @pytest.mark.asyncio
 async def test_provider_summaries_kept_on_late_step_timeout(store) -> None:
-    """第一家失败、第二家被步骤超时关闭（cancelled、无取消标记）：turn 失败信息
-    仍然带上此前失败候选的 provider 与原因，不被超时吞掉。"""
+    """Test that provider summaries kept on late step timeout."""
     runner = FakeRunner(store)
     runner.script(
         "step",
@@ -4155,15 +4241,15 @@ async def test_step_type_marks_agent_and_leaves_formatter_unset(store) -> None:
     runner.script("step", "solo", (["answer"], "completed"))
     engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
     runner.on_submit = engine.resolve_output_submit
-    runner.submit_value = "通过"
+    runner.submit_value = "approve"
     template = make_template(
         entry="solo",
         steps={
             "solo": {
                 "provider": "fake",
-                "config": "回答",
+                "config": "answer",
                 "outputs": [
-                    {"name": "verdict", "format": {"type": "enum", "values": ["通过", "驳回"]}}
+                    {"name": "verdict", "format": {"type": "enum", "values": ["approve", "reject"]}}
                 ],
             }
         },
@@ -4200,7 +4286,7 @@ async def test_step_type_marks_for_each_jobs(store) -> None:
         "steps": {
             "plan": {
                 "provider": "fake",
-                "config": "列出任务",
+                "config": "frost plum fir elm task",
                 "outputs": [
                     {"name": "todos", "format": {"type": "list", "items": {"type": "string"}}}
                 ],
@@ -4216,7 +4302,7 @@ async def test_step_type_marks_for_each_jobs(store) -> None:
             },
             "echo": {
                 "provider": "fake",
-                "config": "处理当前项",
+                "config": "handle current item",
                 "routing": [{"when": True, "to": "each"}],
             },
         },
@@ -4255,14 +4341,14 @@ async def test_step_type_marks_loop_count_detector_jobs(store) -> None:
     runner.script("step", "manual", (["human report"], "completed"))
     engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
     runner.on_submit = engine.resolve_output_submit
-    runner.submit_value = {"review": "需修改"}
+    runner.submit_value = {"review": "requires changes"}
     template = {
         "name": "t",
         "entry": "review",
         "steps": {
             "review": verdict_review_step(),
             "loop_check": detector_step("review", 2, "review", "manual"),
-            "manual": {"provider": "fake", "config": "人工汇报"},
+            "manual": {"provider": "fake", "config": "human report"},
         },
     }
     await engine.run_turn(
@@ -4302,7 +4388,7 @@ async def test_builtin_jobs_record_their_computation(store) -> None:
         "steps": {
             "plan": {
                 "provider": "fake",
-                "config": "列出任务",
+                "config": "frost plum fir elm task",
                 "outputs": [
                     {"name": "todos", "format": {"type": "list", "items": {"type": "string"}}}
                 ],
@@ -4318,7 +4404,7 @@ async def test_builtin_jobs_record_their_computation(store) -> None:
             },
             "echo": {
                 "provider": "fake",
-                "config": "处理当前项",
+                "config": "handle current item",
                 "routing": [{"when": True, "to": "each"}],
             },
         },
@@ -4364,14 +4450,14 @@ async def test_detector_job_records_the_actual_count(store) -> None:
     runner.script("step", "manual", (["human report"], "completed"))
     engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
     runner.on_submit = engine.resolve_output_submit
-    runner.submit_value = {"review": "需修改"}
+    runner.submit_value = {"review": "requires changes"}
     template = {
         "name": "t",
         "entry": "review",
         "steps": {
             "review": verdict_review_step(),
             "loop_check": detector_step("review", 2, "review", "manual"),
-            "manual": {"provider": "fake", "config": "人工汇报"},
+            "manual": {"provider": "fake", "config": "human report"},
         },
     }
     await engine.run_turn(

@@ -609,8 +609,6 @@ def _validate_routing_table(
         if when is ...:
             errors.append(f"{rule_where}: the when field is missing")
         elif when is True:
-            # detector 拒收 when:true（Issue #169）：detector 的存在意义就是对
-            # 内置布尔条目 loop 分支，无条件表 = 建了检测器却不看结果
             if is_detector:
                 if steps.get(step_id, {}).get("type") == FOR_EACH_TYPE:
                     errors.append(f"{rule_where}: for_each must route on the has_item boolean")
@@ -685,8 +683,7 @@ def _validate_routing_table(
                 f'{rule_where}: to only allows a declared step id / a list of step ids / "end",'
                 f" got {target!r}"
             )
-        # reset 声明校验（Issue #158）：在进入被探测步骤的转移上宣告新一轮循环
-        # 开始（走这条边时把 watch 该目标的 detector 轮内计数归零）
+
         reset_flag = rule.get("reset")
         if reset_flag is not None and not isinstance(reset_flag, bool):
             errors.append(f"{rule_where}: reset must be a boolean")
@@ -910,11 +907,6 @@ def step_provider_candidates(step: dict[str, Any]) -> list[dict[str, Any]]:
     return []
 
 
-# 无响应双计时默认值（Issue #278）。首 token 超时按剩余候选区分：还有后续
-# 候选时用短值——超时即切换（用户等待时长优先，代价只是放弃一次没有产出的
-# 请求）；最后一个候选用长值——没有可切换的目标，多等优于早失败。事件间隔
-# 超时统一长值：健康步骤内部实测最长事件间隔 373 秒（codex thought_level=
-# high 的最后一段长输出），短于此值会误杀正常步骤。
 FIRST_TOKEN_TIMEOUT_WITH_CANDIDATES = 180.0
 FIRST_TOKEN_TIMEOUT_LAST_CANDIDATE = 600.0
 EVENT_GAP_TIMEOUT_SECONDS = 600.0
@@ -1088,9 +1080,7 @@ def compute_warnings(body: dict[str, Any]) -> list[str]:
         has_default = any(r.get("when") == DEFAULT_BRANCH_WHEN for r in rules)
         has_true = any(r.get("when") is True for r in rules)
         signals = step_signal_map(step)
-        # detector 在判 false 回 watch 的转移上声明 reset：每次回循环体都重新
-        # 计数，limit ≥ 2 时轮内计数永远达不到上限，检测器恒判 false（作者
-        # 显式制造无限循环时提示确认，不拒收）
+
         if step.get("type") == LOOP_COUNT_DETECTOR_TYPE:
             watch = step.get("watch")
             limit = step.get("limit")
@@ -1376,7 +1366,7 @@ def _migrate_detector(body: dict[str, Any]) -> list[str]:
         migrated_step["limit"] = limit
         if isinstance(rewritten, list) and rewritten:
             migrated_step["routing"] = rewritten
-        # 往返保留的未知键原样带过（extra 由序列化层处理）
+
         for key, value in step.items():
             if key in ("type", "condition", "outputs", "watch", "limit", "routing"):
                 continue
@@ -2364,9 +2354,7 @@ def validate_template(
                 or timeout <= 0
             ):
                 errors.append(f"{where}: timeout_seconds must be a positive finite number or null")
-            # 首 token 超时覆盖（Issue #278）：只属于 agent 步骤（human 步骤
-            # 无 provider，detector / for_each / sub_template 同理，在各自分支
-            # 禁止）；缺省值由运行时按剩余候选取 180 / 600 秒
+
             if step_type == "agent":
                 first_token = step.get("first_token_timeout_seconds")
                 if first_token is not None and (

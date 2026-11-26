@@ -1,2 +1,2 @@
-{"op": "require_prompt", "blocks": [{"type": "resource_link", "uri": "file:///Users/test/.conductor/podium/uploads/sessions/cs_x/image.png", "name": "image.png"}, {"type": "text", "text": "看下这张图"}]}
+{"op": "require_prompt", "blocks": [{"type": "resource_link", "uri": "file:///Users/test/.conductor/podium/uploads/sessions/cs_x/image.png", "name": "image.png"}, {"type": "text", "text": "view under reed river glade wood"}]}
 {"op": "stop"}

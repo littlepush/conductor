@@ -1,11 +1,10 @@
-// 把 Penpot 导出的 SVG 定稿图按 2 倍清晰度栅格化为 PNG（走查批 G 基线重制专用工具）。
-// 背景：Penpot MCP 插件的 PNG 导出只有 1 倍清晰度，而 visual/run.mjs 对基准图做
-// 尺寸强校验（截图 2x = 2880×1800，基准必须同尺寸）。SVG 是矢量的，用本脚本
-// 以 deviceScaleFactor=2 渲染即得 2x PNG，文字用 @fontsource 的 woff2 注入，
-// 与前端截图的字体来源一致。
+// Rasterize approved Penpot SVG exports as 2x PNG references. Penpot's PNG
+// export is 1x, while visual/run.mjs requires the 2x screenshot dimensions.
+// Rendering the vector source with deviceScaleFactor=2 produces the required
+// size. Injected @fontsource files match the fonts used by the frontend.
 //
-// 用法：node render-svg.mjs <svg 目录> <png 输出目录>
-// 前置：musical/frontend 下 npm i 已装 playwright 与 @fontsource。
+// Usage: node render-svg.mjs <svg-directory> <png-output-directory>
+// Run npm install in musical/frontend first to provide Playwright and fonts.
 
 import { chromium } from "playwright";
 import { readFileSync, readdirSync, writeFileSync, mkdirSync } from "node:fs";
@@ -14,7 +13,7 @@ import path from "node:path";
 const svgDir = process.argv[2];
 const outDir = process.argv[3];
 if (!svgDir || !outDir) {
-  console.error("用法: node render-svg.mjs <svg 目录> <png 输出目录>");
+  console.error("Usage: node render-svg.mjs <svg-directory> <png-output-directory>");
   process.exit(1);
 }
 mkdirSync(outDir, { recursive: true });
@@ -35,7 +34,7 @@ const fontCss = [
 
 const files = readdirSync(svgDir).filter((f) => f.endsWith(".svg"));
 if (files.length === 0) {
-  console.error("svg 目录为空:", svgDir);
+  console.error("The SVG directory is empty:", svgDir);
   process.exit(1);
 }
 
@@ -65,4 +64,4 @@ for (const file of files) {
   console.log(`OK ${file} ${w}x${h} -> ${(w * 2)}x${(h * 2)}`);
 }
 await browser.close();
-console.log(`完成 ${ok}/${files.length}`);
+console.log(`Completed ${ok}/${files.length}`);

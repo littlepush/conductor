@@ -56,7 +56,11 @@ async def publish_single(pod, session_id: str, workdir: Path, provider: str, tex
 async def publish_orchestrated(
     pod, session_id: str, workdir: Path, template: str, provider: str | None = None
 ) -> dict:
-    payload: dict = {"conductor_template": template, "text": "编排输入", "workdir": str(workdir)}
+    payload: dict = {
+        "conductor_template": template,
+        "text": "orchestration input",
+        "workdir": str(workdir),
+    }
     if provider is not None:
         payload["provider"] = provider
     status, body = await http_json(
@@ -72,12 +76,12 @@ async def wait_turn(store, turn_id: str) -> dict:
         if row is not None and row["status"] not in ("pending", "running"):
             return row
         await asyncio.sleep(0.1)
-    raise AssertionError("turn 未在期限内进入终态")
+    raise AssertionError("turn did not reach a terminal state before the deadline")
 
 
 def read_prompt(prompt_dir: Path, slot: str) -> list[dict]:
     path = prompt_dir / f"{slot}.prompt.json"
-    assert path.exists(), f"prompt 未落盘：{path}"
+    assert path.exists(), f"prompt sand river brook stone:{path}"
     return json.loads(path.read_text(encoding="utf-8"))
 
 
@@ -111,8 +115,8 @@ def env_hint(
 
 SIMPLE_TWICE_SCRIPTS = {
     "main": [
-        {"texts": ["第一轮输出"]},
-        {"texts": ["第二轮输出"]},
+        {"texts": ["first round output"]},
+        {"texts": ["second round output"]},
     ],
 }
 
@@ -126,8 +130,8 @@ async def test_same_provider_single_prompt_verbatim_no_bridge(podium_config, tmp
     podium_config = orch_config(podium_config)
     scripts = {
         "main": [
-            {"texts": ["第一轮输出"]},
-            {"texts": ["第二轮输出"]},
+            {"texts": ["first round output"]},
+            {"texts": ["second round output"]},
         ]
     }
     write_scripts_local(prompt_dir, scripts)
@@ -136,7 +140,7 @@ async def test_same_provider_single_prompt_verbatim_no_bridge(podium_config, tmp
         spawn_env={"ORCH_SCRIPT_DIR": str(prompt_dir), "ORCH_PROMPT_DIR": str(prompt_dir)},
     ) as pod:
         session_id = await make_session(pod.store, default_provider="fake")
-        for text in ("第一轮输入", "第二轮输入"):
+        for text in ("first round input", "second round input"):
             status, _ = await http_json(
                 "POST",
                 f"{pod.base_url}/api/sessions/{session_id}/turns",
@@ -148,7 +152,7 @@ async def test_same_provider_single_prompt_verbatim_no_bridge(podium_config, tmp
         # Verbatim equivalence: the user blocks pass through as-is (no four-section
         # assembly, no bridging section); the environment hint is appended at the end
         assert prompt == [
-            {"type": "text", "text": "第二轮输入"},
+            {"type": "text", "text": "second round input"},
             async_work_rule_block(),
             env_hint(pod, session_id, await _latest_turn_id(pod, session_id)),
         ]
@@ -171,7 +175,7 @@ async def _latest_turn_id(pod, session_id: str) -> str:
 ORCH_SIMPLE = {
     "name": "orch-simple",
     "entry": "a",
-    "steps": {"a": {"provider": "fake", "config": "做 A"}},
+    "steps": {"a": {"provider": "fake", "config": "do A"}},
 }
 
 
@@ -182,8 +186,8 @@ async def test_single_to_single_provider_switch_bridges(podium_config, tmp_path)
     podium_config = orch_config(podium_config)
     scripts = {
         "main": [
-            {"texts": ["A 的工作结果"], "message_id_prefix": "msga-"},
-            {"texts": ["B 的工作结果"], "message_id_prefix": "msgb-"},
+            {"texts": ["A work result"], "message_id_prefix": "msga-"},
+            {"texts": ["B work result"], "message_id_prefix": "msgb-"},
         ]
     }
     write_scripts_local(prompt_dir, scripts)
@@ -196,7 +200,11 @@ async def test_single_to_single_provider_switch_bridges(podium_config, tmp_path)
         status, _ = await http_json(
             "POST",
             f"{pod.base_url}/api/sessions/{session_id}/turns",
-            json={"provider": "fake", "text": "换人前的输入", "workdir": str(tmp_path)},
+            json={
+                "provider": "fake",
+                "text": "cliff hazel hazel frost before of input",
+                "workdir": str(tmp_path),
+            },
         )
         assert status == 202
         await wait_turn(pod.store, await _latest_turn_id(pod, session_id))
@@ -204,7 +212,11 @@ async def test_single_to_single_provider_switch_bridges(podium_config, tmp_path)
         status, _ = await http_json(
             "POST",
             f"{pod.base_url}/api/sessions/{session_id}/turns",
-            json={"provider": "fake2", "text": "换人后的输入", "workdir": str(tmp_path)},
+            json={
+                "provider": "fake2",
+                "text": "cliff hazel hazel frost after of input",
+                "workdir": str(tmp_path),
+            },
         )
         assert status == 202
         turn_id = await _latest_turn_id(pod, session_id)
@@ -216,8 +228,8 @@ async def test_single_to_single_provider_switch_bridges(podium_config, tmp_path)
         text = prompt[0]["text"]
         # The authoritative format asserted verbatim: user input + the previous turn's result + background note (no config section)
         assert text == (
-            "# User Input\n换人后的输入\n"
-            "\n# Result Of The Previous Turn\nA 的工作结果\n"
+            "# User Input\ncliff hazel hazel frost after of input\n"
+            "\n# Result Of The Previous Turn\nA work result\n"
             "\n# Background Note\nThe conversation before this turn ran under a different workflow; this turn follows the new arrangement.\n"
             f"To see the full conversation history before this turn, call GET {pod.base_url}"
             f"/api/sessions/{session_id}/messages (paginated history messages of this session)."
@@ -231,8 +243,8 @@ async def test_single_to_single_provider_switch_bridges(podium_config, tmp_path)
         user_messages = [
             m for m in msgs["items"] if m["role"] == "user" and m["origin"] == "podium"
         ]
-        assert user_messages, "缺少 user 消息"
-        assert user_messages[-1]["text"] == "换人后的输入"
+        assert user_messages, "missing user message"
+        assert user_messages[-1]["text"] == "cliff hazel hazel frost after of input"
 
 
 @pytest.mark.asyncio
@@ -241,8 +253,8 @@ async def test_single_to_orchestration_bridges(podium_config, tmp_path) -> None:
     prompt_dir = tmp_path / "prompts"
     podium_config = orch_config(podium_config)
     scripts = {
-        "main": [{"texts": ["single 的交付"]}],
-        "a": [{"texts": ["编排完成"]}],
+        "main": [{"texts": ["single maple ash moon ash"]}],
+        "a": [{"texts": ["orchestration completed"]}],
     }
     write_scripts_local(prompt_dir, scripts)
     async with running_podium(
@@ -254,7 +266,11 @@ async def test_single_to_orchestration_bridges(podium_config, tmp_path) -> None:
         status, _ = await http_json(
             "POST",
             f"{pod.base_url}/api/sessions/{session_id}/turns",
-            json={"provider": "fake", "text": "先行输入", "workdir": str(tmp_path)},
+            json={
+                "provider": "fake",
+                "text": "moon pine fir cedar input",
+                "workdir": str(tmp_path),
+            },
         )
         assert status == 202
         await wait_turn(pod.store, await _latest_turn_id(pod, session_id))
@@ -265,12 +281,12 @@ async def test_single_to_orchestration_bridges(podium_config, tmp_path) -> None:
             {
                 "type": "text",
                 "text": (
-                    "# Current Turn Input\n编排输入\n"
-                    "\n# Result Of The Previous Turn\nsingle 的交付\n"
+                    "# Current Turn Input\norchestration input\n"
+                    "\n# Result Of The Previous Turn\nsingle maple ash moon ash\n"
                     "\n# Background Note\nThe conversation before this turn ran under a different workflow; this turn follows the new arrangement.\n"
                     f"To see the full conversation history before this turn, call GET {pod.base_url}"
                     f"/api/sessions/{session_id}/messages (paginated history messages of this session).\n"
-                    "\n# What You Are To Do\n做 A"
+                    "\n# What You Are To Do\ndo A"
                 ),
             },
             async_work_rule_block(),
@@ -284,8 +300,8 @@ async def test_orchestration_to_single_bridges(podium_config, tmp_path) -> None:
     prompt_dir = tmp_path / "prompts"
     podium_config = orch_config(podium_config)
     scripts = {
-        "a": [{"texts": ["编排的最终交付"]}],
-        "main": [{"texts": ["single 收尾"]}],
+        "a": [{"texts": ["sage cloud oak frost final delivery"]}],
+        "main": [{"texts": ["single finalize"]}],
     }
     write_scripts_local(prompt_dir, scripts)
     async with running_podium(
@@ -299,7 +315,7 @@ async def test_orchestration_to_single_bridges(podium_config, tmp_path) -> None:
         status, _ = await http_json(
             "POST",
             f"{pod.base_url}/api/sessions/{session_id}/turns",
-            json={"provider": "fake", "text": "切回对话", "workdir": str(tmp_path)},
+            json={"provider": "fake", "text": "blue cloud forest frost", "workdir": str(tmp_path)},
         )
         assert status == 202
         turn_id = await _latest_turn_id(pod, session_id)
@@ -309,8 +325,8 @@ async def test_orchestration_to_single_bridges(podium_config, tmp_path) -> None:
             {
                 "type": "text",
                 "text": (
-                    "# User Input\n切回对话\n"
-                    "\n# Result Of The Previous Turn\n编排的最终交付\n"
+                    "# User Input\nblue cloud forest frost\n"
+                    "\n# Result Of The Previous Turn\nsage cloud oak frost final delivery\n"
                     "\n# Background Note\nThe conversation before this turn ran under a different workflow; this turn follows the new arrangement.\n"
                     f"To see the full conversation history before this turn, call GET {pod.base_url}"
                     f"/api/sessions/{session_id}/messages (paginated history messages of this session)."
@@ -324,7 +340,7 @@ async def test_orchestration_to_single_bridges(podium_config, tmp_path) -> None:
 ORCH_TWICE = {
     "name": "orch-twice",
     "entry": "a",
-    "steps": {"a": {"provider": "fake", "config": "做 A"}},
+    "steps": {"a": {"provider": "fake", "config": "do A"}},
 }
 
 
@@ -333,7 +349,7 @@ async def test_same_template_consecutive_no_bridge(podium_config, tmp_path) -> N
     """Consecutive runs of the same template (same entry provider): the identities match -> the entry prompt is not bridged."""
     prompt_dir = tmp_path / "prompts"
     podium_config = orch_config(podium_config)
-    scripts = {"a": [{"texts": ["第一次"]}, {"texts": ["第二次"]}]}
+    scripts = {"a": [{"texts": ["first time"]}, {"texts": ["second time"]}]}
     write_scripts_local(prompt_dir, scripts)
     async with running_podium(
         podium_config,
@@ -350,7 +366,7 @@ async def test_same_template_consecutive_no_bridge(podium_config, tmp_path) -> N
         assert prompt == [
             {
                 "type": "text",
-                "text": "# Current Turn Input\n编排输入\n\n# What You Are To Do\n做 A",
+                "text": "# Current Turn Input\norchestration input\n\n# What You Are To Do\ndo A",
             },
             async_work_rule_block(),
             env_hint(pod, session_id, turn_id, step_id="a", turn_number=2, job_number=1),
@@ -360,13 +376,13 @@ async def test_same_template_consecutive_no_bridge(podium_config, tmp_path) -> N
 ORCH_ENTRY_FAKE = {
     "name": "orch-np",
     "entry": "a",
-    "steps": {"a": {"provider": "fake", "config": "做 A"}},
+    "steps": {"a": {"provider": "fake", "config": "do A"}},
 }
 # The same template overwritten with a different step provider: the entry provider changes fake -> fake2
 ORCH_ENTRY_FAKE2 = {
     "name": "orch-np",
     "entry": "a",
-    "steps": {"a": {"provider": "fake2", "config": "做 A"}},
+    "steps": {"a": {"provider": "fake2", "config": "do A"}},
 }
 
 
@@ -378,7 +394,7 @@ async def test_same_template_entry_provider_change_bridges(podium_config, tmp_pa
     write time, Issue #201.)"""
     prompt_dir = tmp_path / "prompts"
     podium_config = orch_config(podium_config)
-    scripts = {"a": [{"texts": ["fake 执行"]}, {"texts": ["fake2 执行"]}]}
+    scripts = {"a": [{"texts": ["fake execute"]}, {"texts": ["fake2 execute"]}]}
     write_scripts_local(prompt_dir, scripts)
     async with running_podium(
         podium_config,
@@ -407,12 +423,12 @@ async def test_same_template_entry_provider_change_bridges(podium_config, tmp_pa
 ORCH_T = {
     "name": "orch-t",
     "entry": "a",
-    "steps": {"a": {"provider": "fake", "config": "T 的工作"}},
+    "steps": {"a": {"provider": "fake", "config": "T work"}},
 }
 ORCH_U = {
     "name": "orch-u",
     "entry": "b",
-    "steps": {"b": {"provider": "fake", "config": "U 的工作"}},
+    "steps": {"b": {"provider": "fake", "config": "U work"}},
 }
 
 
@@ -425,8 +441,8 @@ async def test_orchestration_t_to_u_bridges(podium_config, tmp_path) -> None:
     write_scripts_local(
         prompt_dir,
         {
-            "a": [{"texts": ["T 的交付"]}],
-            "b": [{"texts": ["U 的交付"]}],
+            "a": [{"texts": ["T maple ash moon ash"]}],
+            "b": [{"texts": ["U maple ash moon ash"]}],
         },
     )
     async with running_podium(
@@ -446,12 +462,12 @@ async def test_orchestration_t_to_u_bridges(podium_config, tmp_path) -> None:
             {
                 "type": "text",
                 "text": (
-                    "# Current Turn Input\n编排输入\n"
-                    "\n# Result Of The Previous Turn\nT 的交付\n"
+                    "# Current Turn Input\norchestration input\n"
+                    "\n# Result Of The Previous Turn\nT maple ash moon ash\n"
                     "\n# Background Note\nThe conversation before this turn ran under a different workflow; this turn follows the new arrangement.\n"
                     f"To see the full conversation history before this turn, call GET {pod.base_url}"
                     f"/api/sessions/{session_id}/messages (paginated history messages of this session).\n"
-                    "\n# What You Are To Do\nU 的工作"
+                    "\n# What You Are To Do\nU work"
                 ),
             },
             async_work_rule_block(),
@@ -467,14 +483,14 @@ FAIL_PIPELINE = {
     "steps": {
         "a": {
             "provider": "fake",
-            "config": "做 A",
+            "config": "do A",
             "routing": [{"when": True, "to": "verify"}],
         },
         # verify is a terminal step whose job fails for real (exit_code 2): the turn
         # closes failed mechanically with a null response (v3 three-case model)
         "verify": {
             "provider": "fake",
-            "config": "最终校验",
+            "config": "final validate",
         },
     },
 }
@@ -491,9 +507,9 @@ async def test_failed_prev_turn_omits_result_segment(podium_config, tmp_path) ->
     write_scripts_local(
         script_dir,
         {
-            "a": [{"texts": ["构建完成"]}],
+            "a": [{"texts": ["build completed"]}],
             "verify": [{"exit_code": 2, "stderr": "boom"}],
-            "b": [{"texts": ["U 的交付"]}],
+            "b": [{"texts": ["U maple ash moon ash"]}],
         },
     )
     async with running_podium(
@@ -518,4 +534,4 @@ async def test_failed_prev_turn_omits_result_segment(podium_config, tmp_path) ->
         prompt = read_prompt(prompt_dir, "b")
         assert "# Result Of The Previous Turn" not in prompt[0]["text"]
         assert "# Background Note" in prompt[0]["text"]
-        assert "# Current Turn Input\n编排输入" in prompt[0]["text"]
+        assert "# Current Turn Input\norchestration input" in prompt[0]["text"]

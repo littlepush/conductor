@@ -22,7 +22,7 @@
   padding-left: 9px;
 }
 
-/* 选中态：accent 描边 + 柔光（S3.3 定稿图 clara_review 的高亮形态） */
+
 .node.selected {
   border-color: var(--accent);
   box-shadow:
@@ -30,7 +30,7 @@
     0 0 14px 0 color-mix(in srgb, var(--accent) 30%, transparent);
 }
 
-/* 头行：图标 + 步骤名（C-Step_Node 定稿图内版式：头行 13px 高、上垫 13） */
+
 .head {
   display: flex;
   align-items: center;
@@ -56,7 +56,7 @@
   min-width: 0;
 }
 
-/* ENTRY 标记：accent 实心小签（terminal 绿底深字；paper 深绿底浅字） */
+
 .entryTag {
   flex: none;
   padding: 1px 5px;
@@ -68,7 +68,7 @@
   letter-spacing: 1px;
 }
 
-/* 目标行：provider · agent / type: human（定稿图：头行下 11px，行高 12） */
+
 .target {
   margin-top: 11px;
   height: 12px;
@@ -80,7 +80,7 @@
   text-overflow: ellipsis;
 }
 
-/* 徽章行：高 18，紧贴目标行下 3px（定稿图三行内容带：13..26 / 37..49 / 52..70） */
+
 .badges {
   display: flex;
   align-items: center;
@@ -110,7 +110,7 @@
   font-size: 8px;
 }
 
-/* 产物徽章：accent 软底（S3.3 定稿图的绿色高亮徽章） */
+
 .badge.artifact {
   background: var(--accent-soft);
   color: var(--accent);

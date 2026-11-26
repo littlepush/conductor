@@ -1,5 +1,5 @@
-/* S3.3.1 / S3.3.2 / S3.3.3 解剖定标壳版式：列位置与区段间距逐值取自
-   定稿图 PNG 扫描（证据 visual/calibration/u8/scan-anatomy.mjs）。 */
+
+
 
 .sheetAgent,
 .sheetHuman,
@@ -35,7 +35,7 @@
   margin-top: 10px;
 }
 
-/* S3.3.2 col3 窄列：页签内边距收紧复刻定稿图的小号页签条 */
+
 .colTabsNarrow button {
   padding: 5px 12px;
   font-size: 10px;
@@ -52,7 +52,7 @@
   gap: 7px;
 }
 
-/* ---------- S3.3.3 五态 ---------- */
+
 
 .sheetStates {
   position: absolute;
@@ -63,7 +63,7 @@
   position: absolute;
   left: 32px;
   top: 32px;
-  /* 定稿图标题字高 11px（cap）→ 15px 字号（S3.3.3 逐值扫描） */
+
   font-size: 15px;
   font-weight: 700;
   letter-spacing: 1px;
@@ -84,8 +84,8 @@
   position: absolute;
   left: 32px;
   width: 320px;
-  /* S3.3.3 口径：行总高 24（边框 1+interior 22）/ 行距 5（pitch 29，逐值
-     扫描定稿）；组件图 C-List_Editor 口径 26/4，经 --le-* 变量缺省 */
+
+
   --le-row-height: 24px;
   --le-gap: 5px;
 }

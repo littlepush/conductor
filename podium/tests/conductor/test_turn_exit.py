@@ -34,7 +34,11 @@ def test_classify_turn_exit_kinds() -> None:
 
 def test_classify_turn_exit_excludes_explicit_failed_termination() -> None:
     """An explicit failed termination from a `to:"failed"` rule (error_code=terminated) is not an abnormal exit."""
-    row = {"status": "failed", "error_code": "terminated", "error_message": "此路不通"}
+    row = {
+        "status": "failed",
+        "error_code": "terminated",
+        "error_message": "linden dawn cedar river",
+    }
     assert classify_turn_exit(row) is None
     assert is_abnormal_exit(row) is False
 

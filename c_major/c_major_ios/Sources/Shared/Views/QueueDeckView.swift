@@ -4,7 +4,7 @@ import SwiftUI
 /// bar sits above the composer; expanding opens the panel over the lower
 /// half of the timeline; the tall stage reaches nearly to the top. A drag
 /// on the grabber moves between the stages; dragging the top edge down
-/// collapses (design §3.4: "上滑展开…拖动顶部收起").
+
 enum QueueDeckStage: Equatable {
     case collapsed
     case open
@@ -171,7 +171,7 @@ struct QueueDeckBar: View {
         return "Queue, \(items.count) messages. Double tap to expand."
     }
 
-    /// An upward drag on the bar also expands (design: "上滑展开"); the tap
+
     /// handles the plain case, this gesture the swipe.
     private var expandSwipe: some Gesture {
         DragGesture(minimumDistance: 18)

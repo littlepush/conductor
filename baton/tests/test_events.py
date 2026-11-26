@@ -1,4 +1,4 @@
-"""事件模型测试：ULID、envelope 结构、ts 格式。"""
+"""Test events module."""
 
 import re
 
@@ -10,23 +10,23 @@ TS_PATTERN = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$")
 
 
 def test_ulid_format() -> None:
-    """event_id 必须是 26 字符 Crockford Base32。"""
+    """Test that ulid format."""
     assert ULID_PATTERN.match(new_event_id())
 
 
 def test_ulid_unique() -> None:
-    """连续生成 1000 个不允许重复。"""
+    """Test that ulid unique."""
     ids = {new_event_id() for _ in range(1000)}
     assert len(ids) == 1000
 
 
 def test_ts_format() -> None:
-    """ts 是 ISO 8601 UTC 毫秒精度。"""
+    """Test that ts format."""
     assert TS_PATTERN.match(now_ts())
 
 
 def test_envelope_shape() -> None:
-    """envelope 字段齐全，协议版本恒为 1。"""
+    """Test that envelope shape."""
     event = make_event(
         "message_chunk",
         {"message_id": "m1"},
@@ -53,7 +53,7 @@ def test_envelope_shape() -> None:
 
 
 def test_event_type_constants_are_declared() -> None:
-    """事件类型常量存在且为字符串（唯一权威清单）。"""
+    """Test that event type constants are declared."""
     for name in (
         "EVENT_SESSION_STARTED",
         "EVENT_TURN_STARTED",
@@ -74,6 +74,6 @@ def test_event_type_constants_are_declared() -> None:
 
 
 def test_actions_covered() -> None:
-    """action 枚举集合完整（稳定集合只加不改）。"""
+    """Test that actions covered."""
     assert len(events.ACTIONS) == 12
     assert events.ACTION_OTHER in events.ACTIONS

@@ -2,9 +2,9 @@
 {"op":"notify","update":{"sessionUpdate":"tool_call","toolCallId":"b1","title":"shell","kind":"execute","status":"pending","rawInput":{"cwd":"/ws"}}}
 {"op":"notify","update":{"sessionUpdate":"tool_call_update","toolCallId":"b1","title":"sed -n '1p' a.txt","kind":"execute","status":"in_progress","rawInput":{"command":"sed -n '1p' a.txt","workdir":"/ws","background":true}}}
 {"op":"notify","update":{"sessionUpdate":"tool_call_update","toolCallId":"b1","status":"completed"}}
-{"op":"notify","update":{"sessionUpdate":"tool_call","toolCallId":"s1","title":"subagent","kind":"think","status":"pending","rawInput":{"agent":"general","description":"总结","prompt":"请总结 note.txt"}}}
-{"op":"notify","update":{"sessionUpdate":"agent_thought_chunk","messageId":"child_msg_1","content":{"type":"text","text":"子代理思考中"},"_meta":{"opencode/child-session":{"id":"ses_child","parentID":"ses_main","depth":1,"title":"总结任务"}}}}
-{"op":"notify","update":{"sessionUpdate":"agent_message_chunk","messageId":"child_msg_2","content":{"type":"text","text":"子代理总结完成"},"_meta":{"opencode/child-session":{"id":"ses_child","parentID":"ses_main","depth":1,"title":"总结任务"}}}}
+{"op":"notify","update":{"sessionUpdate":"tool_call","toolCallId":"s1","title":"subagent","kind":"think","status":"pending","rawInput":{"agent":"general","description":"summary","prompt":"please summary note.txt"}}}
+{"op":"notify","update":{"sessionUpdate":"agent_thought_chunk","messageId":"child_msg_1","content":{"type":"text","text":"child agent reasoning during"},"_meta":{"opencode/child-session":{"id":"ses_child","parentID":"ses_main","depth":1,"title":"summary task"}}}}
+{"op":"notify","update":{"sessionUpdate":"agent_message_chunk","messageId":"child_msg_2","content":{"type":"text","text":"child agent summary completed"},"_meta":{"opencode/child-session":{"id":"ses_child","parentID":"ses_main","depth":1,"title":"summary task"}}}}
 {"op":"notify","update":{"sessionUpdate":"tool_call_update","toolCallId":"s1","status":"completed"}}
-{"op":"notify","update":{"sessionUpdate":"agent_message_chunk","messageId":"main_msg_1","content":{"type":"text","text":"主代理收尾"}}}
+{"op":"notify","update":{"sessionUpdate":"agent_message_chunk","messageId":"main_msg_1","content":{"type":"text","text":"primary agent finalize"}}}
 {"op":"stop","stopReason":"end_turn"}

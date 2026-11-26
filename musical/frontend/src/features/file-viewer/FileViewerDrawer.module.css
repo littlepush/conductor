@@ -1,11 +1,11 @@
-/* S2.6 / S2.8 文件查看抽屉（几何证据来自定稿图 PNG 像素扫描，见
-   visual/calibration/u7/）：
-   - 抽屉头 44 高；Explorer 220 宽 + 1px 分隔线；内容头 42 + meta 24；
-   - 树行距 22，选中行 = accent-soft 胶囊（行内 14 高、全圆角）；
-   - 内容区底色 --bg-inset（定稿图 (7,10,7)）；
-   - 代码 12.5px / 行距 19（基准行距 37.5 物理 px ÷ 2）；行号槽右缘 = 内容左 +39，
-     代码文本起点 = 内容左 +52；meta 行左偏 +84（基准 (2047-1880)/2）；
-   - 页签 = 深色容器（--bg-inset）里的胶囊段，选中 = accent-soft + accent 字。 */
+
+
+
+
+
+
+
+
 
 .drawerBody {
   display: flex;
@@ -14,7 +14,7 @@
   background: var(--bg-elevated);
 }
 
-/* ---------- 抽屉头 ---------- */
+
 
 .drawerHeader {
   flex: none;
@@ -39,10 +39,10 @@
   color: var(--text-primary);
 }
 
-/* chip（基准图实测 28 物理 px 高 ≈ 14 逻辑）。
-   workdir 全路径展示（2026-11-05 用户反馈）：头部除 chip 外只有标题与关闭
-   钮，空间按 calc(100% - 170px) 留给 chip，抽屉够宽时全路径完整显示；
-   不够宽时末尾省略（text-overflow），全路径在 title 悬停提示里 */
+
+
+
+
 .chip {
   height: 15px;
   display: inline-flex;
@@ -81,7 +81,7 @@
   color: var(--text-primary);
 }
 
-/* 图片文件没有文本可复制，复制钮禁用（2026-11-06 图片预览） */
+
 .actionBtn:disabled {
   opacity: 0.35;
   cursor: default;
@@ -92,7 +92,7 @@
   color: var(--text-secondary);
 }
 
-/* 抽屉关闭 ×：贴右缘的字形按钮（基准图墨缘右缘距视口右缘 5 物理 px） */
+
 .closeBtn {
   flex: none;
   width: 22px;
@@ -113,7 +113,7 @@
   color: var(--text-primary);
 }
 
-/* ---------- 主体：树 + 内容 ---------- */
+
 
 .drawerMain {
   flex: 1;
@@ -129,8 +129,8 @@
   min-height: 0;
 }
 
-/* 树根名（基准图实测：根名墨缘在抽屉头下 24 物理 px ≈ +12 逻辑；
-   根名到首行间距 40 物理 px → 下边距 0） */
+
+
 .treeRootName {
   flex: none;
   padding: 8px 8px 0;
@@ -145,7 +145,7 @@
   min-height: 0;
 }
 
-/* 滚动职责在 ScrollViewport（浮动覆盖式滚动条，统一规范）；这里只留内边距 */
+
 .treeScroll {
   padding-bottom: 12px;
 }
@@ -156,7 +156,7 @@
   background: var(--border-subtle);
 }
 
-/* ---------- 树行 ---------- */
+
 
 .treeRow {
   position: relative;
@@ -174,7 +174,7 @@
   font-size: 12.5px;
 }
 
-/* 选中行胶囊：行内 14 高、全圆角（PNG 实测 28 物理 px 高、行距 22 逻辑居中） */
+
 .treeRowSelected::before {
   content: "";
   position: absolute;
@@ -231,7 +231,7 @@
   color: var(--text-dim);
 }
 
-/* ---------- 内容区 ---------- */
+
 
 .content {
   flex: 1;
@@ -260,7 +260,7 @@
   white-space: nowrap;
 }
 
-/* 页签胶囊组 */
+
 
 .modeTabs {
   display: flex;
@@ -304,9 +304,9 @@
   gap: 2px;
 }
 
-/* meta 行（212 lines · 4.1 kB · UTF-8 · READ-ONLY）
-   左偏 +84：定稿图实测 meta 起点 (2047-1880)/2 = 83.5 逻辑 px，
-   与标题（+15）/代码（+52）各不相同，按像素取 84。 */
+
+
+
 .meta {
   flex: none;
   height: 24px;
@@ -319,7 +319,7 @@
   border-bottom: 1px solid var(--border-subtle);
 }
 
-/* 视口（代码 / 预览 / diff 共用滚动容器） */
+
 
 .viewport {
   flex: 1;
@@ -345,16 +345,16 @@
   border-bottom: 1px solid var(--border-subtle);
 }
 
-/* 代码视图：行号槽 + 高亮体，横向同滚、纵向同滚。
-   行号槽右缘 = 内容左 +39，代码文本起点 = +52（基准图实测），行距 19。 */
+
+
 
 .codeScrollHost {
   flex: 1;
   min-height: 0;
 }
 
-/* 滚动职责在 ScrollViewport（纵向浮动拇指；横向滚轮 / 触控板，原生条按统一
-   规范隐藏）；内层保持行号槽 + 高亮体的并排排布 */
+
+
 .codeScroll {
   display: flex;
   padding-top: 9px;
@@ -385,18 +385,18 @@
   white-space: pre;
 }
 
-/* code 元素的 UA 样式自带 font-family: monospace，直接命中 code 本体、优先级
-   高于从 pre 继承——行号槽按 JetBrains Mono 排版（行高 19px），正文却按回退
-   mono 排版（行高 20px），长文件正文逐行多 1px，行号与行错位、尾部行号
-   提前耗尽「消失」（2026-11-05 用户反馈 File Viewer 行号对不上）。强制
-   code 继承 pre 的字体口径，两侧恒一致。 */
+
+
+
+
+
 .codeBody code {
   font-family: inherit;
   font-size: inherit;
   line-height: inherit;
 }
 
-/* DIFF 视图 */
+
 
 .diffBody {
   flex: 1;
@@ -431,18 +431,18 @@
   background: color-mix(in srgb, var(--err) 8%, transparent);
 }
 
-/* Markdown PREVIEW（界面字体渲染）。
-   几何按 S2.8 基准图：正文起点 = 内容左 +25、右留 50（滚动条位）、
-   顶 20；代码块无独立底色（基准图代码区与视口同为 --bg-inset，
-   design-spec「代码块用 bg-panel」与定稿图不符，按 PNG 像素扫描口径）。 */
+
+
+
+
 
 .mdScrollHost {
   flex: 1;
   min-height: 0;
 }
 
-/* 滚动职责在 ScrollViewport（浮动覆盖式滚动条，统一规范）；内边距是 S2.8
-   基准图校准值（正文起点 = 内容左 +25、右留 50、顶 20），不能动 */
+
+
 .mdScroll {
   padding: 20px 50px 16px 25px;
 }
@@ -487,7 +487,7 @@
   margin: 6px 0;
 }
 
-/* 定稿图 S2.8：重点名词（podium / baton / conductor）= accent 加粗 */
+
 .markdown strong {
   font-weight: 600;
   color: var(--accent);
@@ -497,12 +497,12 @@
   color: var(--info);
 }
 
-/* GFM 扩展元素（2026-11-06 PREVIEW 接入 remark-gfm 后补齐；取值与消息区
-   Markdown.module.css 同一套皮肤变量口径，间距沿用抽屉的 8px 块距体系） */
 
-/* 表格：内容区窄（抽屉 720 减树 220），宽表横向滚动不撑破版面——滚动由
-   TSX 里包在外面的 HorizontalScroll 承接（覆盖式滑块、原生滚动条隐藏，
-   Issue #222），table 按内容自然撑宽 */
+
+
+
+
+
 .markdown table {
   margin: 8px 0;
   border-collapse: collapse;
@@ -522,7 +522,7 @@
   background: var(--bg-elevated);
 }
 
-/* 引用块 / 分隔线 / 删除线 / 任务列表勾选框 */
+
 .markdown blockquote {
   margin: 8px 0;
   padding: 1px 0 1px 10px;
@@ -550,7 +550,7 @@
   accent-color: var(--accent);
 }
 
-/* md 内图片：内容流里的 <img>（README 引用图片等）不破宽度 */
+
 .markdown img {
   max-width: 100%;
 }
@@ -561,8 +561,8 @@
   line-height: 19px;
 }
 
-/* pre 同上：横向滚动由外层 HorizontalScroll 承接；max-content 让 pre 随
-   内容撑宽（短内容时仍占满整行，与旧表现一致） */
+
+
 .markdown pre {
   margin: 10px 0;
   width: max-content;
@@ -574,8 +574,8 @@
   line-height: 19px;
 }
 
-/* 附件图片预览（2026-11-04 用户反馈：消息里的图片附件点开预览）：
-   图片在内容区居中、等比缩放充满可视高度；容器留白 12。 */
+
+
 .attachPreviewHost {
   flex: 1;
   min-height: 0;

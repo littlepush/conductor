@@ -261,8 +261,8 @@ async def test_human_waiters_keyed_by_job(env) -> None:
     engine._human_waiters["job_b"] = ("tn_1", fut_b)  # noqa: SLF001
     assert engine.has_human_waiter("tn_1")
     # exact submission: wakes only the waiter of the matching job
-    assert engine.resolve_human_input("tn_1", {"text": "给 a"}, job_id="job_a")
-    assert fut_a.result() == {"text": "给 a"}
+    assert engine.resolve_human_input("tn_1", {"text": "give a"}, job_id="job_a")
+    assert fut_a.result() == {"text": "give a"}
     assert not fut_b.done()
     # give-up multicasts by turn (cancel / shutdown path)
     engine.abandon_human_waiters("tn_1")

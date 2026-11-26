@@ -211,7 +211,7 @@ final class TemplateEditorModel: ObservableObject {
                 return false
             }
             // The server's returned content becomes the new baseline
-            // (design §4.3: 成功后以服务端返回内容更新页面). When the
+
             // template was renamed or deleted on the server after this
             // operation (`current == false`) the response echoes the
             // request body, so adopting it is still safe; the page closes
@@ -389,7 +389,7 @@ final class TemplateEditorModel: ObservableObject {
         return SettingsRepository(client: PodiumClient(baseURL: base, auth: credential, timeout: 15, session: networkSession))
     }
 
-    // MARK: - Pending editor text (design §4.3: 失败保留草稿)
+
 
     func pendingEditorText(for key: String) -> String? {
         pendingEditorTexts[key]
@@ -910,7 +910,7 @@ extension TemplateEditorModel {
 
     /// Deletes a step. References (entry, routing targets, extra inputs)
     /// are left for the server validation to report — the client repeats no
-    /// validation rule (design §二.4). The step's pending editor drafts go
+
     /// with it.
     func removeStep(_ stepID: String) {
         guard var stepsMap = body.objectValue?["steps"]?.objectValue else { return }

@@ -1,6 +1,6 @@
-/* S3.5 Storage 页：BROWSER localStorage 管理 + SERVER 七组统计指标。
-   间距逐值取自设计稿 S3.5 定稿图（浏览器行卡高 41 间隙 8、指标卡高 72、
-   图表面板间隙 6、DAILY 柱区高 65）。 */
+
+
+
 
 .page {
   padding: 22px 28px;
@@ -24,16 +24,16 @@
   font-weight: 700;
   letter-spacing: 2px;
   color: var(--text-secondary);
-  /* 行高继承 1.6（设计稿行盒约 17 高，BROWSER 段靠 localRows 的上边距拉开） */
+
 }
 
-/* ---------- BROWSER · LOCALSTORAGE（每行一张卡，高 41，间隙 8） ---------- */
+
 
 .localRows {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  /* BROWSER 标签（行盒约 16 高）到行卡间距 5.5 */
+
   margin-top: 5.5px;
 }
 
@@ -65,7 +65,7 @@
   flex: 1;
 }
 
-/* 行内 CLEAR 是小号幽灵按钮（控件本体仍是 Button，只调尺寸） */
+
 .localClear {
   padding: 3px 10px;
   font-size: 10px;
@@ -79,7 +79,7 @@
   margin-bottom: 4px;
 }
 
-/* CLEAR ALL 是设计稿里的大号危险按钮（加高，不加宽） */
+
 .dangerAll {
   padding: 12px 37px;
 }
@@ -141,8 +141,8 @@
   margin-bottom: 6px;
 }
 
-/* 底部小 padding 的面板（PROVIDER SHARE / TURN OUTCOMES）：
-   设计稿这两张面板上边距 14、下边距 8（DAILY 是 16 / 28） */
+
+
 .compactPanel {
   padding-top: 14px;
   padding-bottom: 8px;
@@ -167,16 +167,16 @@
   flex: 1;
 }
 
-/* 7d / 30d 切换：小号页签（控件本体仍是 Tabs，只调尺寸）。
-   Tabs 的页签类名在控件模块内哈希，这里按元素选择器覆盖。
-   设计稿切换器高约 20，与 DAILY 标签同一行带。 */
+
+
+
 .dailyTabs button {
   padding: 5px 12px;
   font-size: 10px;
   line-height: 11px;
 }
 
-/* DAILY TURNS 柱状图（柱区高 65：数字 + 间隙 + 柱，最高 53） */
+
 .bars {
   display: flex;
   align-items: flex-end;
@@ -206,7 +206,7 @@
   width: 100%;
   min-height: 2px;
   border-radius: 4px;
-  /* 设计稿实测：accent-soft 底 + accent 1px 边（像素取色 16301f / 4aff8a） */
+
   background: var(--accent-soft);
   border: 1px solid var(--accent);
 }
@@ -216,7 +216,7 @@
   border-color: var(--accent);
 }
 
-/* PROVIDER SHARE 条 */
+
 .shareRows {
   display: flex;
   flex-direction: column;
@@ -263,15 +263,15 @@
   text-align: right;
 }
 
-/* TURN OUTCOMES 堆叠条（面板底 padding 小，覆盖类） */
+
 .outcomesPanel {
   composes: compactPanel;
-  /* 堆叠条面板内容比 share 矮，底边距单独补到 12 */
+
   padding-bottom: 12px;
 }
 
 .outcomeBar {
-  /* 设计稿堆叠条不是满宽（实测 266-924.5，宽 658） */
+
   display: flex;
   width: 658px;
   max-width: 100%;

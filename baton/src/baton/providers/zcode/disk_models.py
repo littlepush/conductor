@@ -1,17 +1,4 @@
-"""zcode 磁盘模型清单与档位词表（session 层与 metadata 补充通道共用的唯一来源）。
-
-两层磁盘来源的模型并集——语义都是「用户自己配置的第三方 provider」，后端
-会自行加载：
-1. v2/config.json：provider.<pid>.models 键集（传统层，无档位信息）；
-2. v2/provider_config.json：modelConfigRules 的个人自定义规则层。
-
-内置静态套餐目录（runtime 内置表的 builtinProviderModelRules）是所有可能
-套餐的全量超集，不代表当前登录账号可用（enabled 只是目录默认值），不并入
-（Issue #38）；模型清单的权威来源是主通道账号快照推送后的 session/create
-应答（settings.model.available）。
-
-敏感红线：apiKey / baseURL / options 等字段不读不进输出。
-"""
+"""Disk models module."""
 
 from __future__ import annotations
 
@@ -24,7 +11,7 @@ from baton.metadata.model import ModelEntry, ThoughtLevelEntry
 
 
 def _read_json(path: Path) -> object:
-    """读一个 JSON 配置文件；不存在 / 解析失败返回 None（尽力而为的发现）。"""
+    """Read json."""
     try:
         return json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -32,12 +19,12 @@ def _read_json(path: Path) -> object:
 
 
 def _default_home() -> str:
-    """zcode 数据根目录：ZCODE_HOME 优先，缺省 ~/.zcode。"""
+    """Default home."""
     return os.environ.get("ZCODE_HOME") or str(Path.home() / ".zcode")
 
 
 def latest_version_dir(plugin_dir: Path) -> Path | None:
-    """插件目录下版本号最大的子目录（按点分段数值比较）；没有返回 None。"""
+    """Latest version dir."""
     if not plugin_dir.is_dir():
         return None
     best: tuple[tuple[int, ...], str] | None = None
@@ -57,7 +44,7 @@ def latest_version_dir(plugin_dir: Path) -> Path | None:
 
 
 def _version_key(name: str) -> tuple[int, ...] | None:
-    """版本目录名 → 可比较的数值元组（非数字段报错返回 None）。"""
+    """Version key."""
     parts = name.split(".")
     try:
         return tuple(int(part) for part in parts)
@@ -66,7 +53,7 @@ def _version_key(name: str) -> tuple[int, ...] | None:
 
 
 def _rule_thought_levels(rule_config: object) -> list[str]:
-    """规则条目 config.optionSpecs.reasoningLevel.values 的档位值列表。"""
+    """Rule thought levels."""
     if not isinstance(rule_config, dict):
         return []
     option_specs = rule_config.get("optionSpecs")
@@ -82,14 +69,10 @@ def _rule_thought_levels(rule_config: object) -> list[str]:
 
 
 def disk_models(home: Path) -> tuple[list[ModelEntry], list[ThoughtLevelEntry]]:
-    """两层磁盘来源的模型并集 + 档位词表（thought_levels 并集，不标默认档）。
-
-    层次见模块注释；同 id 以先到者为准，档位为空时用后来者的档位补齐。
-    """
+    """Disk models."""
     models: dict[str, ModelEntry] = {}
     all_levels: set[str] = set()
 
-    # 1. 传统层：v2/config.json 的 provider.<pid>.models 键集
     config = _read_json(home / "v2" / "config.json")
     if isinstance(config, dict):
         providers = config.get("provider")
@@ -115,7 +98,6 @@ def disk_models(home: Path) -> tuple[list[ModelEntry], list[ThoughtLevelEntry]]:
                         ),
                     )
 
-    # 2. 个人自定义层：v2/provider_config.json 的 modelConfigRules
     personal = _read_json(home / "v2" / "provider_config.json")
     if isinstance(personal, dict):
         config_body = personal.get("config")
@@ -155,7 +137,7 @@ def _merge_model_entry(
     levels: list[str],
     all_levels: set[str],
 ) -> None:
-    """并入一个模型条目：同 id 先到者优先，档位为空时用后来者补齐。"""
+    """Merge model entry."""
     entry = ModelEntry(
         id=f"{provider_id}/{model_id}",
         provider_id=provider_id,

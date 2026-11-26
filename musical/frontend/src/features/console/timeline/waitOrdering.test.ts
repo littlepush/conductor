@@ -17,7 +17,7 @@ function deferredSession() {
   return { promise, resolve };
 }
 
-describe("getSessionWithWaitObservation", () => {
+describe("documented behavior", () => {
   it("records request start order separately from reversed response order", async () => {
     const first = deferredSession();
     const second = deferredSession();

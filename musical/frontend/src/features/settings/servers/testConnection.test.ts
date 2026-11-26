@@ -1,5 +1,5 @@
-// TEST CONNECTION 探测逻辑的 vitest 覆盖（U4 验证表第 1 项：
-// TOKEN 型 REST / WS 两行都通，BASIC 型 WS 行明确不可用并按 §3.3-④ 提示）。
+
+
 
 import { describe, expect, it } from "vitest";
 
@@ -20,7 +20,7 @@ function tokenServer(): ServerEntry {
   };
 }
 
-/** 假 WebSocket：open 立即触发的实现。 */
+
 class FakeOpenWs {
   static OPEN_INSTANCES: FakeOpenWs[] = [];
   onopen: (() => void) | null = null;
@@ -36,7 +36,7 @@ class FakeOpenWs {
   }
 }
 
-/** 假 WebSocket：立即报错的实现。 */
+
 class FakeErrorWs {
   onopen: (() => void) | null = null;
   onerror: (() => void) | null = null;
@@ -47,8 +47,8 @@ class FakeErrorWs {
   close() {}
 }
 
-describe("testConnection", () => {
-  it("TOKEN 型：REST 与 WS 两行都通", async () => {
+describe("documented behavior", () => {
+  it("TOKEN type:REST and WS", async () => {
     FakeOpenWs.OPEN_INSTANCES = [];
     const result = await testConnection(tokenServer(), {
       fetchHealthImpl: okHealth,
@@ -61,7 +61,7 @@ describe("testConnection", () => {
     expect(FakeOpenWs.OPEN_INSTANCES[0]?.closed).toBe(true);
   });
 
-  it("NONE 型：WS 不带 token 也能建连", async () => {
+  it("NONE type:WS without token", async () => {
     const server: ServerEntry = { ...tokenServer(), auth: { type: "none" } };
     const result = await testConnection(server, {
       fetchHealthImpl: okHealth,
@@ -71,7 +71,7 @@ describe("testConnection", () => {
     expect(result.ws?.ok).toBe(true);
   });
 
-  it("BASIC 型：WS 行明确不可用并按定稿提示，且不尝试建连", async () => {
+  it("BASIC type:WS", async () => {
     FakeOpenWs.OPEN_INSTANCES = [];
     const server: ServerEntry = {
       ...tokenServer(),
@@ -84,11 +84,11 @@ describe("testConnection", () => {
     expect(result.rest.ok).toBe(true);
     expect(result.ws?.ok).toBe(false);
     expect(result.ws?.line).toBe(`✕ WS /ws/client · ${BASIC_WS_HINT}`);
-    // Basic 型不试建连（浏览器握手带不了 Authorization 头，必失败）
+
     expect(FakeOpenWs.OPEN_INSTANCES.length).toBe(0);
   });
 
-  it("REST 失败：✕ 行带错误码", async () => {
+  it("REST failure:✕ error code", async () => {
     const failHealth = () => Promise.reject(new Error("network down"));
     const result = await testConnection(tokenServer(), {
       fetchHealthImpl: failHealth,
@@ -96,11 +96,11 @@ describe("testConnection", () => {
     });
     expect(result.rest.ok).toBe(false);
     expect(result.rest.line).toBe("✕ GET /api/health · unreachable");
-    // 两行相互独立：REST 挂了 WS 照常探测
+
     expect(result.ws?.ok).toBe(true);
   });
 
-  it("WS 握手失败：WS 行 ✕", async () => {
+  it("WS failure:WS ✕", async () => {
     const result = await testConnection(tokenServer(), {
       fetchHealthImpl: okHealth,
       WebSocketImpl: FakeErrorWs as unknown as typeof WebSocket,

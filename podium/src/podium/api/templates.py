@@ -333,11 +333,8 @@ async def _reference_bodies(store, body: dict) -> dict[str, dict | None]:
     return {name: stored.get(name) for name in referenced}
 
 
-# ---- 画布形态资源（api.md §11.5；与模板规则体分开存储的纯视觉信息） ----
-
-
 def _is_number(value: object) -> bool:
-    """数值判定：int / float 都算（bool 是 int 子类，显式排除）。"""
+    """Is number."""
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 
@@ -365,18 +362,9 @@ def _validate_turning_points_orthogonal(
 
 
 def _validate_canvas(canvas: dict) -> list[str]:
-    """画布 JSON 的结构校验，返回违例清单（空清单 = 通过）。
-
-    只查结构，不查与模板体的交叉引用：画布与规则体是两个独立更新的资源，
-    更新先后顺序不保证，多余条目（模板体已不存在的步骤 / 转移）在读取时忽略。
-    """
+    """Validate canvas."""
     errors: list[str] = []
-    # version 2：折线五段模型（musical Issue #99 设计口径），edges.offset 语义为
-    # 「主干相对默认最佳路线位置的偏移」（默认 0 = 最佳路线，无固定幅值上限）。
-    # v1（曲率弧线语义）与新语义不兼容，musical 读取时按无连线记录处理。
-    # edges.waypoints（musical Issue #116 段级拖拽）：可选扩展字段，段级自定义
-    # 折点（中间折点绝对坐标，无固定数量上限）。存在时 musical 按 waypoints 渲染、
-    # offset 忽略（此时 offset 可省略）；缺省 = 五段模型 offset 语义，向后兼容。
+
     version = canvas.get("version")
     if version not in (2, 3):
         errors.append("version must be 2 or 3")
@@ -452,7 +440,7 @@ def _validate_canvas(canvas: dict) -> list[str]:
 
 
 def _serialize_canvas(row: dict) -> dict:
-    """画布表行 -> 响应体（canvas_json 解析回对象）。"""
+    """Serialize canvas."""
     return {
         "name": row["name"],
         "canvas": json.loads(row["canvas_json"]),
@@ -507,14 +495,7 @@ async def parse_body(
 
 
 async def validate_template_endpoint(request: web.Request) -> web.Response:
-    """POST /api/templates/validate: 全量静态校验一个模板 body（不保存、不做重名检查）。
-
-    与保存路径共用同一套检查（_template_check_report）：errors 非空表示该内容
-    会在保存时被 400 template_invalid 拒收；warnings 是提示级信息（与
-    GET /api/templates 响应里的 warnings 同源）。校验失败不是 HTTP 错误——结果
-    以 200 响应返回；仅请求体不是 JSON 对象时 400 bad_request。name 语义与创建
-    相同（必填，缺失记入 errors）。
-    """
+    """Validate template endpoint."""
     body = await parse_json_body(request)
     if body is None:
         return bad_request("request body must be a JSON object")
@@ -532,7 +513,7 @@ def register_routes(app: web.Application) -> None:
     """Mount the template CRUD routes."""
     app.router.add_get("/api/templates", list_templates)
     app.router.add_post("/api/templates", create_template)
-    # validate 是保留路径段：注册在 {name} 之前，方法 POST 与 {name} 路由（GET/PUT/DELETE）不重叠
+
     app.router.add_post("/api/templates/validate", validate_template_endpoint)
     app.router.add_post("/api/templates/save", save_template)
     app.router.add_post("/api/templates/delete", delete_template_atomic)

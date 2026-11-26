@@ -1,14 +1,4 @@
-"""Bus 扇出总线单元测试（纯逻辑模块，api.md §7 服务器作用域通知帧）。
-
-覆盖：
-- session / turn 作用域的基本扇出（既有行为锁定）；
-- server 作用域：publish_server 扇出给全部 server 订阅者；session / turn
-  订阅者收不到；publish（会话作用域）也进不了 server 订阅者；
-- 无订阅者时发布静默丢弃；
-- 退订（unsubscribe / unsubscribe_all）后不再收到；
-- 溢出触发 on_overflow 回调且帧不入队；
-- 参数校验：server 与 session_id / turn_id 同给报 ValueError；全缺也报。
-"""
+"""Test bus module."""
 
 import pytest
 
@@ -16,7 +6,7 @@ from podium.bus import Bus, Subscriber
 
 
 def make_subscriber(maxsize: int = 100, counter: dict | None = None) -> Subscriber:
-    """构造一个测试订阅者；counter 可选，用于统计溢出次数。"""
+    """Make subscriber."""
     if counter is None:
         return Subscriber(maxsize=maxsize, on_overflow=lambda: None)
 
@@ -34,7 +24,7 @@ def drain(subscriber: Subscriber) -> list[dict]:
 
 
 def test_publish_fans_out_to_session_and_turn_scopes() -> None:
-    """既有行为：publish 按 session / turn 双键扇出；无 turn_id 只到 session 订阅者。"""
+    """Test that publish fans out to session and turn scopes."""
     bus = Bus()
     session_sub = make_subscriber()
     turn_sub = make_subscriber()
@@ -51,7 +41,7 @@ def test_publish_fans_out_to_session_and_turn_scopes() -> None:
 
 
 def test_publish_server_reaches_all_server_subscribers() -> None:
-    """publish_server 扇出给全部 server 订阅者。"""
+    """Test that publish server reaches all server subscribers."""
     bus = Bus()
     sub_a = make_subscriber()
     sub_b = make_subscriber()
@@ -68,7 +58,7 @@ def test_publish_server_reaches_all_server_subscribers() -> None:
 
 
 def test_server_scope_isolated_from_session_and_turn() -> None:
-    """作用域互不串扰：publish 进不了 server 订阅者，publish_server 进不了 session / turn 订阅者。"""
+    """Test that server scope isolated from session and turn."""
     bus = Bus()
     server_sub = make_subscriber()
     session_sub = make_subscriber()
@@ -81,20 +71,20 @@ def test_server_scope_isolated_from_session_and_turn() -> None:
     assert drain(server_sub) == []
 
     bus.publish_server(frame={"frame": "opened_sessions_changed"})
-    # 先排空第一步 publish 留在 session / turn 订阅者队列里的帧，再断言隔离
+
     assert drain(session_sub) == [{"frame": "event"}]
     assert drain(turn_sub) == [{"frame": "event"}]
     assert len(drain(server_sub)) == 1
 
 
 def test_publish_server_without_subscribers_drops_frame() -> None:
-    """无 server 订阅者时静默丢弃（与 publish 同口径），不报错。"""
+    """Test that publish server without subscribers drops frame."""
     bus = Bus()
     bus.publish_server(frame={"frame": "sessions_changed"})
 
 
 def test_unsubscribe_stops_server_pushes() -> None:
-    """按 sub_id 退订 server 作用域后不再收到帧；unsubscribe_all 同样生效。"""
+    """Test that unsubscribe stops server pushes."""
     bus = Bus()
     sub_a = make_subscriber()
     sub_b = make_subscriber()
@@ -112,20 +102,20 @@ def test_unsubscribe_stops_server_pushes() -> None:
 
 
 def test_overflow_triggers_callback_and_drops_frame() -> None:
-    """订阅队列满：溢出回调触发、该帧不入队（发布方永不阻塞）。"""
+    """Test that overflow triggers callback and drops frame."""
     counter: dict = {}
     bus = Bus()
     slow = make_subscriber(maxsize=1, counter=counter)
     bus.subscribe(server=True, subscriber=slow, sub_id="srv")
 
-    bus.publish_server(frame={"frame": "sessions_changed"})  # 入队成功
-    bus.publish_server(frame={"frame": "sessions_changed"})  # 溢出
+    bus.publish_server(frame={"frame": "sessions_changed"})
+    bus.publish_server(frame={"frame": "sessions_changed"})
     assert counter["overflow"] == 1
     assert slow.queue.qsize() == 1
 
 
 def test_subscribe_rejects_server_combined_with_session_or_turn() -> None:
-    """server 订阅不能与 session_id / turn_id 同给；全缺也报错。"""
+    """Test that subscribe rejects server combined with session or turn."""
     bus = Bus()
     sub = make_subscriber()
     with pytest.raises(ValueError):
@@ -137,7 +127,7 @@ def test_subscribe_rejects_server_combined_with_session_or_turn() -> None:
 
 
 def test_publish_server_keeps_fifo_order() -> None:
-    """同一订阅者的帧按发布顺序到达（FIFO）。"""
+    """Test that publish server keeps fifo order."""
     bus = Bus()
     sub = make_subscriber()
     bus.subscribe(server=True, subscriber=sub, sub_id="srv")

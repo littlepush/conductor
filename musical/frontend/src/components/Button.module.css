@@ -1,6 +1,6 @@
-/* 按钮（design-spec.md §三「按钮」一节，样式与状态以 S0.3 定稿图为准）。
-   取值：圆角 4、内边距 8/18、文字 mono 12 700。
-   悬浮/按下/禁用状态由 CSS 按规范实现一次，页面不允许另写一套。 */
+
+
+
 
 .button {
   display: inline-flex;
@@ -20,7 +20,7 @@
   cursor: default;
 }
 
-/* primary：实心 accent 底、bg-base 字；悬浮描边提亮；按下整体变黑；禁用无底 */
+
 .primary {
   background: var(--accent);
   border: 1px solid transparent;
@@ -43,7 +43,7 @@
   color: var(--text-dim);
 }
 
-/* ghost：透明底描边；悬浮描边与文字转 accent；禁用浅描边 */
+
 .ghost {
   background: transparent;
   border: 1px solid var(--border-strong);
@@ -60,7 +60,7 @@
   color: var(--text-dim);
 }
 
-/* danger：err 描边透明底（行内危险操作）；悬浮铺 err-soft 底 */
+
 .danger {
   background: transparent;
   border: 1px solid var(--err);
@@ -77,7 +77,7 @@
   color: var(--text-dim);
 }
 
-/* 块级：弹窗主操作按钮底部满宽等场景 */
+
 .block {
   width: 100%;
 }

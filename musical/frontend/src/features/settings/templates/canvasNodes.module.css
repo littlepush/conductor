@@ -1,25 +1,25 @@
-/* 画布节点包装样式：连接意图点（Handle，边框外悬浮点）、边框连接点
-   （connectionPoint，边框上的点）、拖拽手柄与终态伪节点（END / FAILED 胶囊）。
-   连接点状态机（Issue #145 定稿，取代 #127 的「四边全显」口径）：
-   - 状态 1 hover 节点：只显示四个意图点——半透明实心、无描边；边框点不出现；
-   - 状态 2 悬停意图点：该点放大 + 实心 + 白色箭头图标 + crosshair 光标；
-   - 状态 3 选中连线：只亮这根线两端的边框点（起点实心 / 终点空心）；
-   - 状态 4 拖动节点：被拖节点四边边框点全显（有线边的点实色加亮）、
-     连线端点圆保持显示、意图点隐藏。
-   入口连接点（handleSnap）不参与指针命中，只做落点吸附（React Flow 按
-   connectionRadius 就近匹配），边框区域的点击留给选线 / 选节点（Issue #100）。 */
+
+
+
+
+
+
+
+
+
+
 
 .wrap {
   position: relative;
 }
 
-/* 端点拖拽进行中且本节点为锚点：候选边框连接点全显 + 落点预览（Issue
-   #119 问题 1 / #142），指针不在节点上也不闪烁 */
+
+
 .wrap.endpointDragging .connectionPoint {
   opacity: 1;
 }
 
-/* 状态 4 拖动节点：边框连接点全显、意图点隐藏 */
+
 .wrap.nodeDragging .connectionPoint {
   opacity: 1;
 }
@@ -28,13 +28,13 @@
   opacity: 0 !important;
 }
 
-/* 端点换边拖拽中：意图点同样隐藏（此时操作的是已有线端，与拉新线无关） */
+
 .wrap.endpointDragging .handle {
   opacity: 0 !important;
 }
 
-/* 连接意图点（状态 1）：半透明实心、无描边；悬停（状态 2）放大 + 实心 +
-   白色箭头 + crosshair。RF Handle 的内嵌箭头子元素默认隐藏 */
+
+
 .handle {
   display: flex;
   align-items: center;
@@ -70,22 +70,22 @@
   transform: rotate(90deg);
 }
 
-/* 状态 1：悬浮 / 选中节点时意图点半透明可见 */
+
 .wrap:hover .handle,
 .wrap[data-selected] .handle,
 .wrap.dragSource .handle {
   opacity: 0.5;
 }
 
-/* 拉新线拖拽进行中（Issue #145 修订）：只有 from 节点的意图点展示（半透明），
-   目标及其余节点的意图点隐藏——拖线时目标节点只显示边框连接点（含落点预览），
-   不再暗示「在目标上再拉新线」 */
+
+
+
 .wrap.intentHidden .handle {
   opacity: 0 !important;
 }
 
-/* 状态 2：悬停意图点——放大为圆钮、全不透明、箭头图标显示
-   （特异性需压过状态 1 的半透明规则） */
+
+
 .wrap:hover .handle:hover {
   opacity: 1;
   width: 18px !important;
@@ -97,8 +97,8 @@
   display: block;
 }
 
-/* 悬浮位（覆盖 React Flow 的边框定位规则）：元素定位补半宽 4px，使连接点
-   中心恰好在边框外 14px（EDGE_ANCHOR_FLOAT_PX，canvasNodes.tsx 同值） */
+
+
 .handleFloatLeft {
   left: -18px !important;
 }
@@ -115,15 +115,15 @@
   bottom: -18px !important;
 }
 
-/* 入口连接点（in-*）：不参与指针命中、保持隐藏，只做落点吸附目标
-   （React Flow 按 connectionRadius 就近匹配 handleBounds，不看 pointer-events） */
+
+
 .handleSnap {
   pointer-events: none !important;
   opacity: 0 !important;
 }
 
-/* 连线拖拽手柄（蓝色小圆条）：横段横放、竖段竖放，hover / 选中连线时出现
-   （TemplateEdge 按 hovered / selected 控制渲染），抓取后平移主干 */
+
+
 .edgeGrip {
   fill: var(--accent);
   stroke: var(--bg-base);
@@ -132,10 +132,10 @@
   pointer-events: all;
 }
 
-/* 终态伪节点：胶囊描边（END = accent 绿，FAILED = err 红，S3.3 定稿图）。
-   节点盒宽 = 药丸自然宽度（canvasModel TERMINAL_SIZES，Issue #130：等宽外壳
-   把左右连接点推离药丸边缘），胶囊 width:100% 撑满盒子（border-box，外沿
-   严格等于盒边），连接点 / 连线锚点 / 小地图块全部贴药丸边缘；内容居中。 */
+
+
+
+
 .terminal {
   display: flex;
   width: 100%;
@@ -167,7 +167,7 @@
   color: var(--err);
 }
 
-/* 终态节点选中态（显式受控）：描边加亮 + 阴影增强，与步骤节点选中口径一致 */
+
 .terminalSelected.end {
   box-shadow: 0 0 14px 0 color-mix(in srgb, var(--accent) 45%, transparent);
   filter: brightness(1.2);
@@ -179,8 +179,8 @@
 }
 
 
-/* 连线端点手柄（选中 / hover 连线时出现）：抓取后拖动 = 换到锚点节点的
-   其他边连接点（松手写回画布记录的连接点 id） */
+
+
 .edgeGripEndpoint {
   fill: var(--accent);
   stroke: var(--bg-base);
@@ -189,12 +189,12 @@
   pointer-events: all;
 }
 
-/* 边框连接点（节点四边中点的小圆点，Issue #145 状态机）：不随 hover / 选中
-   节点出现（那是意图点的场合）；只在选中连线（仅该线两端，状态 3）、拖动
-   节点（状态 4，四边全显）、端点换边拖拽（#119 / #142 落点预览）时出现。
-   有线端附着的边实色加亮（data-attached），按下抓取线端；没有线端的边按下
-   无操作。与悬浮意图点（边框外 14px，拉新线）分区：意图点拉新线，连接点
-   抓线端。 */
+
+
+
+
+
+
 .connectionPoint {
   position: absolute;
   width: 9px !important;
@@ -208,13 +208,13 @@
   z-index: 3;
 }
 
-/* 有线端附着的边：填充换 accent 实色（状态 4 拖动节点时区分有没有线端可抓） */
+
 .connectionPoint[data-attached] {
   background: var(--accent);
 }
 
-/* 落点预览（Issue #142）：拖线接近时按释放判定高亮将黏贴的连接点——
-   放大 + accent 实色 + 外圈柔光，比附着态更醒目（说的是接下来会发生的事） */
+
+
 .connectionPoint[data-pending] {
   width: 13px !important;
   height: 13px !important;
@@ -222,8 +222,8 @@
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 30%, transparent);
 }
 
-/* 状态 3 选中连线：线两端连接点显示，起点实心 / 终点空心（样式区分，
-   Issue #145 定稿图 3） */
+
+
 .connectionPoint[data-line-end="source"],
 .connectionPoint[data-line-end="target"],
 .connectionPoint[data-pending] {
@@ -266,8 +266,8 @@
   box-shadow: 0 0 8px 0 color-mix(in srgb, var(--accent) 30%, transparent);
 }
 
-/* 连线标签容器：不参与指针命中（标签压在手柄正上方会拦截 pointerdown，
-   导致线段手柄/端点手柄无法抓取——标签是纯视觉元素，不应拦截交互） */
+
+
 :global(.react-flow__edge-textwrapper) {
   pointer-events: none;
 }

@@ -1,16 +1,4 @@
-"""History normalization wiring tests (design doc §7.2 / §10 S3): WS event stream -> aggregation persistence -> history endpoints.
-
-Chain: feed a real event stream over /ws/baton (including message_chunk / message_end / tool_call /
-turn_finished) -> the aggregator closes and persists -> the messages / tool_calls endpoints are asserted
-verbatim.
-
-Covers:
-- the user example verbatim ("现在"+"时间"+"是"+"2026-10-16" -> text == "现在时间是2026-10-16",
-  started_at / ended_at correct), the user prompt in the first position;
-- user echo: user messages with origin=podium and origin=agent coexist (P5);
-- tool_call snapshots overwritten by events (?include=raw switch interlocked with the S2 endpoint);
-- exit fallback flush: an unclosed message has ended_at = null.
-"""
+"""Test history api module."""
 
 import asyncio
 import json
@@ -104,15 +92,15 @@ async def feed_user_example(pod, session_id: str, ctx):
         },
     )
     prompt = await asyncio.wait_for(ws.receive(), timeout=5)
-    # 写确认引入的 ack 帧可能先到，跳过它等目标命令
+
     while json.loads(prompt.data).get("cmd") == "ack":
         prompt = await asyncio.wait_for(ws.receive(), timeout=5)
     assert json.loads(prompt.data)["cmd"] == "prompt"
     # the user example: four chunks (SSE style)
-    for i, text in enumerate(("现在", "时间", "是", "2026-10-16")):
+    for i, text in enumerate(("The ", "time ", "is ", "2026-10-16")):
         await send_event(ws, chunk_event(f"ev_c{i}", "m1", "assistant", text, ms=2000 + i * 100))
     # user echo (baton synthesizes a new message_id when reporting): role=user, origin=agent
-    await send_event(ws, chunk_event("ev_echo", "m_echo", "user", "现在时间是什么", ms=2500))
+    await send_event(ws, chunk_event("ev_echo", "m_echo", "user", "The user prompt", ms=2500))
     # close the echo row explicitly
     await send_event(
         ws,
@@ -140,7 +128,7 @@ async def feed_user_example(pod, session_id: str, ctx):
             "provider": "fake",
             "data": {
                 "tool_call_id": "t1",
-                "title": "读取 README",
+                "title": "read README",
                 "name": "Read",
                 "kind": "read",
                 "action": "read_file",
@@ -180,7 +168,7 @@ async def test_history_user_example_verbatim(podium_config) -> None:
             session_id=session_id,
             provider="fake",
             workdir=WORKDIR,
-            prompt_blocks=[{"type": "text", "text": "现在时间是什么"}],
+            prompt_blocks=[{"type": "text", "text": "The user prompt"}],
         )
         await feed_user_example(pod, session_id, ctx)
         turn_id = ctx.turn_id
@@ -195,16 +183,16 @@ async def test_history_user_example_verbatim(podium_config) -> None:
             # the user prompt in the first position (origin=podium, persisted synchronously at publish time)
             assert items[0]["role"] == "user"
             assert items[0]["origin"] == "podium"
-            assert items[0]["text"] == "现在时间是什么"
+            assert items[0]["text"] == "The user prompt"
             assert items[0]["synthetic_message_id"] is False
-            assert items[0]["content"] == [{"type": "text", "text": "现在时间是什么"}]
+            assert items[0]["content"] == [{"type": "text", "text": "The user prompt"}]
             # agent aggregation row: the user example asserted verbatim
             assistant = items[1]
             assert assistant["message_id"] == "m1"
             assert assistant["role"] == "assistant"
             assert assistant["origin"] == "agent"
-            assert assistant["text"] == "现在时间是2026-10-16"
-            assert assistant["content"] == [{"type": "text", "text": "现在时间是2026-10-16"}]
+            assert assistant["text"] == "The time is 2026-10-16"
+            assert assistant["content"] == [{"type": "text", "text": "The time is 2026-10-16"}]
             assert assistant["started_at"] == ts(2000)
             # the closing trigger is the echo user chunk (key switch), ended_at = its ts (§7.2)
             assert assistant["ended_at"] == ts(2500)
@@ -213,10 +201,9 @@ async def test_history_user_example_verbatim(podium_config) -> None:
             assert echo["role"] == "user"
             assert echo["origin"] == "agent"
             assert echo["message_id"] == "m_echo"
-            assert echo["text"] == "现在时间是什么"
+            assert echo["text"] == "The user prompt"
             assert echo["ended_at"] == ts(2600)  # closed by message_end
-            # 工具调用只存在于事件流（tool_calls 表已删）：events 端点可重放
-            # 出完整快照（含 raw），并带 job / step 归属
+
             async with session.get(
                 f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/events"
             ) as resp:
@@ -231,17 +218,14 @@ async def test_history_user_example_verbatim(podium_config) -> None:
             }
             assert tool_items[0]["step_id"] == "_main"
             assert tool_items[0]["job_id"] == ctx.job_id
-            # podium 自生事件也在流里：user_input 最前
+
             assert events[0]["event"] == "user_input"
-            assert events[0]["payload"]["data"]["text"] == "现在时间是什么"
+            assert events[0]["payload"]["data"]["text"] == "The user prompt"
 
 
 @pytest.mark.asyncio
 async def test_history_turn_snapshot(podium_config) -> None:
-    """snapshot 端点（2026-11-04 用户反馈：终态记录应是独立接口）：一次返回
-    结构化最终状态——tool_calls 每调用一条最终快照（首末补丁 ts 合成进
-    started_at / ended_at，带 job/step/subagent 归属）、usage 同值双发合并、
-    human_requests 原样；events 端点回归纯原始翻页，过滤参数一律忽略。"""
+    """Test that history turn snapshot."""
     async with running_podium(podium_config) as pod:
         session_id = await make_session(pod.store, default_workdir=WORKDIR, default_provider="fake")
         ctx = await pod.turn_manager.open_turn(
@@ -280,9 +264,6 @@ async def test_history_turn_snapshot(podium_config) -> None:
                 job_id=job_id,
             )
 
-        # 一个工具调用三次补丁（快照缺 started_at / ended_at，真实上报形态），
-        # 两次 usage 双发（used 相同）、一条人工请求、一条 message_chunk、一条
-        # turn_finished：插入 9 行（open_turn 发布另写一条 user_input）
         await insert(
             "ev_t1a",
             "tool_call",
@@ -332,7 +313,7 @@ async def test_history_turn_snapshot(podium_config) -> None:
         await insert(
             "ev_hr",
             "human_request",
-            {"request_id": "rq_1", "kind": "question", "title": "继续吗"},
+            {"request_id": "rq_1", "kind": "question", "title": "continue moss brook orchid oak"},
             ts(2500),
             subagent="sub_a",
             job_id=ctx.job_id,
@@ -341,14 +322,12 @@ async def test_history_turn_snapshot(podium_config) -> None:
         await insert("ev_fin", "turn_finished", {"stop_reason": "end_turn"}, ts(3000))
 
         async with aiohttp.ClientSession() as session:
-            # snapshot：结构化最终状态
             async with session.get(
                 f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/snapshot"
             ) as resp:
                 assert resp.status == 200
                 snap = await resp.json()
 
-            # tool_calls：每个调用一条（补丁折叠），带合成时间与归属
             assert len(snap["tool_calls"]) == 1
             tool = snap["tool_calls"][0]
             assert tool["tool_call_id"] == "call_1"
@@ -358,25 +337,20 @@ async def test_history_turn_snapshot(podium_config) -> None:
             assert tool["ended_at"] == ts(1500)
             assert tool["job_id"] == ctx.job_id
 
-            # usage：同值双发合并，每段保留末条
             assert len(snap["usage"]) == 2
             assert snap["usage"][0] == {"ts": ts(1310), "used": 1000, "size": 1000000, "cost": None}
             assert snap["usage"][1] == {"ts": ts(2010), "used": 2200, "size": 1000000, "cost": None}
 
-            # human_requests：原样 + ts / subagent
             assert len(snap["human_requests"]) == 1
             hr = snap["human_requests"][0]
             assert hr["request_id"] == "rq_1"
-            assert hr["title"] == "继续吗"
+            assert hr["title"] == "continue moss brook orchid oak"
             assert hr["ts"] == ts(2500)
             assert hr["subagent"] == "sub_a"
             assert hr["job_id"] == ctx.job_id
 
-            # 正文不进快照（messages 端点承载）：chunk 事件不出现
             assert all("message_id" not in item for item in snap["tool_calls"])
 
-            # events 端点回归纯原始翻页：过滤参数一律忽略（不认识也不报错），
-            # 返回全部原始行（user_input + 插入的 10 行）
             async with session.get(
                 f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/events"
                 "?exclude=message_chunk&fold=1"
@@ -386,7 +360,6 @@ async def test_history_turn_snapshot(podium_config) -> None:
             assert len(raw_items) == 11
             assert sum(1 for item in raw_items if item["event"] == "message_chunk") == 1
 
-        # 折叠纯函数的异常形态兜底：tool_call 缺 tool_call_id 原样保留
         rows = [
             {
                 "seq": 1,
@@ -431,8 +404,8 @@ async def test_history_messages_paging(podium_config) -> None:
                 message_id=f"m{i}",
                 role="assistant",
                 origin="agent",
-                content_blocks=[{"type": "text", "text": f"回答{i}"}],
-                content_text=f"回答{i}",
+                content_blocks=[{"type": "text", "text": f"answer{i}"}],
+                content_text=f"answer{i}",
                 started_at=ts(1000 + i),
                 ended_at=ts(1000 + i),
             )
@@ -473,7 +446,9 @@ async def test_history_flush_on_process_exit(podium_config) -> None:
             ws = ws_session[0]
             # only feed a chunk, no session_started / turn_finished;
             # then the fake baton process exits (sleep 3s), triggering the fallback flush
-            await send_event(ws, chunk_event("ev_c0", "m_lost", "assistant", "写到一半", ms=1500))
+            await send_event(
+                ws, chunk_event("ev_c0", "m_lost", "assistant", "partially written", ms=1500)
+            )
             await asyncio.wait_for(ctx.task, timeout=20)
             await close_ws(ws_session)
             row = await wait_turn_terminal(pod.store, turn_id)
@@ -486,7 +461,7 @@ async def test_history_flush_on_process_exit(podium_config) -> None:
             ):
                 items = (await resp.json())["items"]
             texts = [item["text"] for item in items if item["origin"] == "agent"]
-            assert texts == ["写到一半"]  # fallback flush: no message lost
+            assert texts == ["partially written"]  # fallback flush: no message lost
             lost = next(item for item in items if item["origin"] == "agent")
             assert lost["ended_at"] is None  # unclosed
             assert lost["started_at"] == ts(1500)

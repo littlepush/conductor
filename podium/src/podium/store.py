@@ -322,36 +322,15 @@ def _row_to_dict(row: aiosqlite.Row, cursor: aiosqlite.Cursor) -> dict[str, Any]
     }
 
 
-# 工具调用终态集合（与前端 isToolTerminal 同口径）：终态补丁的 ts 可作为
-# ended_at 的合成来源（快照缺时间字段时）
 _TOOL_TERMINAL_STATUSES = ("completed", "failed", "cancelled")
 
 
 def _fold_event_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """折叠事件流（配合 turn_snapshot_rows；纯函数便于测试）。
+    """Fold event rows."""
 
-    背景（2026-11-04 用户反馈）：终态 turn 的历史装载此前逐补丁重放，实测一个
-    turn 的 193 个工具调用被上报 633 次（每次补丁都带全量快照），打开会话要拉
-    2.17MB。终态 turn 的最终状态服务端可以直接给出——按 seq 升序折叠：
-
-    - tool_call：同一 tool_call_id 只保留最后一个补丁（快照是全量替换语义，
-      最后补丁带完整 raw / content），并把首个补丁的 ts 写进 payload.data.
-      started_at（快照缺时）、最后补丁的 ts 写进 payload.data.ended_at
-      （快照缺时且最终状态为终态）——前端 toolDuration 的两个时间字段真实
-      上报里缺失（实测 193 个全缺），折叠时补上，单事件即含完整时长信息；
-    - usage：used 相同的连续采样只保留最后一条（zcode 同一次上报双发一条
-      size=0、一条带窗口大小，used 相同，双发合并后前端按相邻差算的步进
-      增量才正确）；
-    - 其余事件（user_input / final_response / human_request 等单发事件）原样。
-
-    输出保持 seq 升序；折叠 tool_call / usage 的 seq 取组内最后一个补丁的 seq。
-    帧形态异常的行（payload 解析失败 / tool_call 缺 tool_call_id）原样保留，
-    不做折叠假设。
-    """
-    # 第一遍：分组与合成数据
     tool_first_ts: dict[str, str] = {}
     tool_last_row: dict[str, dict[str, Any]] = {}
-    tool_passthrough: set[int] = set()  # 形态异常的 tool_call 行 seq（原样保留）
+    tool_passthrough: set[int] = set()
     usage_keep_seq: set[int] = set()
     prev_usage: tuple[int, Any] | None = None  # (seq, used)
 
@@ -374,7 +353,6 @@ def _fold_event_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
             usage_keep_seq.add(row["seq"])
             prev_usage = (row["seq"], used)
 
-    # 第二遍：按 seq 序输出（折叠 tool_call 落在其最后补丁的位置）
     out: list[dict[str, Any]] = []
     for row in rows:
         event = row["event"]
@@ -382,17 +360,17 @@ def _fold_event_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
         if event == "tool_call" and seq not in tool_passthrough:
             tool_call_id = _event_payload_data(row).get("tool_call_id")
             if tool_last_row[tool_call_id]["seq"] != seq:
-                continue  # 非最后补丁：折叠掉
+                continue
             out.append(_folded_tool_call_row(row, tool_first_ts[tool_call_id]))
             continue
         if event == "usage" and seq not in usage_keep_seq:
-            continue  # 同值连续段的非末条：折叠掉
+            continue
         out.append(row)
     return out
 
 
 def _event_payload_data(row: dict[str, Any]) -> Any:
-    """解析事件行 payload_json 的 data 字段；解析失败返回 None（调用方按异常形态透传）。"""
+    """Event payload data."""
     try:
         return json.loads(row["payload_json"]).get("data")
     except (TypeError, ValueError):
@@ -400,11 +378,7 @@ def _event_payload_data(row: dict[str, Any]) -> Any:
 
 
 def _folded_tool_call_row(row: dict[str, Any], first_ts: str) -> dict[str, Any]:
-    """最终补丁行 → 折叠行：payload.data 补上合成时间（缺哪项补哪项）。
-
-    payload 的其余键与序列化口径（ensure_ascii=False）保持不变；data 里已有
-    的时间字段（部分 provider 自带）一律不动。
-    """
+    """Folded tool call row."""
     folded = dict(row)
     payload = json.loads(row["payload_json"])
     data = payload.get("data")
@@ -672,7 +646,7 @@ class Store:
         IN query over the page's in-flight turn ids, keeping the list one
         round-trip.
         """
-        # LIKE 通配符（% _ \）在用户输入里按字面量处理（ESCAPE '\'），避免 "100%" 这类搜索词变成任意匹配
+
         like_params: tuple[str, ...] = ()
         where_clause = ""
         if query:
@@ -704,7 +678,6 @@ class Store:
             ") AS _first_template_name"
             f" FROM sessions s{where_clause}"
             " ORDER BY s.rowid DESC LIMIT ? OFFSET ?",
-            # 参数顺序 = 占位符在 SQL 文本中的出现顺序：SELECT 子查询的四个取值 → WHERE 的两个 LIKE → 分页
             (*NONTERMINAL_STATUSES, *like_params, limit, offset),
         ) as cursor:
             fetched = await cursor.fetchall()
@@ -731,9 +704,7 @@ class Store:
                 for row in await cursor.fetchall():
                     turn_row = _row_to_dict(row, cursor)
                     actives[turn_row["turn_id"]] = turn_row
-        # 同页批量查「等待人工」标记：在途 turn 存在 waiting_human 的 step job 即置位
-        # （turn 行在等待期间保持 running，状态列表达不出等待；侧栏圆点靠它区分等待与执行）。
-        # 与 get_waiting_human_job 同一口径（kind='step'，含普通 turn 的隐式 _main job）。
+
         waiting_turn_ids: set[str] = set()
         if wanted:
             marks = ", ".join("?" * len(wanted))
@@ -2576,12 +2547,7 @@ class Store:
         return _row_to_dict(row, cursor) if row is not None else None
 
     async def turn_is_waiting_human(self, turn_id: str) -> bool:
-        """在途 turn 是否有等待人工的 step job（会话详情 waiting_human 字段的读数）。
-
-        与 get_waiting_human_job 同一口径（kind='step'，含普通 turn 的隐式 _main
-        job——agent_question 等待就落在它上面）；turn 行在等待期间保持 running，
-        状态列表达不出等待，侧栏圆点靠这个标记区分「等你交互」与「执行中」。
-        """
+        """Turn is waiting human."""
         async with self._conn.execute(
             "SELECT 1 FROM jobs WHERE turn_id = ? AND kind = 'step'"
             " AND status = 'waiting_human' LIMIT 1",
@@ -2592,21 +2558,7 @@ class Store:
     async def complete_human_job(
         self, job_id: str, *, finished_at: str, answer: dict[str, Any] | None = None
     ) -> bool:
-        """A human submit lands: waiting_human -> completed (a state guard against duplicate submits).
-
-        The submit endpoint has already written the enum entry value into the artifacts
-        table; the job row no longer carries an output_json column.
-        Returns False when the job is no longer waiting (a duplicate / late submit).
-
-        answer (the submitted value or text plus the answer source, e.g.
-        {"value": "通过", "source": "user"} / {"text": "...", "source":
-        "default"}) appends the human_answered execution record in the same
-        transaction as the completion — the answer and the state it explains
-        land together. The record's question reference and phase come from the
-        job's latest human_requested record (the question actually answered);
-        when the job has no such record (a wait that started before recording
-        existed), only the completion is written.
-        """
+        """Complete human job."""
         if answer is None:
             cursor = await self._conn.execute(
                 "UPDATE jobs SET status = 'completed', finished_at = ?,"
@@ -2688,26 +2640,7 @@ class Store:
         record_payload: dict[str, Any] | None = None,
         answer: dict[str, Any] | None = None,
     ) -> bool:
-        """The follow-up phase of a two-phase human step: replace the wait payload of a still-waiting job.
-
-        The verdict submit picked an input_values member, so the same job keeps
-        waiting — now for the follow-up text (the new payload carries phase
-        = "input"). The status guard makes a concurrent submit / cancel lose
-        the race cleanly. Returns False when the job is no longer waiting.
-
-        The phase switch is one transaction carrying both execution facts:
-        answer (the submitted value plus the answer source, e.g.
-        {"value": "通过", "source": "user"}) appends the human_answered record
-        for the question just answered — the committed choice stays on record
-        even when the follow-up text phase is later cancelled — and
-        record_payload (the new question's phase / title / options / inputs)
-        appends the second human_requested record. The follow-up question is
-        its own record; it never overwrites the first one, and the answer
-        lands before the new question (chronological). Both records are
-        appended only when the job already has a human_requested record (a
-        wait that started before recording existed keeps its record-free
-        history; half a question pair is never written).
-        """
+        """Switch waiting human request."""
         if record_payload is None and answer is None:
             cursor = await self._conn.execute(
                 "UPDATE jobs SET waiting_request_json = ?"
@@ -3698,8 +3631,7 @@ class Store:
         timing_turn_id: str | None = None
         timing_changed = False
         conn = self._conn
-        # 与其他复合写一致：显式事务经 asyncio 串行（BEGIN/COMMIT 不嵌套），
-        # 事务期间 _in_explicit_txn 挡住隐式 commit
+
         async with self._txn_lock:
             self._in_explicit_txn = True
             try:
@@ -3792,12 +3724,7 @@ class Store:
         return flags
 
     async def delete_events_by_ids(self, event_ids: list[str]) -> int:
-        """按 event_id 列表删除事件行（写确认后的闭合 chunk 修剪），返回删除行数。
-
-        调用前提：这些事件已写入确认（ack 下发），baton 不会再重发同 id——
-        删除后重发插入会造成重复内容，见协议 §6 的确认应答。分批 IN 查询
-        规避 SQLite 变量数上限；event_id 有唯一索引，删除走索引。
-        """
+        """Delete events by ids."""
         if not event_ids:
             return 0
         total = 0
@@ -3826,13 +3753,7 @@ class Store:
         after_seq: int = 0,
         limit: int,
     ) -> list[dict[str, Any]]:
-        """Sequential paging of the raw events of a turn (seq > after_seq, ascending; §8.3 events endpoint).
-
-        原始原子记录的顺序翻页：排障与进行中 turn 的补洞重放用。终态 turn 的
-        记录装载走 snapshot 端点（turn_snapshot_rows），不在这条接口上叠过滤
-        参数（2026-11-04 用户反馈：终态记录应是独立接口，而不是在 events 上
-        打 exclude / fold 补丁）。
-        """
+        """List events."""
         sql = "SELECT * FROM events WHERE turn_id = ? AND seq > ? ORDER BY seq LIMIT ?"
         async with self._conn.execute(sql, (turn_id, after_seq, limit)) as cursor:
             rows = await cursor.fetchall()
@@ -3880,11 +3801,7 @@ class Store:
         return [_row_to_dict(row, cursor) for row in rows]
 
     async def turn_snapshot_rows(self, turn_id: str) -> list[dict[str, Any]]:
-        """终态快照的折叠事件流（snapshot 端点的数据源，2026-11-04 用户反馈）。
-
-        排除 message_chunk（正文以聚合消息为准，不参与快照）后全量折叠，不
-        翻页——快照是一次性的结构化返回，没有游标。折叠规则见 _fold_event_rows。
-        """
+        """Turn snapshot rows."""
         sql = "SELECT * FROM events WHERE turn_id = ? AND event != 'message_chunk' ORDER BY seq"
         async with self._conn.execute(sql, (turn_id,)) as cursor:
             rows = await cursor.fetchall()
@@ -3901,13 +3818,7 @@ class Store:
         step_id: str | None = None,
         ts: str | None = None,
     ) -> dict | None:
-        """podium 自生事件的写入（user_input / final_response 等 turn 级原子事件）。
-
-        存库的 payload 与 baton 事件同构（完整事件帧，REST 重放与实时帧
-        字节口径一致）；返回存好的事件帧供调用方原样广播（event_id 与库存
-        行同源，客户端按它去重），写失败返回 None——只意味着事件流缺一条
-        记录，调用方不因此中断主流程。
-        """
+        """Insert podium event."""
         event_id = new_ulid()
         ts = ts or now_ts()
         envelope = {
@@ -4978,8 +4889,6 @@ class Store:
         )
         await self._commit()
 
-    # ---- 扩展配置统一管理（schema v12 六张新表；api.md §17–§21）----
-
     async def insert_mcp_server(
         self,
         *,
@@ -5097,7 +5006,7 @@ class Store:
         return True
 
     async def delete_mcp_server(self, server_id: str) -> bool:
-        """Delete one MCP server row (the removal cleanup is computed by the next sync round from the ledger差集)."""
+        """Delete mcp server."""
         cursor = await self._conn.execute("DELETE FROM mcp_servers WHERE id = ?", (server_id,))
         await self._commit()
         return cursor.rowcount > 0
@@ -5214,7 +5123,7 @@ class Store:
         return cursor.rowcount > 0
 
     async def list_provision_ledger(self) -> list[dict[str, Any]]:
-        """The full ledger (the removal差集 computation input for the manifest)."""
+        """List provision ledger."""
         async with self._conn.execute(
             "SELECT provider, kind, name, last_synced_at FROM provision_ledger"
             " ORDER BY provider, kind, name"

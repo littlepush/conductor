@@ -1,7 +1,7 @@
-/* S3 外观页：皮肤卡（八套内置 + 自定义卡组）+ 功能虚线卡。
-   间距逐值取自设计稿 S3 定稿图（title→卡 8，S3 总览画板 Skin Cards
-   y=108 - 标题行底 100）；标题行规范见 Issue #124（标题下不设副标题
-   与注释文字，标题字体 mono→body）。 */
+
+
+
+
 
 .page {
   padding: 22px 28px;
@@ -16,24 +16,24 @@
   font-weight: 700;
   letter-spacing: 2px;
   color: var(--text-primary);
-  /* 定稿：标题行底 → 皮肤卡间隔 8（S3 总览画板 Skin Cards y=108 - 标题行底 100） */
+
   margin-bottom: 8px;
 }
 
 
-/* ---------- 皮肤卡（4 列，间隙 18，卡高含预览 132 + 头尾留白） ---------- */
+
 
 .cards {
   display: grid;
-  /* minmax(0, 1fr) 强制严格等分：裸 1fr = minmax(auto, 1fr)，轨道不会小于
-     内容最小宽——Terminal 卡的「✓ DEFAULT」徽章会把第一列撑宽，窄窗口下
-     四张卡明显不等分（2026-11-04 用户反馈）。窄宽下放行内内容换行消化。 */
+
+
+
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 18px;
   margin-bottom: 16px;
 }
 
-/* 卡内预览：设计稿实例高 132（组件图 PNG 因奇数取整是 133） */
+
 .previewInCard {
   height: 132px;
 }
@@ -89,7 +89,7 @@
   color: var(--text-primary);
 }
 
-/* "✓ DEFAULT" 小徽章（Terminal 是默认皮肤），紧跟名字 */
+
 .defaultBadge {
   display: inline-flex;
   align-items: center;
@@ -106,7 +106,7 @@
   color: var(--accent);
 }
 
-/* NEW CUSTOM 入口卡：虚线描边的按钮卡（自定义皮肤入口，musical Issue #123）。 */
+
 .customCard {
   composes: card;
   border: 1px dashed var(--border-strong);
@@ -138,7 +138,7 @@
   color: var(--text-dim);
 }
 
-/* 自定义皮肤卡 footer 的编辑铅笔：靠右、悬浮时才出现（点击不触发选中）。 */
+
 .editButton {
   margin-left: auto;
   opacity: 0;
@@ -149,12 +149,12 @@
   opacity: 1;
 }
 
-/* Import 卡的隐藏文件选择框（点击卡片代理打开，不占布局）。 */
+
 .importInput {
   display: none;
 }
 
-/* 导入识别失败的行内提示（卡片网格下方，body 11 错误色）。 */
+
 .importError {
   font-family: var(--font-body), var(--font);
   font-size: 11px;

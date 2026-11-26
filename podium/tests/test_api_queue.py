@@ -54,7 +54,7 @@ async def test_queue_list_order_fields_and_no_paging(podium_config) -> None:
     async with running_podium(fake_config(podium_config)) as pod:
         sid = await make_session(pod.store)
         await make_busy(pod, sid, "A")
-        for text in ("任务B", "任务C", "任务D"):
+        for text in ("taskB", "taskC", "taskD"):
             status, body = await post_turn(pod, sid, text)
             assert status == 202
             assert body["status"] == "queued"
@@ -63,7 +63,7 @@ async def test_queue_list_order_fields_and_no_paging(podium_config) -> None:
         assert status == 200
         assert body["total"] == 3
         items = body["items"]
-        assert [item["prompt"][0]["text"] for item in items] == ["任务B", "任务C", "任务D"]
+        assert [item["prompt"][0]["text"] for item in items] == ["taskB", "taskC", "taskD"]
         item = items[0]
         assert item["queue_id"].startswith("qu_")
         assert item["session_id"] == sid
@@ -72,7 +72,7 @@ async def test_queue_list_order_fields_and_no_paging(podium_config) -> None:
         assert item["thought_level"] is None
         assert item["model"] is None
         assert item["workdir"] == WORKDIR
-        assert item["prompt"] == [{"type": "text", "text": "任务B"}]
+        assert item["prompt"] == [{"type": "text", "text": "taskB"}]
         assert item["conductor_template"] is None
         assert item["preferred"] is False
         assert item["created_at"]
@@ -102,7 +102,7 @@ async def test_run_and_withdraw_http_branches(podium_config) -> None:
         assert (await http_json("DELETE", f"{base}/qu_missing"))[0] == 404
 
         # Idle: run -> 202 pending form, the queued task starts immediately
-        queue_id = await insert_queued(pod, sid, "空闲的X")
+        queue_id = await insert_queued(pod, sid, "empty harbor sand river gladeX")
         status, body = await http_json("POST", f"{base}/{queue_id}/run")
         assert status == 202
         assert body == {
@@ -118,8 +118,8 @@ async def test_run_and_withdraw_http_branches(podium_config) -> None:
 
         # Busy: run -> 202 preempting form; GET merges preferred
         ctx_a = await make_busy(pod, sid, "A")
-        await insert_queued(pod, sid, "任务X")
-        queue_y = await insert_queued(pod, sid, "任务Y")
+        await insert_queued(pod, sid, "taskX")
+        queue_y = await insert_queued(pod, sid, "taskY")
         status, body = await http_json("POST", f"{base}/{queue_y}/run")
         assert status == 202
         assert body == {
@@ -138,11 +138,11 @@ async def test_run_and_withdraw_http_branches(podium_config) -> None:
         await pod.turn_manager._finalize(ctx_a, status="cancelled")  # noqa: SLF001
         turn_x = await _head_turn(pod, sid)
         row = await wait_turn_terminal(pod.store, turn_x)
-        assert row["prompt_json"] == '[{"type": "text", "text": "任务X"}]'
+        assert row["prompt_json"] == '[{"type": "text", "text": "taskX"}]'
 
         # Other session: another session's queue_id cannot be operated on
         other = await make_session(pod.store)
-        other_queue = await insert_queued(pod, other, "别的会话的")
+        other_queue = await insert_queued(pod, other, "oak field teal grove session of")
         assert (await http_json("POST", f"{base}/{other_queue}/run"))[0] == 404
         assert (await http_json("DELETE", f"{base}/{other_queue}"))[0] == 404
 
@@ -154,7 +154,7 @@ async def _head_turn(pod, session_id: str) -> str:
     async def find():
         turns, _ = await pod.store.list_turns(session_id, 50, 0)
         for row in turns:
-            if row["prompt_json"] == '[{"type": "text", "text": "任务X"}]':
+            if row["prompt_json"] == '[{"type": "text", "text": "taskX"}]':
                 return row["turn_id"]
         return None
 
@@ -170,11 +170,11 @@ async def test_run_idle_publish_failure_returns_failed_form(podium_config, monke
     so the client can show the failure reason from the turn detail."""
     async with running_podium(fake_config(podium_config)) as pod:
         sid = await make_session(pod.store)
-        queue_id = await insert_queued(pod, sid, "会失败的B")
+        queue_id = await insert_queued(pod, sid, "grove sun sky wood failure ofB")
         qm = pod.turn_manager.queue_manager
 
         async def always_fail(item, *, turn_id):
-            raise RuntimeError("workdir 在排队期间被删除")
+            raise RuntimeError("workdir shore fir grove frost delete")
 
         monkeypatch.setattr(qm, "_publish_dequeued", always_fail)
         status, body = await http_json(
@@ -195,8 +195,8 @@ async def test_run_failure_frames_and_queue_continues(podium_config, monkeypatch
     async with running_podium(fake_config(podium_config)) as pod:
         sid = await make_session(pod.store)
         session_sub = subscribe(pod, sid)
-        queue_b = await insert_queued(pod, sid, "会失败的B")
-        await insert_queued(pod, sid, "任务C")
+        queue_b = await insert_queued(pod, sid, "grove sun sky wood failure ofB")
+        await insert_queued(pod, sid, "taskC")
         qm = pod.turn_manager.queue_manager
 
         orig = qm._publish_dequeued  # noqa: SLF001
@@ -205,7 +205,7 @@ async def test_run_failure_frames_and_queue_continues(podium_config, monkeypatch
         async def flaky(item, *, turn_id):
             calls["n"] += 1
             if calls["n"] == 1:
-                raise RuntimeError("workdir 在排队期间被删除")
+                raise RuntimeError("workdir shore fir grove frost delete")
             return await orig(item, turn_id=turn_id)
 
         monkeypatch.setattr(qm, "_publish_dequeued", flaky)
@@ -224,7 +224,7 @@ async def test_run_failure_frames_and_queue_continues(podium_config, monkeypatch
         from test_queue_manager import eventually
 
         async def find_c():
-            row = await find_turn_by_prompt(pod.store, sid, "任务C")
+            row = await find_turn_by_prompt(pod.store, sid, "taskC")
             return row["turn_id"] if row else None
 
         turn_c = await eventually(find_c)
@@ -263,8 +263,8 @@ async def test_session_detail_queued_count(podium_config) -> None:
         assert listing["items"]
         assert all("queued_count" not in item for item in listing["items"])
         ctx_a = await make_busy(pod, sid, "A")
-        await post_turn(pod, sid, "任务B")
-        await post_turn(pod, sid, "任务C")
+        await post_turn(pod, sid, "taskB")
+        await post_turn(pod, sid, "taskC")
         _, detail = await http_json("GET", f"{pod.base_url}/api/sessions/{sid}")
         assert detail["queued_count"] == 2
         await pod.turn_manager._finalize(ctx_a, status="cancelled")  # noqa: SLF001
@@ -295,7 +295,7 @@ async def test_ws_queue_frames_actions_order_and_scope(podium_config) -> None:
         drain_frames(session_sub)  # drop A's pending frame
 
         # enqueue (HTTP POST turns enqueues when busy)
-        status, body = await post_turn(pod, sid, "任务B")
+        status, body = await post_turn(pod, sid, "taskB")
         queue_id = body["queue_id"]
         # prefer (busy run -> preempt)
         status, run_body = await http_json(
@@ -303,7 +303,7 @@ async def test_ws_queue_frames_actions_order_and_scope(podium_config) -> None:
         )
         assert run_body["status"] == "preempting"
         # withdraw (enqueue another item, then withdraw it)
-        _, other = await post_turn(pod, sid, "任务C")
+        _, other = await post_turn(pod, sid, "taskC")
         assert (
             await http_json(
                 "DELETE", f"{pod.base_url}/api/sessions/{sid}/queue/{other['queue_id']}"
@@ -318,7 +318,7 @@ async def test_ws_queue_frames_actions_order_and_scope(podium_config) -> None:
         enqueue = frames[[f.get("action") for f in frames].index("enqueue")]
         assert enqueue["frame"] == "queue"
         assert enqueue["session_id"] == sid
-        assert enqueue["item"]["prompt"] == [{"type": "text", "text": "任务B"}]
+        assert enqueue["item"]["prompt"] == [{"type": "text", "text": "taskB"}]
         assert enqueue["queued_count"] == 1
         prefer = frames[[f.get("action") for f in frames].index("prefer")]
         assert prefer["queue_id"] == queue_id

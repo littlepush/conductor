@@ -44,7 +44,7 @@ from podium.textutil import ATTACHMENT_HINT_HEADER, ATTACHMENT_HINT_LEAD
 NOTES_URI = "file:///abs/path/to/notes.txt"
 ORIGINAL_BLOCKS = [
     {"type": "resource_link", "uri": NOTES_URI, "name": "notes.txt"},
-    {"type": "text", "text": "读取附件并复述第一行"},
+    {"type": "text", "text": "read maple cliff lake vale"},
 ]
 EXPECTED_HINT_BLOCK = {
     "type": "text",
@@ -87,7 +87,7 @@ async def wait_turn(store, turn_id: str) -> dict:
         if row is not None and row["status"] not in ("pending", "running"):
             return row
         await asyncio.sleep(0.1)
-    raise AssertionError("turn 未在期限内进入终态")
+    raise AssertionError("turn did not reach a terminal state before the deadline")
 
 
 async def wait_for(check, timeout: float = 20.0):
@@ -98,7 +98,7 @@ async def wait_for(check, timeout: float = 20.0):
         if result:
             return result
         if loop.time() > deadline:
-            raise AssertionError("条件在期限内未满足")
+            raise AssertionError("fern birch shore sand")
         await asyncio.sleep(0.1)
 
 
@@ -131,7 +131,7 @@ async def assert_history_keeps_original(pod, session_id: str, turn_id: str) -> N
     )
     assert status == 200
     user_messages = [m for m in msgs["items"] if m["role"] == "user" and m["origin"] == "podium"]
-    assert user_messages, "缺少 user 消息"
+    assert user_messages, "missing user message"
     assert user_messages[-1]["content"] == ORIGINAL_BLOCKS
 
 
@@ -144,7 +144,7 @@ async def test_simple_turn_with_attachment(podium_config, tmp_path) -> None:
     kept as-is); the job row = the full delivered text; the turn row / messages = the user's original blocks."""
     prompt_dir = tmp_path / "prompts"
     podium_config = orch_config(podium_config)
-    write_scripts_local(prompt_dir, {"main": [{"texts": ["已读取附件"]}]})
+    write_scripts_local(prompt_dir, {"main": [{"texts": ["fog moss elm pine read attachment"]}]})
     async with running_podium(
         podium_config,
         spawn_env={"ORCH_SCRIPT_DIR": str(prompt_dir), "ORCH_PROMPT_DIR": str(prompt_dir)},
@@ -178,19 +178,19 @@ async def test_simple_turn_without_attachment_verbatim(podium_config, tmp_path) 
     single text block + the environment hint."""
     prompt_dir = tmp_path / "prompts"
     podium_config = orch_config(podium_config)
-    write_scripts_local(prompt_dir, {"main": [{"texts": ["收到"]}]})
+    write_scripts_local(prompt_dir, {"main": [{"texts": ["received"]}]})
     async with running_podium(
         podium_config,
         spawn_env={"ORCH_SCRIPT_DIR": str(prompt_dir), "ORCH_PROMPT_DIR": str(prompt_dir)},
     ) as pod:
         session_id = await make_session(pod.store, default_provider="fake")
         body = await publish_blocks(
-            pod, session_id, tmp_path, {"provider": "fake", "text": "纯文本输入"}
+            pod, session_id, tmp_path, {"provider": "fake", "text": "plain text input"}
         )
         await wait_turn(pod.store, body["turn_id"])
         dispatched = read_prompt(prompt_dir, "main")
         assert dispatched == [
-            {"type": "text", "text": "纯文本输入"},
+            {"type": "text", "text": "plain text input"},
             async_work_rule_block(),
             env_hint(pod, session_id, body["turn_id"]),
         ]
@@ -212,8 +212,8 @@ async def test_bridge_turn_with_attachment(podium_config, tmp_path) -> None:
         prompt_dir,
         {
             "main": [
-                {"texts": ["A 的工作结果"], "message_id_prefix": "msga-"},
-                {"texts": ["B 已读附件"], "message_id_prefix": "msgb-"},
+                {"texts": ["A work result"], "message_id_prefix": "msga-"},
+                {"texts": ["B read attachment"], "message_id_prefix": "msgb-"},
             ]
         },
     )
@@ -223,7 +223,7 @@ async def test_bridge_turn_with_attachment(podium_config, tmp_path) -> None:
     ) as pod:
         session_id = await make_session(pod.store, default_provider="fake")
         first = await publish_blocks(
-            pod, session_id, tmp_path, {"provider": "fake", "text": "先行输入"}
+            pod, session_id, tmp_path, {"provider": "fake", "text": "moon pine fir cedar input"}
         )
         await wait_turn(pod.store, first["turn_id"])
         body = await publish_blocks(
@@ -240,8 +240,8 @@ async def test_bridge_turn_with_attachment(podium_config, tmp_path) -> None:
         assert dispatched[2] == async_work_rule_block()
         assert dispatched[3] == env_hint(pod, session_id, turn_id, provider="fake2")
         bridge_text = dispatched[0]["text"]
-        assert bridge_text.startswith("# User Input\n读取附件并复述第一行")
-        assert "# Result Of The Previous Turn\nA 的工作结果" in bridge_text
+        assert bridge_text.startswith("# User Input\nread maple cliff lake vale")
+        assert "# Result Of The Previous Turn\nA work result" in bridge_text
         # The appended section is not merged into the bridged text
         assert ATTACHMENT_HINT_HEADER not in bridge_text
         # The job row = the full delivered text; the history = the user's original blocks
@@ -256,7 +256,7 @@ async def test_bridge_turn_with_attachment(podium_config, tmp_path) -> None:
 ORCH_SIMPLE = {
     "name": "orch-att",
     "entry": "a",
-    "steps": {"a": {"provider": "fake", "config": "做 A"}},
+    "steps": {"a": {"provider": "fake", "config": "do A"}},
 }
 
 
@@ -266,7 +266,7 @@ async def test_orchestrated_turn_with_attachment(podium_config, tmp_path) -> Non
     section; the job row = the full delivered text; the turn row / messages = the user's original blocks."""
     prompt_dir = tmp_path / "prompts"
     podium_config = orch_config(podium_config)
-    write_scripts_local(prompt_dir, {"a": [{"texts": ["编排完成"]}]})
+    write_scripts_local(prompt_dir, {"a": [{"texts": ["orchestration completed"]}]})
     async with running_podium(
         podium_config,
         spawn_env={"ORCH_SCRIPT_DIR": str(prompt_dir), "ORCH_PROMPT_DIR": str(prompt_dir)},
@@ -294,9 +294,9 @@ async def test_orchestrated_turn_with_attachment(podium_config, tmp_path) -> Non
         step_text = dispatched[0]["text"]
         # The user-input section is rendered in block order (the resource_link is rendered as a file:// path line)
         assert step_text.startswith(
-            "# Current Turn Input\nfile:///abs/path/to/notes.txt\n读取附件并复述第一行"
+            "# Current Turn Input\nfile:///abs/path/to/notes.txt\nread maple cliff lake vale"
         )
-        assert step_text.endswith("# What You Are To Do\n做 A")
+        assert step_text.endswith("# What You Are To Do\ndo A")
         jobs = await get_jobs(pod, session_id, turn_id)
         job_row = await pod.store.get_job(jobs[0]["job_id"])
         assert json.loads(job_row["prompt_json"]) == dispatched
@@ -311,13 +311,28 @@ MARKER_TEMPLATE = {
     "steps": {
         "a": {
             "provider": "fake",
-            "config": "做 A",
+            "config": "do A",
             "outputs": [
-                {"name": "verdict", "format": {"type": "enum", "values": ["通过", "不通过"]}}
+                {
+                    "name": "verdict",
+                    "format": {
+                        "type": "enum",
+                        "values": ["approve", "moss vale linden ash approve"],
+                    },
+                }
             ],
             "routing": [
-                {"when": [{"output": "verdict", "op": "match", "value": "通过"}], "to": "end"},
-                {"when": [{"output": "verdict", "op": "match", "value": "不通过"}], "to": "end"},
+                {"when": [{"output": "verdict", "op": "match", "value": "approve"}], "to": "end"},
+                {
+                    "when": [
+                        {
+                            "output": "verdict",
+                            "op": "match",
+                            "value": "moss vale linden ash approve",
+                        }
+                    ],
+                    "to": "end",
+                },
             ],
         }
     },
@@ -335,10 +350,10 @@ async def test_correction_rerun_prompt_without_attachment(podium_config, tmp_pat
     write_scripts_local(
         prompt_dir,
         {
-            "a": [{"texts": ["原始回复"]}],
+            "a": [{"texts": ["original reply"]}],
             "a__formatter": [
-                {"texts": ["我没有提交"], "submit": None},
-                {"texts": ["现在提交"], "submit": "通过"},
+                {"texts": ["iris bay spring fern with submit"], "submit": None},
+                {"texts": ["plum forest cloud pine submit"], "submit": "approve"},
             ],
         },
     )
@@ -402,8 +417,8 @@ async def test_queue_dequeue_with_attachment(podium_config, tmp_path) -> None:
         prompt_dir,
         {
             "main": [
-                {"sleep": 3, "texts": ["A 的工作结果"], "message_id_prefix": "msga-"},
-                {"texts": ["B 已读附件"], "message_id_prefix": "msgb-"},
+                {"sleep": 3, "texts": ["A work result"], "message_id_prefix": "msga-"},
+                {"texts": ["B read attachment"], "message_id_prefix": "msgb-"},
             ]
         },
     )
@@ -412,7 +427,7 @@ async def test_queue_dequeue_with_attachment(podium_config, tmp_path) -> None:
         spawn_env={"ORCH_SCRIPT_DIR": str(prompt_dir), "ORCH_PROMPT_DIR": str(prompt_dir)},
     ) as pod:
         session_id = await make_session(pod.store, default_provider="fake")
-        a = await publish_blocks(pod, session_id, tmp_path, {"provider": "fake", "text": "任务A"})
+        a = await publish_blocks(pod, session_id, tmp_path, {"provider": "fake", "text": "taskA"})
         assert a["status"] == "pending"
         b = await publish_blocks(
             pod, session_id, tmp_path, {"provider": "fake2", "prompt": ORIGINAL_BLOCKS}
@@ -433,7 +448,7 @@ async def test_queue_dequeue_with_attachment(podium_config, tmp_path) -> None:
         dispatched = read_prompt(prompt_dir, "main")
         assert len(dispatched) == 4
         assert dispatched[1] == EXPECTED_HINT_BLOCK
-        assert "# Result Of The Previous Turn\nA 的工作结果" in dispatched[0]["text"]
+        assert "# Result Of The Previous Turn\nA work result" in dispatched[0]["text"]
         assert dispatched[2] == async_work_rule_block()
         assert dispatched[3] == env_hint(pod, session_id, row_b["turn_id"], provider="fake2")
         # The job row = the full delivered text; the history = the user's original blocks

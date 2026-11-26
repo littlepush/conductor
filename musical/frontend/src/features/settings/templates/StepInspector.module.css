@@ -1,6 +1,6 @@
-/* STEP INSPECTOR 内容区样式（Issue #122 改版：面板外壳收敛到 PanelShell，
-   字段行收敛到共享 Field；本文件只保留页签体、区块标题与控件几何类）。
-   设计依据：《Template 页面重设计方案（2026-11-07）》+ Issue #121 改版口径。 */
+
+
+
 
 .tabBody {
   display: flex;
@@ -8,8 +8,8 @@
   gap: 10px;
 }
 
-/* 区块标题（I/O 页签的 Inputs / Outputs 分组）：句子式；与上一字段合计 20px
-   （tabBody gap 10 + 此处 margin 10），与块内首个字段 10px；首个区块不多留。 */
+
+
 .sectionTitle {
   margin-top: 10px;
   font-family: var(--font-body);
@@ -37,8 +37,8 @@
   line-height: 1.5;
 }
 
-/* 控件统一：宽填满、高 34px。Segmented 原生总高即 34（段 30 + 容器内边距
-   2×2），Input / Select 的字段盒在这里对齐到同高。 */
+
+
 .box {
   width: 100%;
   height: var(--row-height);
@@ -54,8 +54,8 @@
   box-sizing: border-box;
 }
 
-/* 两段式补充输入的枚举值勾选 chips（Issue #219）：与 RuleEditor 的值域
-   chips 同一排布（flex wrap + gap 4），列表类内容不受字段行 34px 高约束。 */
+
+
 .valueChips {
   display: flex;
   flex-wrap: wrap;
@@ -85,20 +85,20 @@
   padding: 0 4px;
 }
 
-/* 控件列里的等分对（Min / Max 这类成对数字输入） */
+
 .pair {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 8px;
 }
 
-/* 底部 footer 里的删除按钮（PanelShell footer 内）：满宽居中 */
+
 .deleteStep {
   width: 100%;
   justify-content: center;
 }
 
-/* Outputs 条目卡片：通栏卡片内堆叠字段行。 */
+
 .outputEntry {
   display: flex;
   flex-direction: column;
@@ -108,9 +108,9 @@
   border-radius: 4px;
 }
 
-/* 条目头：输入框拉宽占满（Issue #121 第 6 条，实现修正见 #126），删除按钮贴右。
-   Input 组件的根节点是一层无类名包装 div（.field.box 在它的里面），真正的
-   flex 子项是这层 div——选择器必须命中它，打在 .box 上的子选择器永远落空。 */
+
+
+
 .entryHead {
   display: flex;
   align-items: center;
@@ -126,7 +126,7 @@
   flex: none;
 }
 
-/* 内置条目的卡片标题行：外框由 outputEntry 提供，Consume 与名称属于同一条目。 */
+
 .builtinEntry {
   display: flex;
   align-items: center;
@@ -148,15 +148,15 @@
   font-size: 10px;
 }
 
-/* Add output：公共 Button ghost 形态（与转移面板 Add condition 同款），通栏占满。
-   f15040b6 删 Routes 页签时误删了旧 .addRule 样式块导致按钮裸样式（Issue #121）。 */
+
+
 .addRule {
   width: 100%;
 }
 
-/* Providers 候选行卡片（多 provider 顺序切换）：结构与 outputs 条目卡片一致
-   （通栏、subtle 描边、内堆叠字段行）。头行 = grip（拖拽调优先级）+ 行号 +
-   default 标记 + 行删除。 */
+
+
+
 .providerRow {
   display: flex;
   flex-direction: column;
@@ -166,8 +166,8 @@
   border-radius: 4px;
 }
 
-/* 拖拽浮起态：key 必须与 TSX 的 styles.providerDragging 一致（CSS modules
-   按 .providerRow.providerDragging 导出 providerDragging 键）。 */
+
+
 .providerRow.providerDragging {
   opacity: 0.5;
 }
@@ -182,7 +182,7 @@
   color: var(--text-secondary);
 }
 
-/* grip 的命中区略放宽（同 ListEditor 的 grip 手感）；图标本体 11px */
+
 .providerGrip {
   display: inline-flex;
   align-items: center;
@@ -195,7 +195,7 @@
   cursor: grabbing;
 }
 
-/* 首行 = 缺省执行者：accent 字随皮肤（不新增颜色值） */
+
 .providerDefault {
   margin-left: auto;
   color: var(--accent);
@@ -203,7 +203,7 @@
   letter-spacing: 0.5px;
 }
 
-/* 行删除按钮贴行尾（与 providerDefault 同行的右侧终位） */
+
 .providerHead > button {
   flex: none;
   margin-left: auto;
@@ -213,15 +213,15 @@
   margin-left: 0;
 }
 
-/* ---------- Instruction 输入框浮动拇指（Issue #80，G4 同规格；WP4 将整体
-   替换为共享输入模块） ---------- */
+
+
 
 .instructionWrap {
   position: relative;
 }
 
-/* 拇指几何与 S2 输入区 inputThumb 一致：右缘内缩 2、宽 8（悬停 / 拖拽 10），
-   圆角 4，border-strong 60% 透明度，淡入淡出 0.2s */
+
+
 .instructionThumb {
   position: absolute;
   right: 2px;
@@ -255,9 +255,9 @@
   font-family: var(--font-body), var(--font);
   font-size: var(--fs-body);
   line-height: 1.5;
-  /* 高度由 InstructionInput 按内容自动设定（6 行起步，上限后内部滚动），
-     不再固定行数也不允许手拽（Issue #80）；字体排版对齐 S2 输入区正文
-     （Issue #121 决策 3 / 4：Instruction 与 message 输入框同款） */
+
+
+
   resize: none;
 }
 

@@ -54,7 +54,7 @@ in the same change. These tests are that sync-check:
   synced in the same change.
 - Each paraphrased rule is pinned VERBATIM on both sides — the rule-stating
   phrase in the templates.md table row and the matching phrase in the
-  skill's "Minimal template body" row (for example "不得以 `__` 开头" ↔
+  skill's "Minimal template body" row (for example "\u4e0d\u5f97\u4ee5 `__` \u5f00\u5934" ↔
   "Must not start with `__`"). Flipping a rule's meaning while keeping the
   field names breaks the fragment on the changed side, and a skill still
   teaching the old wording fails its own fragment once this test moves.
@@ -255,7 +255,7 @@ def _object_keys(snippet: str) -> frozenset[str] | None:
             if m:
                 keys.append(m[1])
                 i += m.end()
-                # Swallow an unquoted value after a colon (e.g. name: enum 条目名).
+
                 if i < n and snippet[i] == ":":
                     expect_value = True
                     i += 1
@@ -437,7 +437,7 @@ _FIELD_SECTIONS: list[tuple[str, str, list[str]]] = [
     ),
     (
         "4.2 append-turn busy and idle responses",
-        "### 4.2 追加",
+        "### 4.2 \u8ffd\u52a0",
         ["queue_id", "queued", "text"],
     ),
     (
@@ -537,7 +537,7 @@ _OBJECT_CASES: list[
     ),
     (
         "append-turn idle 202 response",
-        "### 4.2 追加",
+        "### 4.2 \u8ffd\u52a0",
         "## Append input",
         [frozenset({"turn_id", "status"})],
         '"status":"pending"',
@@ -545,7 +545,7 @@ _OBJECT_CASES: list[
     ),
     (
         "append-turn busy 202 response",
-        "### 4.2 追加",
+        "### 4.2 \u8ffd\u52a0",
         "## Append input",
         [frozenset({"status", "queue_id"})],
         '"status":"queued"',
@@ -628,7 +628,7 @@ _OBJECT_CASES: list[
 # SKILL endpoint path → the api.md section that owns the endpoint.
 _ENDPOINT_OWNERS: dict[str, str] = {
     "/api/sessions": "### 4.1",
-    "/api/sessions/{}/turns": "### 4.2 追加",
+    "/api/sessions/{}/turns": "### 4.2 \u8ffd\u52a0",
     "/api/sessions/{}/turns/{}": "## 5.",
     "/api/sessions/{}/messages": "## 5.",
     "/api/sessions/{}/turns/{}/messages": "## 5.",
@@ -982,7 +982,7 @@ _TEMPLATE_PROTOCOL_CASES = [
 # owning section) and the matching phrase in the skill's "Minimal template
 # body" section. Field names and token co-occurrence do not satisfy these
 # checks — flipping a rule's meaning while keeping the field names (for
-# example 不得以 → 可以以) breaks the fragment on the changed side, and a
+
 # skill still teaching the old wording fails its own fragment once this
 # table moves, so a rule change cannot land without syncing the other side
 # and this test in the same change. Fragments compare whitespace-
@@ -991,43 +991,43 @@ _TEMPLATE_RULE_CASES: list[tuple[str, str, str, str]] = [
     (
         "reserved name prefix",
         "### 2.1",
-        "不得以 `__` 开头",
+        "\u4e0d\u5f97\u4ee5 `__` \u5f00\u5934",
         "Must not start with `__`",
     ),
     (
         "entry names a declared step",
         "### 2.1",
-        "必须是 `steps` 中已声明的步骤",
+        "\u5fc5\u987b\u662f `steps` \u4e2d\u5df2\u58f0\u660e\u7684\u6b65\u9aa4",
         "must be a key of `steps`",
     ),
     (
         "final_response takes an artifact",
         "### 2.1",
-        '只允许 `{"artifact": "<key>"}` 形态',
+        '\u53ea\u5141\u8bb8 `{"artifact": "<key>"}` \u5f62\u6001',
         '`{"artifact": "<key>"}` to pick the final reply from an artifact',
     ),
     (
         "providers exclude the single-candidate overrides",
         "### 2.2",
-        "声明了 `providers` 列表的步骤不得再声明本字段与 `agent` / `thought_level` / `model`",
+        "\u58f0\u660e\u4e86 `providers` \u5217\u8868\u7684\u6b65\u9aa4\u4e0d\u5f97\u518d\u58f0\u660e\u672c\u5b57\u6bb5\u4e0e `agent` / `thought_level` / `model`",
         "Mutually exclusive with `provider`, `agent`, `model`, and `thought_level`",
     ),
     (
         "config is required and non-empty",
         "### 2.2",
-        "必填且非空（纯空白视为空）",
+        "\u5fc5\u586b\u4e14\u975e\u7a7a（\u7eaf\u7a7a\u767d\u89c6\u4e3a\u7a7a）",
         "The step instruction. Required and non-empty",
     ),
     (
         "a step without routing is a final step",
         "### 2.2",
-        "无路由表 = 终态步骤",
+        "\u65e0\u8def\u7531\u8868 = \u7ec8\u6001\u6b65\u9aa4",
         "A step without routing is a final step",
     ),
     (
         '"end" finishes the run and is reserved',
         "### 4.1",
-        '`"end"`（成功收尾，turn completed）',
+        '`"end"`（\u6210\u529f\u6536\u5c3e，turn completed）',
         '`"end"` is a reserved target, not a step id',
     ),
 ]
@@ -1298,8 +1298,8 @@ def test_template_skill_rule_statement_stays_in_sync(
 
     The templates.md side needs the rule-stating phrase inside the owning
     section; the skill side needs the matching phrase inside "## Minimal
-    template body". The fragments carry the meaning-bearing words (不得以 /
-    只允许 / 必填且非空 / Mutually exclusive with ...), so flipping a rule
+    template body". The fragments carry the meaning-bearing words (\u4e0d\u5f97\u4ee5 /
+    \u53ea\u5141\u8bb8 / \u5fc5\u586b\u4e14\u975e\u7a7a / Mutually exclusive with ...), so flipping a rule
     while keeping the field names fails the changed side, and a skill still
     teaching the old wording fails its own fragment once this test's table
     moves. Fragments compare whitespace-insensitively.
@@ -1328,16 +1328,16 @@ def test_documented_maintenance_rule_stays_in_place() -> None:
     elsewhere.
     """
     api_fragment = _squash(
-        "接口形态变化时先更新本手册与 `docs/templates.md`，再在同一变更内同步核对"
-        "两份静态 SKILL 与文档检查测试（`podium/tests/test_documented_api_skill.py`）"
+        "\u63a5\u53e3\u5f62\u6001\u53d8\u5316\u65f6\u5148\u66f4\u65b0\u672c\u624b\u518c\u4e0e `docs/templates.md`，\u518d\u5728\u540c\u4e00\u53d8\u66f4\u5185\u540c\u6b65\u6838\u5bf9"
+        "\u4e24\u4efd\u9759\u6001 SKILL \u4e0e\u6587\u6863\u68c0\u67e5\u6d4b\u8bd5（`podium/tests/test_documented_api_skill.py`）"
     )
     assert api_fragment in _squash(_api_section("## 11.")), (
         "api.md §11 no longer states the maintenance rule in the pinned wording; "
         "restore or reword it together with this test's pinned fragment"
     )
     templates_fragment = _squash(
-        "本规范或模板 HTTP 接口变化时，先更新 api.md §11 与本规范，再在同一变更内"
-        "同步核对两份静态 SKILL 与文档检查测试 `podium/tests/test_documented_api_skill.py`"
+        "\u672c\u89c4\u8303\u6216\u6a21\u677f HTTP \u63a5\u53e3\u53d8\u5316\u65f6，\u5148\u66f4\u65b0 api.md §11 \u4e0e\u672c\u89c4\u8303，\u518d\u5728\u540c\u4e00\u53d8\u66f4\u5185"
+        "\u540c\u6b65\u6838\u5bf9\u4e24\u4efd\u9759\u6001 SKILL \u4e0e\u6587\u6863\u68c0\u67e5\u6d4b\u8bd5 `podium/tests/test_documented_api_skill.py`"
     )
     assert templates_fragment in _squash(_TEMPLATES_MD), (
         "templates.md no longer states the maintenance rule in the pinned wording; "
@@ -1363,7 +1363,7 @@ def test_template_skill_save_shapes_match_api_contract() -> None:
         "the create table must send original: null"
     )
     assert "201" in create
-    assert "`original_name` 与 `original` 都为 null" in api, (
+    assert "`original_name` \u4e0e `original` \u90fd\u4e3a null" in api, (
         "api.md §11.1 must keep stating the null-originals create contract"
     )
     # Update: original_name is the read name; original is the verbatim {"body", "canvas"}
@@ -1376,9 +1376,10 @@ def test_template_skill_save_shapes_match_api_contract() -> None:
     )
     assert "200" in update
     assert "201 / 200" in api, "api.md §11.1 must keep stating the 201/200 save statuses"
-    assert "更新和改名时必须发送编辑器打开时" in api, (
-        "api.md §11.1 must keep requiring the full content opened by the editor"
-    )
+    assert (
+        "\u66f4\u65b0\u548c\u6539\u540d\u65f6\u5fc5\u987b\u53d1\u9001\u7f16\u8f91\u5668\u6253\u5f00\u65f6"
+        in api
+    ), "api.md §11.1 must keep requiring the full content opened by the editor"
     snapshot_objects = [
         snippet
         for snippet in _code_objects(update)

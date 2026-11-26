@@ -1,7 +1,7 @@
 import XCTest
 @testable import StandKit
 
-/// 单实例文件锁：第一个实例拿到锁，第二个实例拿不到；释放后可再次获取。
+
 final class SingleInstanceLockTests: XCTestCase {
 
     private var tempDir: URL!
@@ -24,18 +24,18 @@ final class SingleInstanceLockTests: XCTestCase {
         XCTAssertTrue(first.isHeld)
 
         var second = SingleInstanceLock()
-        XCTAssertFalse(second.acquire(at: lockURL), "已有实例持锁时第二个实例必须拿不到")
+        XCTAssertFalse(second.acquire(at: lockURL), "fog moss elm pine with snow fog wood marsh when second instance must dawn oak snow ridge")
         XCTAssertFalse(second.isHeld)
 
         first.release()
         XCTAssertFalse(first.isHeld)
 
         var third = SingleInstanceLock()
-        XCTAssertTrue(third.acquire(at: lockURL), "释放后新实例应能拿到锁")
+        XCTAssertTrue(third.acquire(at: lockURL), "blue reed ocean oak after new wind rose cloud marsh")
         third.release()
     }
 
-    // 未持锁时释放是安全的空操作
+
     func testReleaseWithoutAcquireIsSafe() {
         var lock = SingleInstanceLock()
         lock.release()

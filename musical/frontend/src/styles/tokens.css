@@ -1,13 +1,13 @@
-/* 设计变量层：取值全部来自 designs/web/design-tokens.md，
-   颜色、字体、圆角、间距不允许凭感觉取新值。
-   皮肤切换方式：给 <html> 加 data-skin="terminal|phantom|paper" 属性。 */
 
-/* ---------- 皮肤：随皮肤变化的 16 个颜色变量 ---------- */
 
-/* 皮肤切换方式：给 <html> 加 data-skin="terminal|phantom|paper" 属性。
-   每个皮肤的选择器同时挂 .skin-def[data-skin=...] 形式：S3 外观页的
-   Skin Preview 组件要在同屏渲染三种皮肤，把 skin-def + data-skin 套在
-   局部容器上即可让该子树取到对应皮肤的变量（值只在这一处定义）。 */
+
+
+
+
+
+
+
+
 
 :root[data-skin="terminal"],
 .skin-def[data-skin="terminal"] {
@@ -69,10 +69,10 @@
   --info: #2266cc;
 }
 
-/* ---- 以下五套为 2026-11-11 新增内置皮肤（design-tokens.md §一.1；色表取值 ---- */
-/* ---- 以该文件为准，参考 VSCode 生态经典配色的意象重新定值，非逐字节照抄）。 ---- */
 
-/* ember：参考 Monokai——暖炭底、荧光黄主强调、品红与黄绿辅助 */
+
+
+
 :root[data-skin="ember"],
 .skin-def[data-skin="ember"] {
   --bg-base: #1d1e18;
@@ -93,7 +93,7 @@
   --info: #66d9ef;
 }
 
-/* orchid：参考 Dracula——深紫夜底、紫罗兰主强调、绿与青辅助 */
+
 :root[data-skin="orchid"],
 .skin-def[data-skin="orchid"] {
   --bg-base: #191a24;
@@ -114,7 +114,7 @@
   --info: #8be9fd;
 }
 
-/* glacier：参考 Nord——冷蓝灰底、冰青主强调、雾蓝辅助 */
+
 :root[data-skin="glacier"],
 .skin-def[data-skin="glacier"] {
   --bg-base: #262b35;
@@ -135,7 +135,7 @@
   --info: #81a1c1;
 }
 
-/* dusk：参考 Tokyo Night——深夜蓝底、晴蓝主强调、青与暖黄辅助 */
+
 :root[data-skin="dusk"],
 .skin-def[data-skin="dusk"] {
   --bg-base: #14141d;
@@ -156,7 +156,7 @@
   --info: #7dcfff;
 }
 
-/* slate：参考 One Dark Pro——中性石板底、晴空蓝主强调、紫与橄榄绿辅助 */
+
 :root[data-skin="slate"],
 .skin-def[data-skin="slate"] {
   --bg-base: #21252b;
@@ -177,19 +177,19 @@
   --info: #c678dd;
 }
 
-/* ---------- 不随皮肤的固定项 ---------- */
+
 
 :root {
-  /* 固定遮罩：弹窗（modal）用 scrim，抽屉（drawer）背板用 scrim-soft */
+
   --scrim: #00000099;
   --scrim-soft: #00000066;
 
-  /* 半透明玻璃效果 */
+
   --glass-fill: #ffffff12;
   --glass-fill-hover: #ffffff1e;
   --glass-stroke: #ffffff2e;
 
-  /* 服务器分组颜色 */
+
   --svc-codebase: #a78bfa;
   --svc-registry: #22d3ee;
   --svc-devbox: #34d399;
@@ -197,7 +197,7 @@
   --svc-ce: #60a5fa;
   --svc-iam: #f472b6;
 
-  /* 圆角（radius-card 用于页面卡，radius-ctl 用于控件，radius-pill 为全圆角胶囊） */
+
   --radius-card: 16px;
   --radius-ctl: 10px;
   --radius-pill: 99px;
@@ -205,7 +205,7 @@
   --radius-panel: 4px;
   --radius-page: 8px;
   --radius-chip: 14px;
-  /* 间距 */
+
   --space-6: 6px;
   --space-xs: 8px;
   --space-10: 10px;
@@ -218,9 +218,9 @@
   --space-44: 44px;
 }
 
-/* ---------- 布局尺寸 ----------
-   行高 / 控件内边距 / 正文字号为固定取值（原 STANDARD 密度档，2026-11-11
-   起密度设置整体移除——musical Issue #123：取值无用户可感知差异，固定一项）。 */
+
+
+
 
 :root {
   --row-height: 36px;
@@ -228,9 +228,9 @@
   --fs-body: 13px;
 }
 
-/* ---------- 字体 ----------
-   字体文件随包内置（fonts.css 引入 @fontsource），离线可用。
-   回退栈保证字体加载完成前界面不破相。 */
+
+
+
 
 :root {
   --font-display: "JetBrains Mono", ui-monospace, "SF Mono", SFMono-Regular, Menlo,

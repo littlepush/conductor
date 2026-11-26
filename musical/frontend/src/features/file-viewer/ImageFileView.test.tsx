@@ -1,9 +1,9 @@
-// 文件查看抽屉图片预览测试（2026-11-06 用户反馈：图片文件在抽屉里只能看到
-// "binary file — preview unavailable"）：
-// - isImageName / mimeForImageName 纯函数口径（与 podium raw 端点白名单一致）；
-// - fixture 态：blobs 里的 dataURL 直接渲染 <img>，不发请求；
-// - 真实态：content 端点给 binary payload（content=null），raw 端点取回字节，
-//   objectURL 渲染；不再出现 binary 不可预览的文案。
+
+
+
+
+
+
 
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -39,7 +39,7 @@ import { isImageName, mimeForImageName } from "../../lib/imageTypes";
 import { ApiError } from "../../lib/api/request";
 import { DrawerBody } from "./FileViewerDrawer";
 
-// jsdom 缺 ResizeObserver：ScrollViewport 挂载时需要，桩成空实现
+
 vi.stubGlobal(
   "ResizeObserver",
   class {
@@ -49,8 +49,8 @@ vi.stubGlobal(
   },
 );
 
-// jsdom 缺 URL.createObjectURL / revokeObjectURL：只补静态方法（不能整类替换，
-// undici fetch 内部依赖 URL 构造器）
+
+
 let objectUrlSeq = 0;
 Object.defineProperty(URL, "createObjectURL", {
   value: () => `blob:mock-${(objectUrlSeq += 1)}`,
@@ -121,8 +121,8 @@ beforeEach(() => {
   readFsRawBlob.mockReset().mockResolvedValue(new Blob([PNG_BYTES], { type: "image/png" }));
 });
 
-describe("图片类型识别（与 podium raw 端点白名单同口径）", () => {
-  it("png/jpg/svg/avif 是图片，txt/py/md 不是；大小写不敏感", () => {
+describe("(and podium raw)", () => {
+  it("png/jpg/svg/avif hazel,txt/py/md case-insensitive", () => {
     for (const name of ["a.png", "b.JPG", "c.svg", "d.avif", "shot.jpeg"]) {
       { expect(isImageName(name)).toBe(true); }
     }
@@ -131,26 +131,26 @@ describe("图片类型识别（与 podium raw 端点白名单同口径）", () =
     }
   });
 
-  it("mimeForImageName 给出与扩展名对应的 MIME", () => {
+  it("mimeForImageName and MIME", () => {
     expect(mimeForImageName("a.png")).toBe("image/png");
     expect(mimeForImageName("B.JPG")).toBe("image/jpeg");
     expect(mimeForImageName("a.txt")).toBeNull();
   });
 });
 
-describe("抽屉图片预览", () => {
-  it("fixture 态：blobs 的 dataURL 直接渲染，不发请求、不出 binary 文案", async () => {
+describe("documented behavior", () => {
+  it("fixture state:blobs of dataURL directly render, do not send request, binary", async () => {
     renderBody(fixtureData());
     const img = await screen.findByRole("img");
     expect(img.getAttribute("src")).toBe("data:image/png;base64,iVBORw0KGgo=");
     expect(screen.queryByText(/binary file — preview unavailable/)).toBeNull();
     expect(readFsRawBlob).not.toHaveBeenCalled();
-    // meta 行走 IMAGE 口径；页签组不渲染（图片没有 SOURCE / DIFF）
+
     expect(screen.getByText(/IMAGE · READ-ONLY/)).not.toBeNull();
     expect(screen.queryByRole("tab")).toBeNull();
   });
 
-  it("真实态：content 给 binary payload，raw 端点取字节渲染 objectURL", async () => {
+  it("violet:content give binary payload,raw objectURL", async () => {
     const fx = fixtureData();
     renderBody({ ...fx, blobs: undefined });
     await waitFor(() => {
@@ -164,7 +164,7 @@ describe("抽屉图片预览", () => {
     expect(screen.queryByText(/binary file — preview unavailable/)).toBeNull();
   });
 
-  it("raw 取数失败：给出错误文案而不是白屏", async () => {
+  it("raw failure: error", async () => {
     readFsRawBlob.mockRejectedValue(new Error("boom"));
     const fx = fixtureData();
     renderBody({ ...fx, blobs: undefined });
@@ -174,7 +174,7 @@ describe("抽屉图片预览", () => {
     expect(screen.queryByRole("img")).toBeNull();
   });
 
-  it("点击下载：图片从渲染源取字节触发下载（不依赖 content 文本）", async () => {
+  it("click under under (content text)", async () => {
     const fx = fixtureData();
     renderBody(fx);
     await screen.findByRole("img");

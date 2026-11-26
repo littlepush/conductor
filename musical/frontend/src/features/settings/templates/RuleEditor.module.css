@@ -1,6 +1,6 @@
-/* 规则编辑表单（Issue #97 起唯一形态 = 面板形态）：由 TransitionPanel 挂载，静态流式布局
-   铺满所在面板容器，可见性由画布连线选中状态驱动（点线 = 改规则）。
-   字段行用共享 Field；表单文字走 body 字体（Issue #121 决策 2）。 */
+
+
+
 
 .editor {
   display: flex;
@@ -8,7 +8,7 @@
   gap: 10px;
 }
 
-/* 控件统一 34px 高（Segmented 原生即 34） */
+
 .box {
   width: 100%;
   height: var(--row-height);
@@ -54,10 +54,10 @@
   min-width: 0;
 }
 
-/* 操作符下拉取最短固定宽度：折叠态只显示一个符号（Issue #157），宽度只够
-   放下「符号 + 下拉箭头 + 字段盒内边距」即可（48px）；此前沿用文字操作符
-   时期（如 ∩ contains_any）的 108px，把条目名与值挤成省略号（Issue #175）。
-   条目选择器与取值控件（conditionField）flex 等分剩余宽度。 */
+
+
+
+
 .conditionOp {
   width: 48px;
   flex: none;
@@ -77,14 +77,14 @@
   color: var(--err);
 }
 
-/* 值域明确的条件操作数（status 终态 / marker pattern）：枚举 chips 多选 */
+
 .valueChips {
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
 }
 
-/* match 单值条件的枚举下拉 */
+
 .valueSelect {
   width: 100%;
 }
@@ -98,7 +98,7 @@
   align-self: flex-start;
 }
 
-/* To 已选目标 chips（× 移除，Issue #121 第 13 条） */
+
 .targets {
   display: flex;
   flex-wrap: wrap;
@@ -109,7 +109,7 @@
   display: none;
 }
 
-/* ---- 分支总表改版（#143）：段落行 = if / else if / else（一段一根线） ---- */
+
 
 .branchRow {
   display: flex;
@@ -125,7 +125,7 @@
   border-color: var(--border-strong, var(--border-subtle));
 }
 
-/* 选中段落（画布选中线联动 / 面板点击反选）：accent 描边 */
+
 .branchRowSelected,
 .branchRow[data-selected] {
   border-color: var(--accent);
@@ -138,7 +138,7 @@
   gap: 6px;
 }
 
-/* 段落序标：if / else if / else（界面文字用 body，#166——mono 只留给数据值） */
+
 .branchStage {
   font-family: var(--font-body);
   font-size: 10px;
@@ -146,7 +146,7 @@
   text-transform: lowercase;
 }
 
-/* continue 次要标记（命中后继续评估后续段落） */
+
 .branchContinue {
   margin-left: auto;
   font-family: var(--font-body);

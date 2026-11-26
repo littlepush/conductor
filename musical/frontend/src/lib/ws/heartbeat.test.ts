@@ -1,10 +1,10 @@
-// WsHeartbeat 单元测试：定期发 ping、无应答判死、任意回帧判活、stop / 重复 start。
+
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { PING_INTERVAL_MS, WsHeartbeat } from "./heartbeat";
 
-describe("WsHeartbeat", () => {
+describe("documented behavior", () => {
   beforeEach(() => {
     vi.useFakeTimers();
   });
@@ -13,7 +13,7 @@ describe("WsHeartbeat", () => {
     vi.useRealTimers();
   });
 
-  it("定期发 ping；每次回帧后继续下一轮（持续保活）", () => {
+  it("send periodically ping; after continue under ()", () => {
     const sendPing = vi.fn();
     const onDead = vi.fn();
     const heartbeat = new WsHeartbeat();
@@ -27,14 +27,14 @@ describe("WsHeartbeat", () => {
     heartbeat.stop();
   });
 
-  it("ping 后无任何回帧：下一轮 tick 判死并停表", () => {
+  it("ping after without under tick", () => {
     const sendPing = vi.fn();
     const onDead = vi.fn();
     const heartbeat = new WsHeartbeat();
     heartbeat.start(sendPing, onDead);
     vi.advanceTimersByTime(PING_INTERVAL_MS);
     expect(sendPing).toHaveBeenCalledTimes(1);
-    // 上一轮 ping 无应答 → 判死，此后不再发 ping、不再回调
+
     vi.advanceTimersByTime(PING_INTERVAL_MS);
     expect(onDead).toHaveBeenCalledOnce();
     vi.advanceTimersByTime(PING_INTERVAL_MS * 3);
@@ -42,7 +42,7 @@ describe("WsHeartbeat", () => {
     expect(onDead).toHaveBeenCalledOnce();
   });
 
-  it("noteActivity 清掉待确认标记：持续有回帧不误杀", () => {
+  it("noteActivity confirm mark: continue with", () => {
     const sendPing = vi.fn();
     const onDead = vi.fn();
     const heartbeat = new WsHeartbeat();
@@ -56,7 +56,7 @@ describe("WsHeartbeat", () => {
     heartbeat.stop();
   });
 
-  it("stop 后不再发 ping；重复 start 先清旧定时器不叠加", () => {
+  it("stop after ping; duplicate start old when", () => {
     const sendPing = vi.fn();
     const heartbeat = new WsHeartbeat();
     heartbeat.start(sendPing, () => {});

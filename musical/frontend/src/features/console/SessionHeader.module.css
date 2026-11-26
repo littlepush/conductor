@@ -1,15 +1,15 @@
 
-/* S2 会话头（高 48，bg-base + 下边线；几何证据来自 S2 定稿图 U10 重导出像素扫描）：
-   三栏头线对齐——侧栏头 / 会话头 / 面板页签行同高 48，分隔线同一水平面；
-   左右内边距 20（定稿图会话头 padding [0,20]）。
-   内容：标题 + 服务器 tag + workdir chip（点击复制）+ 模板 chip（→ S3.3）+
-   右侧状态文 + ⋯ 菜单。 */
+
+
+
+
+
 
 .header {
   flex: none;
   display: flex;
   align-items: center;
-  /* chip 链间距 10（S2.4 PNG 扫描：chip 盒间 ~19 物理 px = 9.5 逻辑） */
+
   gap: 10px;
   height: 48px;
   padding: 0 20px;
@@ -33,8 +33,8 @@
   font-weight: 600;
 }
 
-/* 服务器 tag：图标 + 名（只读标识，navigation.md）。
-   盒 60.5 宽（S2.4 PNG 扫描：439.5..500 逻辑 px，含 icon+local+padding-x 6） */
+
+
 .serverTag {
   flex: none;
   display: inline-flex;
@@ -50,12 +50,12 @@
   color: var(--text-secondary);
 }
 
-/* workdir chip：点击复制路径（复制交互 = 点击 chip 本身，设计稿无独立图标） */
+
 .workdirChip {
   flex: none;
   display: inline-flex;
   align-items: center;
-  /* 走查批 G2：chip 只留 Folder 图标（完整路径走 tooltip），宽随图标收窄 */
+
   width: 24px;
   justify-content: center;
   height: 24px;
@@ -74,8 +74,8 @@
   color: var(--text-primary);
 }
 
-/* 模板 chip：accent 描边（草稿已选模板时的焦点态，S2.4）。
-   chip 链几何（S2.4 PNG 扫描）：local 439.5..500 → workdir 509.5..671 → template 681..809.5 */
+
+
 .templateChip {
   flex: none;
   display: inline-flex;
@@ -171,9 +171,9 @@
   color: var(--err);
 }
 
-/* 等待人工前缀圆环（2026-11-07 定稿）：与侧栏 wait 圆点同款缩小版（外径 6、
-   边框 1.5、透明底），同参数呼吸动画；文字本身不变色不闪动（文字闪动影响阅读）。
-   系统开启减少动态效果时动画停止、保留圆环。 */
+
+
+
 .statusWaitDot {
   display: inline-block;
   box-sizing: border-box;
@@ -196,7 +196,7 @@
   .statusWaitDot { animation: none; }
 }
 
-/* ⋯ 菜单壳（浮层；四动作 U6 落地，本期禁用态按设计稿呈现） */
+
 .menuTrigger {
   position: relative;
   display: inline-flex;

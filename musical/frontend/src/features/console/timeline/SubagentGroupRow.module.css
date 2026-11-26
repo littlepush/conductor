@@ -1,10 +1,10 @@
-/* 子代理分组行（C/Subagent Group Row 定稿）：默认收起；名字 accent 700、
-   概要与计数 dim；组内条目缩进一层。颜色取 tokens.css 变量。
-   改版（面板 + 左缘线）：整组收进 bg-inset 圆角面板与主时间线做底色分层——
-   凹槽比页面底深一档，组内 bg-panel 工具卡自然浮起一级（面板若用 bg-panel
-   会与组内卡同色糊掉，故取凹槽色）；左缘 2px 竖线做归属 indicator，
-   进行中 accent（running=accent 状态语义）、完成后降 border-strong，
-   避免常驻 accent 与 turn 选中态（accent-soft 底 + accent 左缘线）打架。 */
+
+
+
+
+
+
+
 
 .group {
   margin: 6px 0;
@@ -13,7 +13,7 @@
   box-shadow: inset 2px 0 0 var(--border-strong);
 }
 
-/* 进行中：左缘线换 accent，与状态点同语义 */
+
 .running {
   box-shadow: inset 2px 0 0 var(--accent);
 }
@@ -66,7 +66,7 @@
 }
 
 .body {
-  /* 面板本身已提供包含感，组内缩进从 16px 收到 12px；
-     行组件与主时间线同款（bg-panel 卡在凹槽底上自然分层） */
+
+
   padding: 2px 10px 8px 12px;
 }

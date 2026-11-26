@@ -1,6 +1,6 @@
 
-/* S2 会话页 / 空白草稿页：会话头 + 内容区（时间线本体 U6；空白页 = S2.4 空态）
-   + 输入区。内容列（消息 / 空态）max 800 在中列内水平居中（design-spec §二）。 */
+
+
 
 .page {
   display: flex;
@@ -16,17 +16,17 @@
   background: var(--bg-base);
 }
 
-/* 内容列：800 居中（折叠侧栏 / 面板只扩留白，内容列宽度不变） */
+
 .contentCol {
   max-width: 800px;
   margin: 0 auto;
   padding: 0 16px;
 }
 
-/* 单个实例（草稿页 / 会话页共用）：外层 .page 的 flex 列里各占一份，
-   当前实例显示、隐藏实例 display:none 但保持挂载——滚动位置 / 展开态 /
-   选中态全保留（实测 Chromium 对 display:none 的滚动容器保留 scrollTop，
-   切回不丢滚动位置） */
+
+
+
+
 .instance {
   flex: 1;
   min-height: 0;
@@ -54,7 +54,7 @@
   pointer-events: auto;
 }
 
-/* 路由级错误（server 参数不存在 / 服务器离线）：内容区顶部提示条 */
+
 .routeNotice {
   padding: 14px 16px;
   font-family: var(--font-mono);

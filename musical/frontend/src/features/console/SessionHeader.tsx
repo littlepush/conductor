@@ -17,33 +17,33 @@ import { stepProgress, buildTranscript, type TurnTimeline } from "./timeline/mod
 import { useTimelineStore, timelineNow } from "./timeline/store";
 import styles from "./SessionHeader.module.css";
 
-// S2 会话头（navigation.md「S2 会话头」，走查批 G2 改版）：
-// - workdir chip：只保留 Folder 图标（完整路径走原生 tooltip），点击 = 打开文件
-//   查看抽屉（根目录即会话 workdir）；「复制路径」挪入 ⋯ 菜单（Copy workdir）；
-// - server tag：只读标识；template chip → S3.3；
-// - 右侧状态文：session_id 短格式（前缀 + 8 位，如 cs_01J9X4KM）+ 在途 turn 实时
-//   状态（时间线 store 的最新 turn）：waiting_human / RUNNING（elapsed 走动）/
-//   COMPLETED · duration / FAILED + 编排 turn 追加 " · STEP n/m"（steps_total > 1，
-//   §4.2b 口径）；turn_id 不在头部展示（⋯ 菜单有 Copy session_id，URL hash 也带），
-//   per-turn 详情看右栏 TURN 页签（选中 turn，见 timeline store selection）；
-// - ⋯ 菜单动作：Rename（就地输入 → PATCH，列表标题刷新）/ Copy session_id /
-//   Copy workdir（G2 新增）/ Export Transcript（纯前端 markdown 拼接下载）/
-//   Delete（行内确认 → 删后回空态）。
+
+
+
+
+
+
+
+
+
+
+
+
 
 interface SessionHeaderProps {
   server: ServerEntry;
-  /** null = 空白草稿页 */
+
   session: SessionDetail | null;
   draftTemplate: string | null;
-  /** 草稿态 workdir（会话页用会话缺省值，草稿页用草稿/S1 所选） */
+
   draftWorkdir?: string;
-  /** 草稿态标题（设计稿："blank session · draft"） */
+
   draftTitle?: string;
   viewMode?: "message" | "visual";
   onViewModeChange?: (mode: "message" | "visual") => void;
 }
 
-/** 从路由取会话归属（与侧栏同一口径）。 */
+
 function useRouteSession(): { sid: string | null; serverId: string | null } {
   const location = useLocation();
   const match = /^\/session\/([^/]+)$/.exec(location.pathname);
@@ -64,17 +64,17 @@ interface StatusRender {
   text: string;
   tone: "ok" | "warn" | "err" | "dim" | "accent";
   live: boolean;
-  /** 等待人工：文字前渲染呼吸圆环（与侧栏 wait 圆点同款缩小版） */
+
   wait: boolean;
 }
 
-/** 头部状态文的 id 短格式：前缀 + 8 位（设计稿 "cs_01J9X4KM" 口径，全 ULID 太长）。 */
+
 export function shortId(id: string): string {
   const underscore = id.indexOf("_");
   return underscore >= 0 ? id.slice(0, underscore + 1 + 8) : id.slice(0, 11);
 }
 
-/** turn → 会话头状态文（elapsed 用传入的 now 计算；前缀 = session_id 短格式）。 */
+
 export function turnStatusRender(entry: TurnTimeline | null, now: number, sessionId: string): StatusRender | null {
   if (!entry) {
     return null;
@@ -138,8 +138,8 @@ export function SessionHeader({
   const health = useServersHealth([server], fixtureHealth);
   const online = health[0]?.kind === "ok";
 
-  // 时间线 store：最新 turn 驱动状态文（会话头实时状态；server 缺省回退当前服务器，
-  // 与 Inspector /侧栏同一口径——裸 #/session/:sid 打开也取得到数据）
+
+
   const now = useTimelineStore((s) => timelineNow(s));
   const activeServerIdForRoute = useServersStore((s) => s.activeServerId);
   const timelineServerId = route.serverId ?? activeServerIdForRoute;
@@ -150,7 +150,7 @@ export function SessionHeader({
   const latestEntry = latestTurnId ? (timeline?.turns[latestTurnId] ?? null) : null;
   const status = turnStatusRender(latestEntry, now, session?.session_id ?? route.sid ?? "");
 
-  // running / waiting 的 elapsed 每秒跳动
+
   useEffect(() => {
     if (!status?.live) {
       return;
@@ -183,8 +183,8 @@ export function SessionHeader({
 
   const workdir = session?.default_workdir ?? draftWorkdir;
   const title = session ? session.title || "(untitled)" : (draftTitle ?? "blank session · draft");
-  // 模板 chip：时间线最新 turn 的模板快照优先（终态会话 active_turn 为 null，
-  // 设计稿 completed 态仍展示模板 chip），其次在途 turn 快照，再次草稿选择
+
+
   const templateName =
     latestEntry?.turn.template_name ?? session?.active_turn?.template_name ?? draftTemplate;
   const templateVersion =
@@ -199,9 +199,9 @@ export function SessionHeader({
       : templateName
     : null;
 
-  // 复制反馈统一走全局轻提示（右下角 "✓ copied" 浮层，Issue #22 定稿），
-  // 不再用 chip 描边变色（原 copied 态已移除）。
-  // 走查批 G2：「复制 workdir 路径」从 chip 点击挪入 ⋯ 菜单。
+
+
+
   const copyWorkdir = () => {
     if (!workdir) {
       return;
@@ -210,9 +210,9 @@ export function SessionHeader({
     setMenuOpen(false);
   };
 
-  // 走查批 G2 / GitLab Issue #46：workdir chip 点击 = 打开文件查看抽屉（根目录
-  // 即会话 workdir）。草稿态没有会话 id，改走服务器级 /api/fs/browse 按
-  // workdir 浏览（api.md §13.6），浏览能力与有会话时一致。
+
+
+
   const openWorkdirDrawer = () => {
     if (!workdir) {
       return;
@@ -292,8 +292,8 @@ export function SessionHeader({
         {server.name.toLowerCase()}
       </span>
 
-      {/* 走查批 G2：chip 只留 Folder 图标（完整路径走原生 tooltip），点击打开文件抽屉；
-          草稿态按 workdir 浏览（Issue #46），只有没选 workdir 时才禁用 */}
+      {
+}
       <button
         type="button"
         className={styles.workdirChip}
@@ -373,9 +373,9 @@ export function SessionHeader({
                     aria-label="New session title"
                     onChange={(event) => setRenameValue(event.target.value)}
                     onKeyDown={(event) => {
-                      // IME 选词中的 Enter / Escape 是输入法操作（确认候选词 / 取消
-                      // 选词），不能当重命名确认 / 取消（2026-11-03 用户反馈）；
-                      // 与输入区发送键同一口径（isComposing 判断）
+
+
+
                       if (event.nativeEvent.isComposing) {
                         return;
                       }
@@ -436,7 +436,7 @@ export function SessionHeader({
                     <Icon name="copy" size={12} />
                     Copy session_id
                   </button>
-                  {/* 走查批 G2：复制路径从 workdir chip 点击挪入 ⋯ 菜单 */}
+                  {}
                   <button
                     type="button"
                     className={styles.menuItem}

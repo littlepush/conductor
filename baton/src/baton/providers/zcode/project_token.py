@@ -332,7 +332,7 @@ def _locate_organization_project(
     organizations = data.get("organizations") if isinstance(data, dict) else None
     if not isinstance(organizations, list) or not organizations:
         return None
-    org = _prefer_named(organizations, "organizationName", "默认机构")
+    org = _prefer_named(organizations, "organizationName", "Default Organization")
     if org is None:
         return None
     org_id = org.get("organizationId")
@@ -341,7 +341,7 @@ def _locate_organization_project(
     projects = org.get("projects")
     if not isinstance(projects, list) or not projects:
         return None
-    project = _prefer_named(projects, "projectName", "默认项目")
+    project = _prefer_named(projects, "projectName", "Default Project")
     if project is None:
         return None
     project_id = project.get("projectId")

@@ -32,16 +32,16 @@ import { formatGeneratedAt } from "../../lib/format";
 import { selectActiveServer, useServersStore } from "../../stores/servers";
 import styles from "./ExtensionsPage.module.css";
 
-// S3.8 设置 - 扩展配置（designs/web/screens/S3.8-settings-extensions.png）：
-// 四个区自上而下：同步状态条 → AGENTS.md → MCP SERVERS → SKILLS。
-// 数据写成功后 podium 自动触发同步（异步），本页轮询 GET /api/sync 展示结果
-// （10s 间隔，页面不可见时停）；「SYNC NOW」是手动触发入口（POST /api/sync）。
-// AGENTS.md 的目标文件路径读 metadata 的 config_layout 静态声明（api.md §6）。
-// MCP 编辑抽屉（S3.8.1）承载「公共值 + 按 provider 覆盖」机制：页签即值，
-// 给出的值完整生效（不与其他页签合并）。
-// 界面语言一律英文（design-spec.md §一.1）；编辑器内容是用户数据，保持原文。
 
-/** config_layout 里某维度声明（api.md §6 metadata 静态字段）。 */
+
+
+
+
+
+
+
+
+
 interface LayoutTarget {
   path?: string;
   write_mode?: string;
@@ -83,7 +83,7 @@ function ExtensionsBody({ fixtureData }: { fixtureData: ExtensionsFixtureData | 
     void queryClient.invalidateQueries({ queryKey: ["extensions"] });
   };
 
-  // 同步状态轮询：10s 间隔，页面不可见时停（design §4.9 同步状态条）
+
   const syncQuery = useQuery({
     queryKey: ["extensions", "sync", activeServer?.id ?? ""],
     enabled: online && fixtureData === null,
@@ -125,7 +125,7 @@ function ExtensionsBody({ fixtureData }: { fixtureData: ExtensionsFixtureData | 
     },
   });
 
-  // config_layout（AGENTS.md 页签的目标文件路径）：复用 providers metadata 采集（TTL 300s 缓存）
+
   const metadataQuery = useQuery({
     queryKey: ["extensions", "metadata", activeServer?.id ?? ""],
     enabled: online && fixtureData === null,
@@ -176,17 +176,17 @@ function ExtensionsBody({ fixtureData }: { fixtureData: ExtensionsFixtureData | 
     <div className={styles.page}>
       <div className={styles.title}>EXTENSIONS</div>
 
-      {/* ── 区一：同步状态条 ── */}
+      {}
       <SyncBar sync={sync} onSyncNow={handleSyncNow} busy={busy} />
 
-      {/* ── 区二：AGENTS.md ── */}
+      {}
       <AgentsMdSection
         state={agentsMd}
         layouts={layouts}
         onSave={(section, content) => void runAction(() => putAgentsMdSection(activeServer!, section, content))}
       />
 
-      {/* ── 区三：MCP 服务器 ── */}
+      {}
       <section className={styles.section}>
         <div className={styles.sectionHead}>
           <span className={styles.sectionLabel}>
@@ -230,7 +230,7 @@ function ExtensionsBody({ fixtureData }: { fixtureData: ExtensionsFixtureData | 
         </div>
       </section>
 
-      {/* ── 区四：Skills ── */}
+      {}
       <section className={styles.section}>
         <div className={styles.sectionHead}>
           <span className={styles.sectionLabel}>
@@ -257,7 +257,7 @@ function ExtensionsBody({ fixtureData }: { fixtureData: ExtensionsFixtureData | 
         </div>
       </section>
 
-      {/* ── 抽屉：MCP 编辑 / 新建（S3.8.1）；key = 目标条目，打开即重挂载初始化 ── */}
+      {}
       {mcpDrawer && (
       <McpDrawer
         key={mcpDrawer.server?.id ?? "create"}
@@ -281,7 +281,7 @@ function ExtensionsBody({ fixtureData }: { fixtureData: ExtensionsFixtureData | 
       />
       )}
 
-      {/* ── 抽屉：新建技能（在线创建，单文件 SKILL.md）── */}
+      {}
       {skillCreating && (
         <NewSkillDrawer
           busy={busy}
@@ -293,7 +293,7 @@ function ExtensionsBody({ fixtureData }: { fixtureData: ExtensionsFixtureData | 
         />
       )}
 
-      {/* ── 抽屉：技能详情 ── */}
+      {}
       <SkillDetailDrawer
         skill={skillDetail}
         busy={busy}
@@ -315,7 +315,7 @@ function ExtensionsBody({ fixtureData }: { fixtureData: ExtensionsFixtureData | 
   );
 }
 
-// ---- 区一：同步状态条 ----
+
 
 const STATUS_LABEL: Record<string, string> = {
   success: "success",
@@ -368,7 +368,7 @@ function SyncBar({
   );
 }
 
-// ---- 区二：AGENTS.md ----
+
 
 function AgentsMdSection({
   state,
@@ -379,8 +379,8 @@ function AgentsMdSection({
   layouts: Record<string, ConfigLayout>;
   onSave: (section: string, content: string) => void;
 }) {
-  // 页签顺序固定为 opencode / kimi / zcode（与 baton 布局表顺序一致，设计稿同序）；
-  // 未来接入新 provider 时在末尾追加
+
+
   const providers = useMemo(() => {
     const order = ["opencode", "kimi", "zcode"];
     return Object.keys(layouts)
@@ -427,7 +427,7 @@ function AgentsMdSection({
   );
 }
 
-/** 编辑器子组件：key = 页签，切页签整体重挂载（草稿天然重置，每页签独立保存）。 */
+
 function AgentsMdEditor({
   content,
   updated,
@@ -465,7 +465,7 @@ function AgentsMdEditor({
   );
 }
 
-// ---- 区三辅助：类型 / 范围 chips ----
+
 
 function mcpType(server: McpServer): string {
   const value = server.base ?? Object.values(server.overrides)[0] ?? null;
@@ -487,7 +487,7 @@ function ScopeChips({ server }: { server: McpServer }) {
   );
 }
 
-// ---- MCP 编辑抽屉（S3.8.1：公共信息 + 值页签组 + 两种 type 形态）----
+
 
 interface ValueDraft {
   type: "stdio" | "http";
@@ -553,7 +553,7 @@ function McpDrawer({
   onSave,
   onDelete,
 }: {
-  /** null = 新建态；否则编辑该条目（props 直初始化；父组件用 key 重挂载切换目标）。 */
+
   server: McpServer | null;
   busy: boolean;
   layouts: Record<string, ConfigLayout>;
@@ -564,7 +564,7 @@ function McpDrawer({
   const providerNames = useMemo(() => Object.keys(layouts).sort(), [layouts]);
   const [name, setName] = useState(server?.name ?? "");
   const [enabled, setEnabled] = useState(server?.enabled ?? true);
-  // 值页签：base（公共值）+ 每个 provider 一个覆盖页签；页签即值，给出的值完整生效
+
   const [tabs, setTabs] = useState(mcpTabsOf(server));
   const [activeTab, setActiveTab] = useState(() => {
     if (!server) return "base";
@@ -575,7 +575,7 @@ function McpDrawer({
 
   const activeDraft = drafts[activeTab] ?? { ...EMPTY_VALUE };
   const overrideTabs = tabs.filter((tab) => !tab.isBase);
-  // 值结构校验（前端预校验；服务端两层校验为准）
+
   const draftValid = (draft: ValueDraft): boolean => {
     if (draft.type === "http") return draft.url.trim().length > 0;
     return draft.commandLines.trim().length > 0;
@@ -617,7 +617,7 @@ function McpDrawer({
         <span className={styles.drawerTitle}>{server ? "EDIT MCP SERVER" : "ADD MCP SERVER"}</span>
         <IconButton icon="x" size={13} label="Close" onClick={onClose} />
       </div>
-      {/* 表单区滚动交给共用滚动视口（浮动拇指、原生滚动条隐藏，Issue #222） */}
+      {}
       <ScrollViewport className={styles.drawerScroll}>
       <div className={styles.drawerForm}>
         <label className={styles.fieldLabel}>name</label>
@@ -797,7 +797,7 @@ function KvEditor({
   );
 }
 
-// ---- 新建技能抽屉（在线创建：name + SKILL.md 全文）----
+
 
 function NewSkillDrawer({
   busy,
@@ -810,7 +810,7 @@ function NewSkillDrawer({
 }) {
   const [name, setName] = useState("");
   const [content, setContent] = useState("");
-  // 创建后 name 不可变（分发目录名 = SKILL.md frontmatter name；改名 = 删除 + 新建）
+
   const canSave = !busy && /^[a-z][a-z0-9-]{0,63}$/.test(name) && content.trim().length > 0;
   return (
     <Drawer open onClose={onClose} width={520} className={styles.drawer}>
@@ -818,7 +818,7 @@ function NewSkillDrawer({
         <span className={styles.drawerTitle}>NEW SKILL</span>
         <IconButton icon="x" size={13} label="Close" onClick={onClose} />
       </div>
-      {/* 表单区滚动交给共用滚动视口（浮动拇指、原生滚动条隐藏，Issue #222） */}
+      {}
       <ScrollViewport className={styles.drawerScroll}>
       <div className={styles.drawerForm}>
         <label className={styles.fieldLabel}>name (distribution directory name, fixed after creation)</label>
@@ -849,7 +849,7 @@ function NewSkillDrawer({
   );
 }
 
-// ---- 技能详情抽屉 ----
+
 
 function SkillDetailDrawer({
   skill,
@@ -891,7 +891,7 @@ function SkillDetailDrawer({
         <span className={styles.drawerTitle}>SKILL · {skill.name}</span>
         <IconButton icon="x" size={13} label="Close" onClick={onClose} />
       </div>
-      {/* 表单区滚动交给共用滚动视口（浮动拇指、原生滚动条隐藏，Issue #222） */}
+      {}
       <ScrollViewport className={styles.drawerScroll}>
       <div className={styles.drawerForm}>
         <div className={styles.fieldHint}>{skill.description || "–"}</div>
@@ -948,7 +948,7 @@ function SkillDetailDrawer({
   );
 }
 
-// ---- 上传按钮（区四）----
+
 
 function UploadSkillButton({ onUpload }: { onUpload: (file: File, name: string) => void }) {
   const [error, setError] = useState<string | null>(null);
@@ -962,7 +962,7 @@ function UploadSkillButton({ onUpload }: { onUpload: (file: File, name: string) 
           onChange={(event) => {
             const file = event.target.files?.[0];
             if (!file) return;
-            // 前端预校验：分发名取 zip 文件名（去扩展名，按分发名形态收敛）
+
             const derived = file.name.replace(/\.zip$/i, "").toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "");
             if (!/^[a-z][a-z0-9-]{0,63}$/.test(derived)) {
               setError(`cannot derive a distribution name from the zip filename (got "${derived || "empty"}")`);
@@ -983,7 +983,7 @@ function UploadSkillButton({ onUpload }: { onUpload: (file: File, name: string) 
   );
 }
 
-// ---- layout 提取（metadata 外层结构 → provider → config_layout）----
+
 
 function extractLayouts(envelope: MetadataEnvelope | null): Record<string, ConfigLayout> {
   const layouts: Record<string, ConfigLayout> = {};

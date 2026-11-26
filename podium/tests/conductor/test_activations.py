@@ -38,7 +38,7 @@ async def make_turn(store: Store, turn_id: str) -> None:
         provider=None,
         agent=None,
         workdir="/tmp/x",
-        prompt_blocks=[{"type": "text", "text": "用户输入"}],
+        prompt_blocks=[{"type": "text", "text": "user input"}],
         status="pending",
         created_at=now_ts(),
         mode="orchestrated",
@@ -56,7 +56,7 @@ async def run_engine(store: Store, template: dict) -> str:
         session_id="cs_act",
         template=template,
         workdir="/tmp/x",
-        prompt_blocks=[{"type": "text", "text": "用户输入"}],
+        prompt_blocks=[{"type": "text", "text": "user input"}],
         default_provider="fake",
     )
     return turn_id
@@ -137,10 +137,14 @@ async def test_each_transition_hit_writes_one_activation(store) -> None:
             "name": "t",
             "entry": "a",
             "steps": {
-                "a": {"provider": "fake", "config": "做 A", "routing": [{"when": True, "to": "b"}]},
+                "a": {
+                    "provider": "fake",
+                    "config": "do A",
+                    "routing": [{"when": True, "to": "b"}],
+                },
                 "b": {
                     "provider": "fake",
-                    "config": "做 B",
+                    "config": "do B",
                     "routing": [{"when": True, "to": "end"}],
                 },
             },
@@ -166,10 +170,10 @@ async def test_activation_states_and_ordering_across_rework(store) -> None:
     turn_id = new_turn_id()
     await make_turn(store, turn_id)
     runner = FakeRunner(store)
-    # a completes twice; b round 1 submits 再来 (back to a), round 2 submits 完成 (otherwise ends)
+
     runner.script("step", "a", (["A1"], "completed"), (["A2"], "completed"))
-    runner.script("step", "b", (["再来"], "completed"), (["完成"], "completed"))
-    runner.script("formatter", "b__formatter", {"submit": "再来"}, {"submit": "完成"})
+    runner.script("step", "b", (["retry"], "completed"), (["completed"], "completed"))
+    runner.script("formatter", "b__formatter", {"submit": "retry"}, {"submit": "completed"})
     engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
     runner.bind(engine)  # the formatter submit simulation needs the engine's receiving endpoint
     await engine.run_turn(
@@ -179,16 +183,23 @@ async def test_activation_states_and_ordering_across_rework(store) -> None:
             "name": "t",
             "entry": "a",
             "steps": {
-                "a": {"provider": "fake", "config": "做 A", "routing": [{"when": True, "to": "b"}]},
+                "a": {
+                    "provider": "fake",
+                    "config": "do A",
+                    "routing": [{"when": True, "to": "b"}],
+                },
                 "b": {
                     "provider": "fake",
-                    "config": "做 B",
+                    "config": "do B",
                     "outputs": [
-                        {"name": "verdict", "format": {"type": "enum", "values": ["再来", "完成"]}}
+                        {
+                            "name": "verdict",
+                            "format": {"type": "enum", "values": ["retry", "completed"]},
+                        }
                     ],
                     "routing": [
                         {
-                            "when": [{"output": "verdict", "op": "match", "value": "再来"}],
+                            "when": [{"output": "verdict", "op": "match", "value": "retry"}],
                             "to": "a",
                         },
                         {"when": "otherwise", "to": "end"},
@@ -197,7 +208,7 @@ async def test_activation_states_and_ordering_across_rework(store) -> None:
             },
         },
         workdir="/tmp/x",
-        prompt_blocks=[{"type": "text", "text": "用户输入"}],
+        prompt_blocks=[{"type": "text", "text": "user input"}],
         default_provider="fake",
     )
     activations = await store.list_job_activations_by_turn(turn_id)

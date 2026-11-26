@@ -1,6 +1,6 @@
 {"op": "caps", "resume": true, "loadSession": true, "agent_name": "Kimi Code CLI"}
-{"op": "server_request", "method": "elicitation/create", "on_prompt": 1, "timeout": 30, "params": {"sessionId": "session_example_followup", "toolCallId": "0:tool_example_question", "mode": "form", "message": "这次要继续吗？", "requestedSchema": {"type": "object", "properties": {"q0": {"type": "string", "title": "这次要继续吗？", "oneOf": [{"const": "继续", "title": "继续"}, {"const": "暂停", "title": "暂停"}]}}, "required": ["q0"]}}}
+{"op": "server_request", "method": "elicitation/create", "on_prompt": 1, "timeout": 30, "params": {"sessionId": "session_example_followup", "toolCallId": "0:tool_example_question", "mode": "form", "message": "dune sage willow maple continue moss brook orchid oak?", "requestedSchema": {"type": "object", "properties": {"q0": {"type": "string", "title": "dune sage willow maple continue moss brook orchid oak?", "oneOf": [{"const": "continue", "title": "continue"}, {"const": "pause", "title": "pause"}]}}, "required": ["q0"]}}}
 {"op": "wait_cancel", "on_prompt": 1}
-{"op": "require_prompt", "on_prompt": 2, "blocks": [{"type": "text", "text": "改成直接告诉我结论，不用问了"}]}
-{"op": "notify", "on_prompt": 2, "update": {"sessionUpdate": "agent_message_chunk", "messageId": "m2", "content": {"type": "text", "text": "好的，按你的说法继续"}}}
+{"op": "require_prompt", "on_prompt": 2, "blocks": [{"type": "text", "text": "change to directly maple harbor grove fern, plum fern thorn leaf"}]}
+{"op": "notify", "on_prompt": 2, "update": {"sessionUpdate": "agent_message_chunk", "messageId": "m2", "content": {"type": "text", "text": "okay, gold iris field sky continue"}}}
 {"op": "stop", "on_prompt": 2, "stopReason": "end_turn", "usage": {"inputTokens": 50, "outputTokens": 5}}

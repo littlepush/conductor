@@ -1,6 +1,6 @@
-/* S3 设置中心外壳：左导航常驻全系列 + 顶栏（顶栏外壳与 Logo 组与 S2 共用
-   AppTopBar，U10 改版统一规格；本文件只留面包屑与 × 的局部样式）。
-   布局逐值取自设计稿 S3 系列定稿图（左导航 224、内容区内边距 22/28）。 */
+
+
+
 
 .shell {
   height: 100%;
@@ -10,7 +10,7 @@
   overflow: hidden;
 }
 
-/* ---------- 顶栏中段：面包屑 ---------- */
+
 
 .crumb {
   display: flex;
@@ -38,7 +38,7 @@
   color: var(--text-primary);
 }
 
-/* ---------- 主体：左导航 224 + 内容 ---------- */
+
 
 .body {
   flex: 1;
@@ -64,7 +64,7 @@
   font-weight: 700;
   letter-spacing: 1.5px;
   color: var(--text-dim);
-  /* 设计稿标签紧贴导航左缘（pen 实测 x=10，无额外内边距），下边距交给容器的 gap */
+
   padding: 0;
 }
 
@@ -78,7 +78,7 @@
   text-decoration: none;
 }
 
-/* 走查批 G13：导航项 = 图标 + 文字（图标随文字颜色 currentColor） */
+
 .navItemInner {
   display: flex;
   align-items: center;
@@ -101,9 +101,9 @@
   overflow: hidden;
 }
 
-/* 全屏覆盖层（2026-11-03 用户反馈：进出设置不再卸载会话实例）：settings 子
-   树挂在常驻父路由下，本覆盖层托住 SettingsShell 盖住控制台。不透明底色
-   隔离下层内容；z-index 高于控制台（侧栏/抽屉/终端），低于 Toast。 */
+
+
+
 .takeover {
   position: fixed;
   inset: 0;

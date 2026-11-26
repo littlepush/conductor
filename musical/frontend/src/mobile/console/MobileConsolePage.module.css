@@ -29,7 +29,7 @@
   font-size: 9px;
 }
 
-/* ---------- 顶栏 ---------- */
+
 
 .header {
   flex: none;
@@ -141,7 +141,7 @@
   color: var(--accent);
 }
 
-/* ---------- 消息流 ---------- */
+
 
 /* The page wrapper must NOT be the scroller: Timeline brings its own scrolling
    viewport (scroll follow, back-to-bottom, lazy loading all hang off that
@@ -589,14 +589,14 @@
   border-radius: 99px;
 }
 
-/* 抽屉条目状态圆点六值（行内样式换 CSS 类：等待圆环的呼吸动画不能行内写，
-   2026-11-07 与 web 侧栏 sessionDot 六形态对齐） */
+
+
 .drawerItemDot-ok { background: var(--ok); }
 .drawerItemDot-warn { background: var(--warn); }
 .drawerItemDot-err { background: var(--err); }
 .drawerItemDot-dim { background: var(--text-dim); }
 .drawerItemDot-info { background: var(--info); }
-/* 等待人工：warn 空心圆环 + 呼吸动画（实心点 6，圆环外径 8、边框 1.5） */
+
 .drawerItemDot-wait {
   box-sizing: border-box;
   width: 8px;
@@ -606,8 +606,8 @@
   animation: dot-breathe 1.8s ease-in-out infinite;
 }
 
-/* WAITING HUMAN 状态文前缀圆环（抽屉状态行 + 会话头副标共用；
-   文字本身不变色不闪动，2026-11-07 与 web 会话头同款） */
+
+
 .statusWaitDot {
   display: inline-block;
   box-sizing: border-box;
@@ -659,7 +659,7 @@
   font-weight: 700;
 }
 
-/* 等待人工状态行：warn 字色（替换原行内 color），前缀圆环见 .statusWaitDot */
+
 .drawerItemStatusWait {
   color: var(--warn);
 }

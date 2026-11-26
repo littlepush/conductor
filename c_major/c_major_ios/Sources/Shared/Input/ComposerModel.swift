@@ -29,7 +29,7 @@ final class ComposerModel: ObservableObject {
         didSet { schedulePersist() }
     }
     /// The normal draft while a declared text wait has taken the input over.
-    /// Restored when the answer goes through (design: "成功后恢复原草稿").
+
     @Published private(set) var frozenDraft: Draft?
     /// The answer text in takeover mode.
     @Published var answerText: String = ""

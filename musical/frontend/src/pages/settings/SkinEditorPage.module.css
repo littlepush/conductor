@@ -1,6 +1,6 @@
-/* 自定义皮肤编辑器（musical Issue #123）：左表单右预览两栏。
-   字段行 / 分组间距取 design-spec.md §三「设置类表单行」节奏：
-   字段行间 10、标签行与控件 6、区块与上一字段 20、区块标题与首字段 8。 */
+
+
+
 
 .page {
   padding: 22px 28px;
@@ -150,7 +150,7 @@
   color: var(--err);
 }
 
-/* ---------- 预览列 ---------- */
+
 
 .previewColumn {
   display: flex;
@@ -172,8 +172,8 @@
   width: 100%;
 }
 
-/* 示例控件带：让 16 个颜色都有可见样本（accent / accent-soft / inset /
-   border / ok / warn / err / info），全部走内联注入的变量。 */
+
+
 .samples {
   display: flex;
   flex-direction: column;
@@ -249,7 +249,7 @@
   color: var(--text-dim);
 }
 
-/* ---------- footer（设置类面板 footer：右对齐操作区 + 上方分隔线） ---------- */
+
 
 .footer {
   margin-top: auto;

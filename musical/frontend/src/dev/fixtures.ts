@@ -1,8 +1,8 @@
-// fixture 数据态：为像素对比提供确定性状态（方案 §4.7-4）。
-// 每个基准图一组固定数据，复刻设计稿示例内容；URL 参数 ?fixture=<名> 激活。
-// 本文件只进 DEV 构建（lib/fixture.ts 的动态 import 被 import.meta.env.DEV 门挡住，
-// 生产构建整棵 dev 树被裁掉）。seed() 的副作用（注入服务器清单 / 密度等）
-// 必须幂等：StrictMode 会重复触发 effect。
+
+
+
+
+
 
 import type { ServerEntry } from "../lib/api/types";
 import type {
@@ -58,11 +58,11 @@ import {
 
 export interface FixtureEntry<T> {
   data: T;
-  /** 激活时的种子副作用（幂等）：让 store / 本地存储进入设计稿示例状态 */
+
   apply?: () => void;
 }
 
-// ---------- S3.6 About：health 固定值（api.md §3 响应形态） ----------
+
 
 export const FIXTURE_ABOUT = {
   status: "ok",
@@ -71,8 +71,8 @@ export const FIXTURE_ABOUT = {
   baton_version: "1.0.0",
 } as const;
 
-// ---------- 多服务器清单种子（S3.4 / S3.5 的 chips 与设计稿对齐） ----------
-// 地址用 .local 主机名（mDNS 占位），不写真内网 IP；凭证形态只用 NONE（chips 不展示凭证）。
+
+
 
 const FIXTURE_SERVERS: ServerEntry[] = [
   {
@@ -104,7 +104,7 @@ const FIXTURE_HEALTH: Record<string, FixtureHealth> = {
   srv_gpu01: { ok: false },
 };
 
-/** 注入服务器清单并指到 local（幂等：直接覆盖 store，不写 localStorage）。 */
+
 function seedServers(): void {
   useServersStore.setState({
     servers: FIXTURE_SERVERS,
@@ -112,7 +112,7 @@ function seedServers(): void {
   });
 }
 
-/** 注入 3 条最近 workdir（S3.5 BROWSER 区「Recent workdirs」行计数用）。 */
+
 function seedRecentWorkdirs(): void {
   saveRecentWorkdirs([
     {
@@ -133,14 +133,14 @@ function seedRecentWorkdirs(): void {
   ]);
 }
 
-// ---------- S3.4 Providers：metadata 信封（api.md §6，baton 信封原样形态） ----------
+
 
 function modelEntries(
   count: number,
   duplicateGroups = 0,
 ): MetadataModelEntry[] {
-  // duplicateGroups > 0 时，末尾若干条目改成 account 前缀的重复模型
-  // （走查批 G17：zcode 聚合全部账户/套餐配置的真实形态；opencode 示例 = 17 组 / 20 条）
+
+
   return Array.from({ length: count }, (_, index) => {
     const uniqueName = `model-${index + 1}`;
     if (index >= count - duplicateGroups) {
@@ -183,8 +183,8 @@ function agentEntries(count: number): MetadataAgentEntry[] {
 }
 
 function skillEntries(count: number): MetadataSkillEntry[] {
-  // / 技能弹层走查（设计方案 §4.6）：来源循环覆盖 user / project / plugin
-  // 三种分组头，描述非空供候选行的截断展示
+
+
   const sources = ["user", "user", "project", "plugin"];
   return Array.from({ length: count }, (_, index) => ({
     id: `s_${index + 1}`,
@@ -280,10 +280,10 @@ export interface ProvidersFixtureData {
   providersList: { items: ProviderSummary[] };
 }
 
-// ---------- U4：S3.1 服务器管理 + S1 打开会话 ----------
-// 三台服务器同时复刻 S3.1 卡片（local TOKEN / devbox BASIC / gpu-01 TOKEN offline）
-// 与 S1 chips（local 选中 / devbox / gpu-01 · offline）。凭证是明显的假占位串，
-// 只用于 EDIT 面板的掩码渲染，不指向任何真实系统。
+
+
+
+
 
 const FIXTURE_SERVERS_U4: ServerEntry[] = [
   {
@@ -315,7 +315,7 @@ const FIXTURE_HEALTH_U4: Record<string, FixtureHealth> = {
   srv_gpu01: { ok: false },
 };
 
-/** S3.1 页面 fixture 的固定数据（s3-1 / s3-1-1 / s3-1-2 共用）。 */
+
 const FIXTURE_SERVERS_PAGE_BASE = {
   sessionsTotal: { srv_local: 8, srv_devbox: 3 },
   providersOk: { srv_local: 3, srv_devbox: 3 },
@@ -323,21 +323,21 @@ const FIXTURE_SERVERS_PAGE_BASE = {
     {
       serverId: "srv_local",
       sessionId: "cs_dev_pipeline",
-      title: "dev-pipeline: 支付模块重构",
+      title: "dev-pipeline: refactor the payment module",
       status: "waiting_human",
       elapsed: "01:12",
     },
     {
       serverId: "srv_local",
       sessionId: "cs_ws_reconnect",
-      title: "修复 podium WS 断线重连",
+      title: "fix podium WS reconnect",
       status: "running",
       elapsed: "04:33",
     },
     {
       serverId: "srv_devbox",
       sessionId: "cs_review_baton",
-      title: "review baton 上报协议实现",
+      title: "review baton reporting protocol implementation",
       status: "running",
       elapsed: "12:07",
     },
@@ -345,7 +345,7 @@ const FIXTURE_SERVERS_PAGE_BASE = {
   lastSeenText: { srv_gpu01: "2h ago" },
 };
 
-/** 注入 U4 三服务器清单并指到 local（不写 localStorage）。 */
+
 function seedServersU4(): void {
   useServersStore.setState({
     servers: FIXTURE_SERVERS_U4,
@@ -353,7 +353,7 @@ function seedServersU4(): void {
   });
 }
 
-/** S1 的三条最近 workdir（复刻设计稿 RECENT 行与 S1.2 补全源）。 */
+
 function seedRecentWorkdirsU4(): void {
   saveRecentWorkdirs([
     {
@@ -374,7 +374,7 @@ function seedRecentWorkdirsU4(): void {
   ]);
 }
 
-/** S1 历史页签的三条会话（复刻设计稿 S1.1 列表）。 */
+
 const FIXTURE_S1_SESSIONS: Record<
   string,
   import("../lib/api/types").SessionItem[]
@@ -382,7 +382,7 @@ const FIXTURE_S1_SESSIONS: Record<
   srv_local: [
     {
       session_id: "cs_dev_pipeline",
-      title: "dev-pipeline: 支付模块重构",
+      title: "dev-pipeline: refactor the payment module",
       default_provider: null,
       default_workdir: null,
       default_model: null,
@@ -392,7 +392,7 @@ const FIXTURE_S1_SESSIONS: Record<
     },
     {
       session_id: "cs_ws_reconnect",
-      title: "修复 podium WS 断线重连",
+      title: "fix podium WS reconnect",
       default_provider: null,
       default_workdir: null,
       default_model: null,
@@ -402,7 +402,7 @@ const FIXTURE_S1_SESSIONS: Record<
     },
     {
       session_id: "cs_checklist",
-      title: "整理发布 checklist v0.2",
+      title: "prepare the release checklist v0.2",
       default_provider: null,
       default_workdir: null,
       default_model: null,
@@ -413,7 +413,7 @@ const FIXTURE_S1_SESSIONS: Record<
   ],
 };
 
-// ---------- S3.7 Statistics：stats 指标组（api.md §14，daily_days 7 与 30 两版） ----------
+
 
 function dailyEntries(
   days: number,
@@ -439,7 +439,7 @@ function dailyEntries(
   });
 }
 
-// sessions 是当前时点快照，不随窗口切换；turns / jobs 跟随窗口
+
 const FIXTURE_STATS_BY_WINDOW: Record<
   "7" | "30",
   Pick<StatsResponse, "turns" | "jobs">
@@ -454,8 +454,8 @@ const FIXTURE_STATS_BY_WINDOW: Record<
   },
 };
 
-// tokens / provider_share / outcomes 跟随窗口切换：7 天窗口的数值明显小于 30 天窗口，
-// 复现切换后卡片与面板的形态差异
+
+
 const WINDOWED_STATS: Record<
   "7" | "30",
   Pick<StatsResponse, "tokens" | "provider_share" | "outcomes">
@@ -508,7 +508,7 @@ const WINDOWED_STATS: Record<
 
 const DESIGN_DAILY_COUNTS = [32, 41, 35, 52, 39, 48, 39];
 
-// sessions 是当前时点快照（api.md §14），两版共用
+
 const FIXTURE_SESSIONS: Pick<StatsResponse, "sessions"> = {
   sessions: { total: 8, active: 1, waiting: 1 },
 };
@@ -722,18 +722,18 @@ export interface StorageFixtureData {
   statsByDays: Record<"7" | "30", StatsResponse>;
 }
 
-// ---------- U5：S2 任务执行台骨架（s2-4 空白草稿态） ----------
-// 三台服务器（local 在线 12ms / devbox 在线 48ms / gpu-01 离线）+ 空白草稿条目，
-// 复刻 S2.4 定稿图：侧栏 8 会话（local 4 + devbox 2 + gpu-01 2 缓存）、
-// 四下拉（TEMPLATE none / PROVIDER opencode / AGENT auto / THOUGHT high）、
-// 输入区占位、右栏 TURN 面板（DRAFT + tokens 条）、空态 Logo Mark40。
 
-/** 相对当前时刻构造 ISO 时间（条目右侧相对时间标签的数据源）。 */
+
+
+
+
+
+
 function isoMinutesAgo(minutes: number): string {
   return new Date(Date.now() - minutes * 60_000).toISOString();
 }
 
-/** 昨天正午（日历差恒为 1 天 → 标签 "昨天"）。 */
+
 function isoYesterdayNoon(): string {
   const now = new Date();
   return new Date(
@@ -746,7 +746,7 @@ function isoYesterdayNoon(): string {
   ).toISOString();
 }
 
-/** 最近的一个周一正午（标签 "周一"）；今天/昨天是周一时取再上一周，避免撞 "昨天"。 */
+
 function isoLastMondayNoon(): string {
   const now = new Date();
   const daysSinceMonday = (now.getDay() + 6) % 7;
@@ -761,7 +761,7 @@ function isoLastMondayNoon(): string {
   ).toISOString();
 }
 
-/** 造一个在途 turn 快照（api.md §4.3 active_turn 形态；只填渲染关心的字段）。 */
+
 function makeTurn(
   overrides: Partial<import("../lib/api/types").Turn>,
 ): import("../lib/api/types").Turn {
@@ -820,7 +820,7 @@ function fixtureSession(
   };
 }
 
-/** S2.4 侧栏会话（圆点：dev-pipeline 在途橙、review 失败红、其余绿、ACP 灰见偏差注）。 */
+
 const FIXTURE_S2_SESSIONS: Record<
   string,
   import("../lib/api/types").SessionItem[]
@@ -828,7 +828,7 @@ const FIXTURE_S2_SESSIONS: Record<
   srv_local: [
     fixtureSession(
       "cs_dev_pipeline",
-      "dev-pipeline: 支付模块重构",
+      "dev-pipeline: refactor the payment module",
       "opencode",
       "~/Projects/conductor",
       isoMinutesAgo(0.5),
@@ -841,7 +841,7 @@ const FIXTURE_S2_SESSIONS: Record<
     ),
     fixtureSession(
       "cs_ws_reconnect",
-      "修复 podium WS 断线重连",
+      "fix podium WS reconnect",
       "opencode",
       "~/Projects/conductor",
       isoMinutesAgo(70),
@@ -849,7 +849,7 @@ const FIXTURE_S2_SESSIONS: Record<
     ),
     fixtureSession(
       "cs_review_baton",
-      "review baton 上报协议实现",
+      "review baton reporting protocol implementation",
       "claude",
       "~/Projects/conductor",
       isoMinutesAgo(190),
@@ -857,7 +857,7 @@ const FIXTURE_S2_SESSIONS: Record<
     ),
     fixtureSession(
       "cs_checklist",
-      "整理发布 checklist v0.2",
+      "prepare the release checklist v0.2",
       "kimi",
       "~/work/release",
       isoYesterdayNoon(),
@@ -867,7 +867,7 @@ const FIXTURE_S2_SESSIONS: Record<
   srv_devbox: [
     fixtureSession(
       "cs_acp",
-      "调研 ACP elicitation 形态",
+      "research ACP elicitation state",
       "opencode",
       "~/Projects/baton",
       isoYesterdayNoon(),
@@ -875,7 +875,7 @@ const FIXTURE_S2_SESSIONS: Record<
     ),
     fixtureSession(
       "cs_package",
-      "podium 打包验证脚本",
+      "podium packaging verification script",
       "zcode",
       "~/Projects/conductor",
       isoLastMondayNoon(),
@@ -902,7 +902,7 @@ const FIXTURE_S2_SESSIONS: Record<
   ],
 };
 
-/** S2.4 输入区四下拉的 metadata（opencode 为主：agents primary + thought 四档，high 默认）。 */
+
 const FIXTURE_S2_METADATA: import("../lib/api/types").MetadataEnvelope = {
   baton_version: "1.0.0",
   generated_at: "2026-10-27T10:00:00",
@@ -985,7 +985,7 @@ const FIXTURE_S2_TEMPLATES: import("../lib/api/types").Template[] = [
   },
 ];
 
-/** 注入 S2.4 空白草稿（四下拉取值 + workdir；会话头发送时才建立）。 */
+
 function seedS2Draft(): void {
   useDraftStore.setState({
     drafts: {
@@ -995,8 +995,8 @@ function seedS2Draft(): void {
         provider: "opencode",
         agent: null,
         thoughtLevel: "high",
-        // MODELS 下拉选中值（Issue #21；metadata models 条目 id）——single 模式
-        // （TEMPLATE = none）下渲染并随发送带出
+
+
         model: "m_1",
         template: null,
         workdir: "~/Projects/conductor",
@@ -1006,11 +1006,11 @@ function seedS2Draft(): void {
   });
 }
 
-// ---------- fixture 注册表 ----------
 
-// ---------- U6：S2 系列时间线 fixture 的数据种子辅助 ----------
 
-/** S2 会话页的输入区草稿种子（附件 chip 复刻设计稿；键 = 会话 id，会话页输入区读它）。 */
+
+
+
 function seedS2ComposerDraft(text: string, withAttachments: boolean): void {
   useDraftStore.setState({
     drafts: {
@@ -1033,7 +1033,7 @@ function seedS2ComposerDraft(text: string, withAttachments: boolean): void {
         provider: "opencode",
         agent: null,
         thoughtLevel: "high",
-        // 会话页草稿选了模板：MODELS 下拉隐藏（编排 turn 模型由步骤配置承载）
+
         model: "m_1",
         template: "dev-pipeline",
         workdir: "~/Projects/conductor",
@@ -1043,13 +1043,13 @@ function seedS2ComposerDraft(text: string, withAttachments: boolean): void {
   });
 }
 
-/** 侧栏 cs_dev_pipeline 条目：active_turn 决定圆点（running 橙 / 终态快照保持高亮）。 */
+
 function s2SessionWith(
   activeTurn: import("../lib/api/types").Turn | null,
 ): import("../lib/api/types").SessionItem {
   return {
     session_id: "cs_dev_pipeline",
-    title: "dev-pipeline: 支付模块重构",
+    title: "dev-pipeline: refactor the payment module",
     default_provider: "opencode",
     default_workdir: "~/Projects/conductor",
     default_model: null,
@@ -1059,7 +1059,7 @@ function s2SessionWith(
   };
 }
 
-/** S2 系列侧栏会话（替换 cs_dev_pipeline 的 active_turn，其余复用 U5 数据）。 */
+
 function s2Sessions(
   activeTurn: import("../lib/api/types").Turn | null,
 ): Record<string, import("../lib/api/types").SessionItem[]> {
@@ -1072,7 +1072,7 @@ function s2Sessions(
   };
 }
 
-/** 双栏收起（S2.5 布局 C 状态）：侧栏折叠按服务器记忆，右栏折叠是全局偏好。 */
+
 function seedPanelsCollapsed(): void {
   usePanelsStore.setState({
     byServer: {
@@ -1088,8 +1088,8 @@ const S2_ACTIVE_RUNNING = makeTurn({
   template_name: "dev-pipeline",
   template_version: 3,
 });
-// S2 基准页是 waiting_human：侧栏快照同样置 waiting_human（podium 口径：等待中
-// 回合的 active_turn.status 就是 waiting_human）——圆点走 wait 橙环，与执行中实心点区分
+
+
 const S2_ACTIVE_WAITING = makeTurn({
   turn_id: "tn_01J9X4KM",
   status: "waiting_human",
@@ -1125,7 +1125,7 @@ const M_HOME_SESSIONS: Record<
     {
       ...fixtureSession(
         "cs_dev_pipeline",
-        "dev-pipeline: 支付模块重构",
+        "dev-pipeline: refactor the payment module",
         "opencode",
         "~/Projects/conductor",
         isoMinutesAgo(12),
@@ -1140,7 +1140,7 @@ const M_HOME_SESSIONS: Record<
     {
       ...fixtureSession(
         "cs_review",
-        "对账模块方案评审",
+        "Review the reconciliation plan",
         "zcode",
         "~/Projects/baton",
         isoMinutesAgo(65),
@@ -1151,7 +1151,7 @@ const M_HOME_SESSIONS: Record<
     {
       ...fixtureSession(
         "cs_baton_fix",
-        "baton 传输层测试修复",
+        "Fix Baton transport tests",
         "opencode",
         "~/Projects/baton",
         isoYesterdayNoon(),
@@ -1162,7 +1162,7 @@ const M_HOME_SESSIONS: Record<
     {
       ...fixtureSession(
         "cs_gateway",
-        "网关压测脚本",
+        "Gateway load-test script",
         "opencode",
         "~/work/gateway",
         isoLastMondayNoon(),
@@ -1175,7 +1175,7 @@ const M_HOME_SESSIONS: Record<
     {
       ...fixtureSession(
         "cs_podium_doc",
-        "podium api 文档整理",
+        "Update the Podium API documentation",
         "kimi",
         "~/work/podium",
         isoYesterdayNoon(),
@@ -1186,7 +1186,7 @@ const M_HOME_SESSIONS: Record<
     {
       ...fixtureSession(
         "cs_rebase",
-        "rebase 脚本",
+        "rebase script",
         "opencode",
         "~/work/rebase",
         isoLastMondayNoon(),
@@ -1199,7 +1199,7 @@ const M_HOME_SESSIONS: Record<
     {
       ...fixtureSession(
         "cs_gpu_train",
-        "gpu 压测任务",
+        "GPU load-test task",
         "opencode",
         "~/work/bench",
         isoLastMondayNoon(),
@@ -1210,11 +1210,11 @@ const M_HOME_SESSIONS: Record<
   ],
 };
 
-// ---------- S3.8 扩展配置（designs/web/screens/S3.8-settings-extensions.png）----------
-// 四区示例数据（penpot / kimi-cu / runner 三条 MCP，glab-cli / jargon-blocklist
-// 两个技能包）；2026-11-07 Issue #65 返工后定稿图待 Penpot 回流重出。
 
-/** S3.8 页面 fixture 的固定数据（ExtensionsFixtureData 同构）。 */
+
+
+
+
 const FIXTURE_EXTENSIONS = {
   sync: {
     running: false,
@@ -1237,12 +1237,12 @@ const FIXTURE_EXTENSIONS = {
   agentsMd: {
     global: {
       content:
-        "# Conductor 全局指令（所有 provider 共享）\n\n* 临时文件只写入 $HOME/.agents/tmp/，禁止写入 /tmp 或项目其他位置。\n* 提交信息遵循 Conventional Commits，说清楚改了什么、为什么改。\n* 涉及 Web UI 的变更，动手前先读 designs/web/ 下的定稿文档。\n* 敏感信息一律走环境变量或 Secret 注入，禁止硬编码。",
+        "# Conductor global instructions\n\n* Write temporary files only under $HOME/.agents/tmp/.\n* Use Conventional Commits and explain what changed.\n* Read designs/web before changing the Web UI.\n* Inject sensitive values through environment variables or secrets.",
       updated_at: "2026-11-05T21:08:00+08:00",
     },
     providers: {
       opencode: {
-        content: "opencode 专属差异段（示例）",
+        content: "OpenCode-specific instructions.",
         updated_at: "2026-11-05T21:08:00+08:00",
       },
     },
@@ -1313,7 +1313,7 @@ const FIXTURE_EXTENSIONS = {
     {
       id: "sk_fx_glab",
       name: "glab-cli",
-      description: "Gitlab 使用手册：MR、Pipeline、Issue、Wiki 全流程",
+      description: "GitLab manual for merge requests, pipelines, issues, and wikis.",
       file_count: 9,
       created_at: "2026-11-04T18:00:00+08:00",
       updated_at: "2026-11-04T18:00:00+08:00",
@@ -1321,7 +1321,7 @@ const FIXTURE_EXTENSIONS = {
     {
       id: "sk_fx_jargon",
       name: "jargon-blocklist",
-      description: "写文档 / 注释 / 提交说明前的用词检查，禁用自造词",
+      description: "Check wording in documentation, comments, and commit messages.",
       file_count: 3,
       created_at: "2026-11-02T10:00:00+08:00",
       updated_at: "2026-11-02T10:00:00+08:00",
@@ -1332,11 +1332,11 @@ const FIXTURE_EXTENSIONS = {
 const FIXTURES: Record<FixtureName, () => FixtureEntry<unknown>> = {
   extensions: () => ({ data: FIXTURE_EXTENSIONS }),
   about: () => ({
-    // health 供外壳顶栏版本号 / chips 状态点；info 是版本卡本体数据
+
     data: { health: FIXTURE_HEALTH, info: FIXTURE_ABOUT },
   }),
-  // 外观页：无种子动作（密度档已随 Issue #123 移除）；皮肤跟随当前值
-  // （对设计稿对比时是默认 terminal；visual:self 换肤回归时随皮肤走）
+
+
   appearance: () => ({
     data: { health: FIXTURE_HEALTH },
   }),
@@ -1359,7 +1359,7 @@ const FIXTURES: Record<FixtureName, () => FixtureEntry<unknown>> = {
       seedRecentWorkdirs();
     },
   }),
-  // ---------- U4：S1 打开会话（s1 新建空白 / s1-1 打开历史 / s1-2 补全浮层） ----------
+
   s1: () => ({
     data: {
       health: FIXTURE_HEALTH_U4,
@@ -1406,7 +1406,7 @@ const FIXTURES: Record<FixtureName, () => FixtureEntry<unknown>> = {
       useOpenSessionStore.setState({ open: true, tab: "blank" });
     },
   }),
-  // ---------- U4：S3.1 服务器管理（s3-1 列表 / s3-1-1 ADD / s3-1-2 EDIT） ----------
+
   "s3-1": () => ({
     data: {
       health: FIXTURE_HEALTH_U4,
@@ -1419,8 +1419,8 @@ const FIXTURES: Record<FixtureName, () => FixtureEntry<unknown>> = {
       health: FIXTURE_HEALTH_U4,
       serversPage: {
         ...FIXTURE_SERVERS_PAGE_BASE,
-        // 设计稿 S3.1.1 中 devbox 卡带绿框：ADD 态没有「正在编辑」的卡，
-        // 该高亮为设计稿示例形态，仅 fixture 态复刻
+
+
         highlightServerId: "srv_devbox",
         panel: { mode: "add" },
       },
@@ -1433,8 +1433,8 @@ const FIXTURES: Record<FixtureName, () => FixtureEntry<unknown>> = {
       serversPage: {
         ...FIXTURE_SERVERS_PAGE_BASE,
         highlightServerId: "srv_devbox",
-        // 设计稿 S3.1.2：表单为 TOKEN 型（与卡片 BASIC 徽章并存，按定稿图复刻）；
-        // 探测结果 REST / WS 两行（§3.3-④ 定稿；S3.1.2 PNG 已重导出补 WS 行）
+
+
         panel: {
           mode: "edit",
           serverId: "srv_devbox",
@@ -1453,7 +1453,7 @@ const FIXTURES: Record<FixtureName, () => FixtureEntry<unknown>> = {
     } satisfies ServersPageFixture,
     apply: seedServersU4,
   }),
-  // ---------- U5：S2.4 空白草稿态（任务执行台骨架像素对比目标） ----------
+
   "s2-4": () => ({
     data: {
       health: FIXTURE_HEALTH_U4,
@@ -1481,9 +1481,9 @@ const FIXTURES: Record<FixtureName, () => FixtureEntry<unknown>> = {
       seedS2Draft();
     },
   }),
-  // ---------- U6：S2 任务执行台五个状态变体 ----------
-  // 时间线数据 + UI 默认值在 fixturesS2.ts；侧栏会话的 active_turn 按状态替换
-  //（决定圆点与输入区按钮），输入区草稿复刻设计稿附件 chip。
+
+
+
   s2: () => ({
     data: {
       health: FIXTURE_HEALTH_U4,
@@ -1521,7 +1521,7 @@ const FIXTURES: Record<FixtureName, () => FixtureEntry<unknown>> = {
     } satisfies ConsoleFixture,
     apply: () => {
       seedServersU4();
-      seedS2ComposerDraft("把 README 安装章节也一并更新", false);
+      seedS2ComposerDraft("Update the README installation section too", false);
     },
   }),
   "s2-2": () => ({
@@ -1646,8 +1646,8 @@ const FIXTURES: Record<FixtureName, () => FixtureEntry<unknown>> = {
       });
     },
   }),
-  // 走查专用：双 turn + 右栏展开（S2.5 的时间线数据，面板不收起），
-  // 验证右栏手风琴点选 → 左侧定位高亮 + 详情 / JOBS / ARTIFACTS 联动。
+
+
   "s2-9": () => ({
     data: {
       health: FIXTURE_HEALTH_U4,
@@ -1668,10 +1668,10 @@ const FIXTURES: Record<FixtureName, () => FixtureEntry<unknown>> = {
       seedS2ComposerDraft("", true);
     },
   }),
-  // ---------- Issue #204：declared · input 形态接管（C-Composer-Human_Takeover）----------
-  // 组件级预览用：Composer 渲染 cs_takeover 会话（srv_local），时间线带一个
-  // declared input 等待 job（human_review 步骤，无 enum 输出），草稿选中
-  // dev-pipeline 模板——五下拉呈模板态值、接管期间全部禁用。
+
+
+
+
   "s2-takeover": () => ({
     data: {
       health: FIXTURE_HEALTH_U4,
@@ -1725,7 +1725,7 @@ const FIXTURES: Record<FixtureName, () => FixtureEntry<unknown>> = {
                     wait_kind: "declared",
                     waiting_request: {
                       kind: "input",
-                      title: "请写下下一步指示",
+                      title: "Please describe the next step",
                       description: "",
                       options: [],
                     },
@@ -1740,9 +1740,9 @@ const FIXTURES: Record<FixtureName, () => FixtureEntry<unknown>> = {
       useTimelineStore.setState({ sessions: takeoverTimeline });
     },
   }),
-  // ---------- U7：文件查看抽屉 + 终端面板 ----------
-  // 三张图底层同为 S2 waiting_human 页（FIXTURE_S2）；s2-6 抽屉开代码文件、
-  // s2-8 抽屉开 README.md（PREVIEW 激活）、s2-7 终端面板开（静态输出复刻）。
+
+
+
   "s2-6": () => ({
     data: {
       health: FIXTURE_HEALTH_U4,
@@ -1804,8 +1804,8 @@ const FIXTURES: Record<FixtureName, () => FixtureEntry<unknown>> = {
       seedS2ComposerDraft("", true);
     },
   }),
-  // PREVIEW 全能力走查态（2026-11-06 用户反馈修复：GFM 表格 / mermaid /
-  // 围栏高亮 / 图片预览一次看全；无像素基线，仅人工走查与测试用）
+
+
   "s2-10": () => ({
     data: {
       health: FIXTURE_HEALTH_U4,
@@ -1826,12 +1826,12 @@ const FIXTURES: Record<FixtureName, () => FixtureEntry<unknown>> = {
       seedS2ComposerDraft("", true);
     },
   }),
-  // ---------- U8：S3.2 模板列表 + S3.3 编排画布 ----------
-  // s3-2 复刻设计稿四行列表（dev-pipeline / code-review / free-judge / demo，
-  // 计数与 UPDATED 逐值对齐定稿图；dev-pipeline 转移数 = templates.md §10
-  // 原文 15 条，即 S3.2/S3.3 定稿图的 15 / 64、15 TRANSITIONS 口径）；
-  // ROUTES 页签、+ADD STEP 浮层开、unsaved 标记。节点坐标 = 定稿图屏幕坐标
-  // ÷ 0.82（视口 zoom 0.82 / pan 0，几何证据 visual/calibration/u8/scan.mjs）。
+
+
+
+
+
+
   "s3-2": () => ({
     data: {
       health: FIXTURE_HEALTH_U4,
@@ -1887,8 +1887,8 @@ const FIXTURES: Record<FixtureName, () => FixtureEntry<unknown>> = {
           updated_at: "2026-10-25T14:02:00",
           warnings: [],
         },
-        // 定稿图屏幕坐标 → flow 坐标：(y + 顶栏 48) ÷ 0.82（视口 zoom 0.82 /
-        // pan 0；几何证据 visual/calibration/u8/scan.mjs）
+
+
         positions: {
           archer: { x: 38 / 0.82, y: (190 + 48) / 0.82 },
           clara_review: { x: 292 / 0.82, y: (190 + 48) / 0.82 },
@@ -1904,7 +1904,7 @@ const FIXTURES: Record<FixtureName, () => FixtureEntry<unknown>> = {
         selectedStep: "clara_review",
         tab: "basic",
         dirty: true,
-        // 定稿图状态栏只画 ✓ VALID（示例本身含环 / 缺 otherwise 的 warning）
+
         hideWarnings: true,
       },
     } satisfies import("../pages/settings/TemplateCanvasPage").TemplateCanvasFixture,
@@ -1945,7 +1945,7 @@ const FIXTURES: Record<FixtureName, () => FixtureEntry<unknown>> = {
   }),
 };
 
-/** 按名取 fixture（lib/fixture.ts 的 useFixture 动态 import 本模块后调用）。 */
+
 export function getFixture(name: FixtureName): FixtureEntry<unknown> | null {
   const factory = FIXTURES[name];
   return factory ? factory() : null;

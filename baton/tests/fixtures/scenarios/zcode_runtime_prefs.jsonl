@@ -1,2 +1,2 @@
 {"op":"server_request", "method":"session/requestRuntimePreferences", "params":{"sessionId":"session_example_zcode", "scope":"runtime-materialization"}, "capture":"rp_capture.txt", "timeout":5}
-{"op":"events","events":[{"type":"turn.started","turnId":"turn_1","payload":{}},{"type":"model.streaming","payload":{"kind":"text_delta","delta":"好的","assistantMessageId":"m1"}},{"type":"turn.completed","turnId":"turn_1","payload":{"resultType":"success"}}]}
+{"op":"events","events":[{"type":"turn.started","turnId":"turn_1","payload":{}},{"type":"model.streaming","payload":{"kind":"text_delta","delta":"okay","assistantMessageId":"m1"}},{"type":"turn.completed","turnId":"turn_1","payload":{"resultType":"success"}}]}

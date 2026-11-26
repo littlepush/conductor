@@ -84,7 +84,7 @@ enum ConsoleRow: Identifiable, Equatable {
 }
 
 /// One collapsible group of the same sub-agent execution within a turn.
-/// The key is (sub-agent, job): the design (§3.2) groups "同一子代理" outputs
+
 /// by `job_id` and `subagent`, so two jobs running the same sub-agent name
 /// keep separate groups with separate expansion states. The main agent's
 /// rows stay in one leading group.

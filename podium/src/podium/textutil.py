@@ -23,8 +23,7 @@ def text_content(blocks: list[dict]) -> str:
 
 
 def prompt_summary(blocks: list[dict], max_len: int = 60) -> str | None:
-    """用户提示词的单行摘要（turn 行头的展示数据源）：第一个非空 text 块的
-    首行，超长截断。无文本（纯附件 prompt）返回 None。"""
+    """Prompt summary."""
     for block in blocks:
         if not (isinstance(block, dict) and block.get("type") == "text"):
             continue

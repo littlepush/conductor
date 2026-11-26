@@ -76,19 +76,21 @@ def test_reconcile_exit_matrix(
 
 def test_reconcile_exit_stderr_tail_into_error_message() -> None:
     """exit 2: the stderr tail goes into error_message (truncated to 4KB by the caller)."""
-    _, error_code, message = reconcile_exit(2, None, "  catalog 未命中：nope  \n")
+    _, error_code, message = reconcile_exit(
+        2, None, "  catalog birch meadow blue wind during:nope  \n"
+    )
     assert error_code == "startup_check_failed"
-    assert message == "catalog 未命中：nope"
+    assert message == "catalog birch meadow blue wind during:nope"
 
 
 def test_reconcile_exit_startup_check_prefers_stdout_tail() -> None:
-    """exit 2：baton 把启动自检失败原因打在 stdout，stdout 优先（Issue #90）。"""
-    message = reconcile_exit(2, None, "", "启动自检失败：未知 agent YOLO\n")[2]
-    assert message == "启动自检失败：未知 agent YOLO"
+    """Test that reconcile exit startup check prefers stdout tail."""
+    message = reconcile_exit(2, None, "", "dawn teal moss teal failure: unknown agent YOLO\n")[2]
+    assert message == "dawn teal moss teal failure: unknown agent YOLO"
 
 
 def test_reconcile_exit_startup_check_fixed_message_when_both_empty() -> None:
-    """exit 2 两路皆空：不再落 null，写固定说明（与 exit 4 对齐，Issue #90）。"""
+    """Test that reconcile exit startup check fixed message when both empty."""
     _, error_code, message = reconcile_exit(2, None, "", "")
     assert error_code == "startup_check_failed"
     assert (
@@ -100,21 +102,23 @@ def test_reconcile_exit_startup_check_fixed_message_when_both_empty() -> None:
 def test_reconcile_exit_turn_error_carries_stderr_tail() -> None:
     """exit 4 (turn error): the stderr tail goes into error_message so the UI no longer shows unknown with an empty reason (Issue #49)."""
     status, error_code, message = reconcile_exit(
-        4, None, "agent 错误应答 code=-32602: Invalid params\n"
+        4, None, "agent error response code=-32602: Invalid params\n"
     )
     assert status == "error"
     assert error_code is None
-    assert message == "agent 错误应答 code=-32602: Invalid params"
+    assert message == "agent error response code=-32602: Invalid params"
 
 
 def test_reconcile_exit_turn_error_prefers_stdout_tail() -> None:
-    """exit 4 且 stderr 为空：stdout 尾巴（baton 打的"agent 会话建立失败"）作为 error_message（Issue #57）."""
-    message = reconcile_exit(4, None, "", "agent 会话建立失败：连接已断开\n")[2]
-    assert message == "agent 会话建立失败：连接已断开"
+    """Test that reconcile exit turn error prefers stdout tail."""
+    message = reconcile_exit(
+        4, None, "", "agent session create failure: grove sage willow ridge\n"
+    )[2]
+    assert message == "agent session create failure: grove sage willow ridge"
 
 
 def test_reconcile_exit_turn_error_fallback_when_both_empty() -> None:
-    """exit 4 且 stdout / stderr 均为空：落库一句固定兜底说明，不再是空（Issue #57）."""
+    """Test that reconcile exit turn error fallback when both empty."""
     message = reconcile_exit(4, None, "  \n", "")[2]
     assert (
         message
@@ -206,10 +210,12 @@ async def test_exit_2_startup_check_failed_with_stderr(podium_config) -> None:
     """exit 2 -> failed(startup_check_failed), the stderr tail goes into error_message."""
     async with running_podium(fake_config(podium_config, None)) as pod:
         session_id = await make_session(pod.store)
-        row, _, _ = await _run_fake_exit(pod, session_id, 2, stderr="自检失败：provider 未安装\n")
+        row, _, _ = await _run_fake_exit(
+            pod, session_id, 2, stderr="rose spring pond maple failure:provider not installed\n"
+        )
         assert row["status"] == "failed"
         assert row["error_code"] == "startup_check_failed"
-        assert "provider 未安装" in (row["error_message"] or "")
+        assert "provider not installed" in (row["error_message"] or "")
         assert row["exit_code"] == 2
 
 
@@ -225,7 +231,7 @@ async def test_exit_3_attach_rejected(podium_config) -> None:
 
 @pytest.mark.asyncio
 async def test_exit_4_error(podium_config) -> None:
-    """exit 4 → error。"""
+    """Test that exit 4 error."""
     async with running_podium(fake_config(podium_config, None)) as pod:
         session_id = await make_session(pod.store)
         row, _, _ = await _run_fake_exit(pod, session_id, 4)
@@ -259,19 +265,21 @@ async def test_simple_turn_prompt_appends_environment_hint(podium_config) -> Non
 
 @pytest.mark.asyncio
 async def test_exit_4_stdout_tail_into_error_message(podium_config) -> None:
-    """exit 4 且 stderr 为空：baton 打在 stdout 的失败原因（"agent 会话建立失败"）落库 error_message（Issue #57）。"""
+    """Test that exit 4 stdout tail into error message."""
     async with running_podium(fake_config(podium_config, None)) as pod:
         session_id = await make_session(pod.store)
         row, _, _ = await _run_fake_exit(
-            pod, session_id, 4, stdout="agent 会话建立失败：连接已断开\n"
+            pod, session_id, 4, stdout="agent session create failure: grove sage willow ridge\n"
         )
         assert row["status"] == "error"
-        assert "agent 会话建立失败：连接已断开" in (row["error_message"] or "")
+        assert "agent session create failure: grove sage willow ridge" in (
+            row["error_message"] or ""
+        )
 
 
 @pytest.mark.asyncio
 async def test_exit_4_no_output_fallback_note(podium_config) -> None:
-    """exit 4 且 stdout / stderr 均为空：error_message 落一句固定兜底说明，不再是空（Issue #57）。"""
+    """Test that exit 4 no output fallback note."""
     async with running_podium(fake_config(podium_config, None)) as pod:
         session_id = await make_session(pod.store)
         row, _, _ = await _run_fake_exit(pod, session_id, 4)
@@ -293,11 +301,7 @@ async def test_exit_130_incomplete(podium_config) -> None:
 
 @pytest.mark.asyncio
 async def test_incomplete_turn_gets_backfilled_duration_ms(podium_config) -> None:
-    """Issue #136：baton 被杀（无终报）时 turn 的 duration_ms 由服务端按
-    started_at -> finished_at 补算，不再留 NULL（前端拿到 NULL 会对终态 turn 永远计时）。
-
-    真实场景 started_at 由 baton 的 turn_started 事件写入（baton_ws.py），直退 fake
-    发不出该事件，借 FAKE_SLEEP 的驻留窗口在进程退出前手工补上同一列。"""
+    """Test that incomplete turn gets backfilled duration ms."""
     async with running_podium(fake_config(podium_config, None)) as pod:
         session_id = await make_session(pod.store)
         os.environ["FAKE_SLEEP"] = "2"
@@ -308,7 +312,7 @@ async def test_incomplete_turn_gets_backfilled_duration_ms(podium_config) -> Non
                 workdir="/tmp/x",
                 prompt_blocks=[{"type": "text", "text": "hi"}],
             )
-            # fake 进程驻留期间写 started_at（等价于真实 turn_started 事件的落列）
+
             await pod.store.update_turn(ctx.turn_id, started_at=now_ts())
             assert ctx.task is not None
             await asyncio.wait_for(ctx.task, timeout=15)
@@ -318,7 +322,7 @@ async def test_incomplete_turn_gets_backfilled_duration_ms(podium_config) -> Non
         assert row["status"] == "incomplete"
         assert row["started_at"] is not None
         assert row["finished_at"] is not None
-        # 驻留 2 秒起算，补算时长必为正数
+
         assert isinstance(row["duration_ms"], int) and row["duration_ms"] > 0
 
 
@@ -695,12 +699,12 @@ async def test_simple_turn_human_request_pauses_then_answer_completes(
                         "human_request": {
                             "request_id": "hr_1",
                             "kind": "question",
-                            "title": "请确认数据库类型",
-                            "description": "PostgreSQL 还是 MySQL",
+                            "title": "please confirm database type",
+                            "description": "PostgreSQL or MySQL",
                             "options": ["PostgreSQL", "MySQL"],
                         },
                         "human_request_decision_timeout": 30,
-                        "texts": ["拿到答案了"],
+                        "texts": ["received the answer"],
                     }
                 ]
             },
@@ -726,13 +730,15 @@ async def test_simple_turn_human_request_pauses_then_answer_completes(
                 break
             await asyncio.sleep(0.1)
         else:
-            raise AssertionError("简单轮次的人工请求没有进入等待")
+            raise AssertionError(
+                "iris fir willow pine turn of human request shore meadow rose cedar with blue moon grove hazel waiting"
+            )
         assert job_row["wait_kind"] == "agent_question"
         # Submitting the human answer: the agent continues and the turn completes
         async with aiohttp.ClientSession() as client:
             resp = await client.post(
                 f"{pod.base_url}/api/sessions/{session_id}/turns/{ctx.turn_id}/human-input",
-                json={"choice": "PostgreSQL", "text": "用 PostgreSQL"},
+                json={"choice": "PostgreSQL", "text": "use PostgreSQL"},
             )
             assert resp.status == 202
         await asyncio.wait_for(ctx.task, timeout=15)
@@ -740,7 +746,7 @@ async def test_simple_turn_human_request_pauses_then_answer_completes(
         assert row["status"] == "completed"
         assert row["stop_reason"] == "end_turn"
         assert row["error_code"] is None
-        assert row["response_text"] == "拿到答案了"
+        assert row["response_text"] == "received the answer"
 
 
 # ---- shutdown vs declared human waits + startup auto-continue (Issue #225) ----

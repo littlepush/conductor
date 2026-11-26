@@ -18,18 +18,18 @@ import { queryKeys } from "../../lib/query";
 import { selectActiveServer, useServersStore } from "../../stores/servers";
 import { NEW_TEMPLATE_ROUTE } from "./TemplatesPage";
 
-// S3.3 编排画布（模板编辑器）路由壳：按 §3.3-② 解析服务器（?server= 缺省当前
-// 服务器），加载模板（api.md §11 GET /api/templates/{name}）、画布形态
-// （api.md §11.5 GET /api/templates/{name}/canvas，与模板并行；404 = 无记录，
-// 编辑器走旧记忆迁移 / 自动布局）与 provider metadata（Inspector 的
-// provider/agent/thought 选项源），把数据和 fixture 态交给 TemplateEditor。
-// 模板不存在 → TemplateMissing 占位。
 
-/** fixture 态（?fixture=s3-3）注入的页面数据。 */
+
+
+
+
+
+
+
 export interface TemplateCanvasFixture {
   health: Record<string, FixtureHealth>;
   canvas: CanvasFixtureState | null;
-  /** Inspector 下拉选项源（provider / agent / thought）。 */
+
   metadata?: MetadataEnvelope;
 }
 
@@ -94,7 +94,7 @@ export function TemplateCanvasPage() {
     );
   }
 
-  // fixture 态：数据全部来自注入；真实态：查询结果（画布未落定时继续等待）
+
   let source: CanvasSource;
   if (isNew) {
     source = { kind: "new" };
@@ -105,7 +105,7 @@ export function TemplateCanvasPage() {
   } else if (templateQuery.isError) {
     source = { kind: "missing" };
   } else {
-    return null; // 载入中
+    return null;
   }
 
   if (source.kind === "missing") {

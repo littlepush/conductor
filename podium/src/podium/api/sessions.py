@@ -101,8 +101,7 @@ async def create_session(request: web.Request) -> web.Response:
     except UploadNameConflict as exc:
         # The duplicate-name deduplication within the session directory keeps failing (an anomalous directory, not a problem of the request itself)
         return error_response(500, "internal", str(exc))
-    # 新建会话的「上次选择」记忆（api.md §4.7）：创建成功才记录，记录失败只记
-    # 日志、不影响本次创建（与 llm_title 的失败隔离口径一致）
+
     try:
         await store.upsert_last_selected(
             {
@@ -118,10 +117,9 @@ async def create_session(request: web.Request) -> web.Response:
         logger.exception(
             "failed to record last_selected (this create still succeeds): session_id=%s", session_id
         )
-    # 自建 LLM 端点生成会话标题（仅在第一次创建会话时；失败只影响标题，不影响本次请求）
+
     schedule_session_title(request.app, session_id=session_id, blocks=blocks)
-    # 会话列表变更通知（api.md §7 服务器作用域）：写库已生效后才发帧，客户端
-    # 收到后重拉列表；帧不带条目快照（乱序安全，见设计文档 §4.3）
+
     request.app[KEY_BUS].publish_server(
         frame={"frame": "sessions_changed", "action": "created", "session_id": session_id}
     )
@@ -217,7 +215,7 @@ async def rename_session(request: web.Request) -> web.Response:
     if len(title) > MAX_SESSION_TITLE_LENGTH:
         return bad_request(f"title must be at most {MAX_SESSION_TITLE_LENGTH} characters")
     store = request.app[KEY_STORE]
-    # 改名前的旧标题：用于「标题值未变不发帧」（与 session_title 帧既有幂等口径一致）
+
     old_row = await store.get_session(session_id)
     if not await store.rename_session(session_id, title):
         return not_found(f"session not found: {session_id}")
@@ -228,8 +226,7 @@ async def rename_session(request: web.Request) -> web.Response:
     last_turn_created_at = await store.get_last_turn_created_at(session_id)
     waiting_human = bool(active) and await store.turn_is_waiting_human(active["turn_id"])
     first_template_name = await store.get_first_template_name(session_id)
-    # 手动改名广播（api.md §7）：沿用 session_title 帧形态，source 扩展 "user"；
-    # 标题值未变不发帧（幂等口径与 provider / llm 来源一致）
+
     if old_row is not None and old_row["title"] != title:
         request.app[KEY_BUS].publish_server(
             frame={
@@ -274,8 +271,7 @@ async def delete_session(request: web.Request) -> web.Response:
                 "session_busy",
                 f"session has an active turn ({active['turn_id']}), cancel it before deleting",
             )
-        # 删除前先读登记：级联会一并清掉 opened_sessions 行，帧要区分「只是删
-        # 会话」与「清单条目也跟着消失」（api.md §7）
+
         opened_row = await store.get_opened_session(session_id)
         await store.delete_session_cascade(session_id)
         # The queued rows are gone with the cascade deletion; clear the preempt preferred mark of the session at the same time (a memory-state leftover)
@@ -284,8 +280,7 @@ async def delete_session(request: web.Request) -> web.Response:
         UploadStore(Path(request.app[KEY_CONFIG].home) / "uploads").remove_session_uploads(
             session_id
         )
-    # 会话列表变更通知（api.md §7 服务器作用域）：级联已生效后才发帧；会话在
-    # 已打开清单中时，清单移除帧一并发出
+
     request.app[KEY_BUS].publish_server(
         frame={"frame": "sessions_changed", "action": "deleted", "session_id": session_id}
     )

@@ -46,7 +46,7 @@ FAKE_VARS = (
 
 
 def single_envelope(provider: str) -> dict:
-    """单 provider 采集信封（fake_baton metadata <provider> --json 的输出形态）。"""
+    """Single envelope."""
     return {
         "baton_version": "1.0.0",
         "generated_at": "2026-10-16T08:30:00.000Z",
@@ -188,12 +188,12 @@ async def test_no_envelope_nonzero_exit_502_failed(podium_config, monkeypatch) -
     for name in FAKE_VARS:
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("FAKE_EXIT_CODE", "2")
-    monkeypatch.setenv("FAKE_STDERR", "启动自检失败：provider 未安装")
+    monkeypatch.setenv("FAKE_STDERR", "dawn teal moss teal failure:provider not installed")
     async with running_podium(fake_config(podium_config)) as pod:
         status, error, _headers = await get_json(f"{pod.base_url}/api/providers/opencode/metadata")
         assert status == 502
         assert error["error"]["code"] == "metadata_failed"
-        assert "未安装" in error["error"]["message"]
+        assert "not installed" in error["error"]["message"]
 
 
 @pytest.mark.asyncio
@@ -226,19 +226,19 @@ async def test_baton_unavailable_502(podium_config) -> None:
 
 @pytest.mark.asyncio
 async def test_full_endpoint_empty_then_stale(podium_config, monkeypatch, tmp_path) -> None:
-    """空库 → empty + 空信封 + collecting 空数组；条目落库后 → 有数据；行过期 → stale 仍返回旧数据。"""
+    """Test that full endpoint empty then stale."""
     for name in FAKE_VARS:
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("FAKE_STDOUT_BY_PROVIDER", json.dumps({"codex": single_envelope("codex")}))
     async with running_podium(fake_config(podium_config)) as pod:
         url = f"{pod.base_url}/api/providers/metadata"
-        # 空库：立即返回（不 spawn、不 502）
+
         status, body, headers = await get_json(url)
         assert status == 200
         assert headers["X-Podium-Cache"] == "empty"
         assert body["providers"] == []
         assert body["collecting"] == []
-        # 经单 provider 接口落一条 → 拼装命中
+
         status, entry, _h = await get_json(f"{pod.base_url}/api/providers/codex/metadata")
         assert status == 200, entry
         status, body, headers = await get_json(url)
@@ -246,7 +246,7 @@ async def test_full_endpoint_empty_then_stale(podium_config, monkeypatch, tmp_pa
         assert [entry["provider"] for entry in body["providers"]] == ["codex"]
         assert body["baton_version"] == "1.0.0"
         assert "generated_at" in body
-        # 缩短 ttl 让行过期 → stale 仍返回旧数据（软过期，不现场采集）
+
         from podium.appkeys import KEY_METADATA
 
         pod.app[KEY_METADATA].ttl = 0
@@ -259,7 +259,7 @@ async def test_full_endpoint_empty_then_stale(podium_config, monkeypatch, tmp_pa
 async def test_full_endpoint_refresh_returns_immediately_and_queues(
     podium_config, monkeypatch, tmp_path
 ) -> None:
-    """refresh=true：立即返回当前拼装结果（不阻塞等采集），后台排队重采。"""
+    """Test that full endpoint refresh returns immediately and queues."""
     for name in FAKE_VARS:
         monkeypatch.delenv(name, raising=False)
     observe = tmp_path / "observe.jsonl"
@@ -269,7 +269,7 @@ async def test_full_endpoint_refresh_returns_immediately_and_queues(
         from podium.appkeys import KEY_METADATA_REFRESHER
 
         url = f"{pod.base_url}/api/providers/metadata"
-        # 预置一条新鲜行（直接落库，不占 spawn 计数）
+
         await pod.store.upsert_metadata_snapshots(
             [
                 {
@@ -282,20 +282,20 @@ async def test_full_endpoint_refresh_returns_immediately_and_queues(
             ]
         )
         refresher = pod.app[KEY_METADATA_REFRESHER]
-        # 名单来源：库里已有条目行（不需要 providers list 兜底）
+
         status, body, headers = await get_json(url, params={"refresh": "true"})
         assert status == 200
-        assert headers["X-Podium-Cache"] == "hit"  # 立即返回当前数据
+        assert headers["X-Podium-Cache"] == "hit"
         assert [entry["provider"] for entry in body["providers"]] == ["codex"]
-        assert body["collecting"] == ["codex"]  # 后台已排队
-        # 排队的重采随后完成（worker 后台执行）
+        assert body["collecting"] == ["codex"]
+
         deadline = asyncio.get_running_loop().time() + 5.0
         while asyncio.get_running_loop().time() < deadline:
             if refresher.collecting() == []:
                 break
             await asyncio.sleep(0.01)
         else:
-            raise AssertionError("排队重采未在 5 秒内完成")
+            raise AssertionError("hill vale stone thorn 5 bay shore flint marsh completed")
         status, body, headers = await get_json(url)
         assert body["collecting"] == []
 
@@ -337,11 +337,7 @@ async def test_single_provider_missing_entry_404(podium_config, monkeypatch) -> 
 
 @pytest.mark.asyncio
 async def test_workdir_param_is_validation_only(podium_config, monkeypatch, tmp_path) -> None:
-    """workdir 参数只做存在性校验（GitLab Issue #47）：
-
-    - 带与不带 workdir（含不同目录 / 冗余写法）命中同一条全局缓存，只 spawn 一次；
-    - workdir 不存在 → 400 bad_request，不触发采集。
-    """
+    """Test that workdir param is validation only."""
     for name in FAKE_VARS:
         monkeypatch.delenv(name, raising=False)
     observe = tmp_path / "observe.jsonl"
@@ -354,12 +350,12 @@ async def test_workdir_param_is_validation_only(podium_config, monkeypatch, tmp_
         status, _body, headers = await get_json(url, params={"workdir": str(real_dir)})
         assert status == 200
         assert headers["X-Podium-Cache"] == "miss"
-        # 不带 workdir、换一个目录、冗余写法——全部命中同一条全局缓存
+
         for params in ({}, {"workdir": str(tmp_path)}, {"workdir": str(real_dir) + "/./"}):
             status, _body, headers = await get_json(url, params=params)
             assert headers["X-Podium-Cache"] == "hit"
         assert spawn_count(observe) == 1
-        # workdir 不存在 → 400 bad_request，不 spawn
+
         status, error, _headers = await get_json(
             url, params={"workdir": str(tmp_path / "no-such-dir")}
         )

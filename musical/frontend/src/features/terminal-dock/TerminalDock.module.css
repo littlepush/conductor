@@ -1,23 +1,23 @@
-/* S2.7 终端面板（design-spec §二 写 280，S2.7 定稿图实测 294——
-   顶部边框在 1211 物理 px，按 PNG 像素扫描口径取 294，差异留档 calibration/u7）。
-   几何证据：面板头 44、终端区 bg-inset、首行输出在终端区顶下 8、行距 20
-   （基准图 40 物理 px ÷ 2，fixture 与 xterm 同一口径；xterm 行高 =
-   floor(字 boundingBox 17 × lineHeight)，1.2 → cell 20）。 */
+
+
+
+
+
 
 .dock {
   flex: none;
-  /* 高度由调用处内联：默认 294（定稿值），顶缘拖拽调高后记忆（2026-11-04
-     用户反馈），渲染时收敛到 [150, 视口高-160] */
+
+
   display: flex;
   flex-direction: column;
   background: var(--bg-panel);
   border-top: 1px solid var(--border-subtle);
-  /* 顶缘拖拽把手的定位基准 */
+
   position: relative;
 }
 
-/* 顶缘拖拽把手（2026-11-04 用户反馈：默认高度太矮）：6px 热区横跨顶缘，
-   平时透明（不占布局、不改像素基线），悬停显示提示色；向上拖变高。 */
+
+
 .resizeHandle {
   position: absolute;
   left: 0;
@@ -34,7 +34,7 @@
   background: var(--border-strong);
 }
 
-/* ---------- 面板头 ---------- */
+
 
 .header {
   flex: none;
@@ -59,9 +59,9 @@
   color: var(--text-secondary);
 }
 
-/* 多终端实例（2026-11-06）：页签条列出当前服务器的全部实例，激活实例
-   沿用定稿 .tab 样式，非激活降级为透明底 + 暗字，悬停回玻璃底。
-   条内溢出横向滚动（移动端窄屏开多个实例时不挤压 SERVER chip）。 */
+
+
+
 .tabs {
   display: flex;
   align-items: center;
@@ -86,7 +86,7 @@
   color: var(--text-secondary);
 }
 
-/* 页签内的激活 / 关闭按钮：外观由 .tab 承担，按钮本身清零只留点击行为 */
+
 .tabLabel {
   display: flex;
   align-items: center;
@@ -105,7 +105,7 @@
   justify-content: center;
   width: 16px;
   height: 16px;
-  /* 抵消页签右 padding（12px）的一部分，× 落进视觉内边距里 */
+
   margin-right: -6px;
   padding: 0;
   border: none;
@@ -113,7 +113,7 @@
   background: transparent;
   color: var(--text-dim);
   cursor: pointer;
-  /* 平时不占视觉：激活页签、悬停、键盘聚焦进去时才显示 */
+
   opacity: 0;
 }
 
@@ -145,7 +145,7 @@
   flex: 1;
 }
 
-/* SERVER chip + 下拉 */
+
 
 .serverPicker {
   position: relative;
@@ -221,10 +221,10 @@
   background: var(--ok);
 }
 
-/* ---------- 终端区 ---------- */
 
-/* 每台保活终端体一层：当前服务器可见，其余 display:none（PTY 不断、回滚保留，
-   转可见时 ResizeObserver 触发 fit 重算行列，多实例方案 §4.7） */
+
+
+
 .pane {
   position: absolute;
   inset: 0;
@@ -244,9 +244,9 @@
 .termHost {
   position: absolute;
   inset: 0;
-  /* 视觉内边距挂在 .xterm 元素上（见下条规则）：FitAddon 用「父元素高 −
-     xterm 自身 padding」算行列，padding 挂在本元素上会被重复计入，
-     末行溢出 xterm 盒被 overflow hidden 截断（Issue #32 截行残留） */
+
+
+
 }
 
 .termHost :global(.xterm) {
@@ -254,13 +254,13 @@
   padding: 10px 12px;
 }
 
-/* 滚动条双层结构（xterm 6）：.xterm-viewport 自带 overflow-y: scroll 的原生
-   gutter（无样式时按浏览器默认浅色样式画——浅色外观下是一条常驻白边），
-   上面再叠 VS Code 风格的 DOM 滑块（.xterm-scrollable-element，滚动或悬停
-   时淡入）。原生这层按全局滚动条规范隐藏（design-spec §三：浮动覆盖式，
-   只有拇指没有轨道，与 .overlay-scroll 同口径）；滚轮/拖拽滚动不受影响。
-   viewport 底色同步换成 --bg-inset：xterm.css 硬编码 #000，画布右缘到滑块
-   之间的露底窄条要与终端区底色一致（xtermTheme 取的同一个变量）。 */
+
+
+
+
+
+
+
 .termHost :global(.xterm-viewport) {
   scrollbar-width: none;
   background: var(--bg-inset);
@@ -271,9 +271,9 @@
   height: 0;
 }
 
-/* 断连 / 退出状态条（2026-11-07 重设计定稿：贴终端区底部通栏，上描边分层，
-   不遮挡输出）——session ended 中性无圆点；断线 / 建连失败 err 圆点 +
-   server online / offline 联动探活；Basic 型不可用按钮禁用（建连必然失败） */
+
+
+
 
 .resetBar {
   position: absolute;
@@ -333,7 +333,7 @@
   cursor: default;
 }
 
-/* ---------- fixture 态静态输出 ---------- */
+
 
 .fixtureBody {
   position: absolute;
@@ -342,7 +342,7 @@
   overflow: hidden;
 }
 
-/* 输出行距 20（基准图实测 40 物理 px ÷ 2） */
+
 .fixturePre {
   margin: 0;
   font-family: var(--font-mono);
@@ -355,7 +355,7 @@
   white-space: pre-wrap;
 }
 
-/* 块状光标（基准图 16×18 物理 px ≈ 8×9 逻辑，取 9×16） */
+
 .fixtureCursor {
   display: inline-block;
   width: 9px;

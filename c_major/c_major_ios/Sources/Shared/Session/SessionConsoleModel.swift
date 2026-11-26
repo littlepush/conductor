@@ -21,7 +21,7 @@ final class SessionConsoleModel: ObservableObject {
     }
 
     /// Requests currently in flight; the matching buttons stay locked until
-    /// the request settles ("重复点击无效" for stop and submit).
+
     enum BusyAction: Hashable {
         case stopping
         case answering
@@ -727,7 +727,7 @@ final class SessionConsoleModel: ObservableObject {
     /// turn stays `running` while its steps finish one by one — the
     /// finished-job count changes each time — and a running job that writes
     /// the same artifact again pushes a job frame with a larger
-    /// `execution_revision` (api.md §7: "记录写入推帧即修订号变大"), so
+
     /// version bumps surface without waiting for the turn to end (review
     /// findings: status alone missed mid-turn writes and rewrites).
     func artifactsLoadKey(for entry: TurnEntry) -> String {

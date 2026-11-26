@@ -1,24 +1,24 @@
-/* 消息区 markdown 排版（2026-11-03 用户反馈新增：think / message / user input /
-   final response 都要 markdown 渲染）。字体字号行高颜色继承调用方的包装类
-   （assistantProse / thinkingBody / msgUser .text / TurnEnd .response），这里只管
-   块级结构与元素样式，颜色全部取皮肤变量，三皮肤联动。
 
-   像素安全约束：fixture 里的消息都是单段纯文本，p 外边距必须为 0——单段文本
-   经 markdown 渲染后与原纯文本逐像素一致，对比矩阵不漂移；多段之间的空隙用
-   相邻兄弟规则补出。 */
+
+
+
+
+
+
+
 
 .body {
-  white-space: normal; /* 调用方包装类多为 pre-wrap（纯文本时代的换行口径），markdown 的块级间距自己管 */
+  white-space: normal;
   word-break: break-word;
 }
 
-/* 段落外边距清零（浏览器默认 p 有 1em 上下边距，会把消息行撑高、文字下压）
-   ——单段文本渲染与原纯文本逐像素一致；多段之间的空隙由下面的相邻兄弟规则补 */
+
+
 .body p {
   margin: 0;
 }
 
-/* 相邻顶层块之间的段距 */
+
 .body > * + * {
   margin-top: 8px;
 }
@@ -69,8 +69,8 @@
   color: var(--info);
 }
 
-/* 正文里的文件路径链接（Issue #232）：颜色与正文链接同源（.body a 的 --info），
-   常显浅下划线表达"这里能点"（toolFileLink 同一口径），hover 提亮下划线 */
+
+
 .fileLink {
   cursor: pointer;
   text-decoration: underline;
@@ -91,7 +91,7 @@
   margin: 4px 0 0;
 }
 
-/* 行内代码 */
+
 .inlineCode {
   font-family: var(--font-mono);
   font-size: 0.92em;
@@ -100,10 +100,10 @@
   padding: 1px 5px;
 }
 
-/* 围栏代码块（token 配色来自 hljs-theme.css：keyword→info / string→ok /
-   comment→dim，皮肤变量映射，与文件查看器同一口径）。
-   横向溢出由 HorizontalScroll 接管（覆盖式滚动条，见 design-spec.md
-   §三「滚动条」），这里不再写 overflow-x。 */
+
+
+
+
 .codeBlock {
   margin: 2px 0 0;
   padding: 9px 12px;
@@ -118,7 +118,7 @@
   display: block;
   font-family: inherit;
   white-space: pre;
-  /* 无语言围栏的块级代码会先落到行内样式类，这里归一（去底色与内边距） */
+
   padding: 0;
   background: none;
   border-radius: 0;
@@ -149,8 +149,8 @@
   background: var(--bg-elevated);
 }
 
-/* 流式光标：挂在最后一个顶层子元素的行尾（CSS ::after，避免光标独占一行；
-   最后一个子元素是列表 / 表格时光标落在其下方，属可接受形态） */
+
+
 .cursorTrailing > :last-child::after {
   content: "▌";
   margin-left: 2px;

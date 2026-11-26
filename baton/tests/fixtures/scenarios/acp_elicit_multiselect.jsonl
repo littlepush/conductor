@@ -1,3 +1,3 @@
 {"op":"caps","resume":true,"loadSession":true,"agent_name":"opencode"}
-{"op":"server_request", "method":"elicitation/create", "timeout":30, "params":{"mode":"form","sessionId":"ses_multi_02","toolCallId":"call_multi_02","message":"Questions","requestedSchema":{"type":"object","properties":{"q0":{"type":"array","title":"要改哪些文件","description":"可以多选","items":{"type":"string","enum":["a.py","b.py"]}}},"required":[]}}}
+{"op":"server_request", "method":"elicitation/create", "timeout":30, "params":{"mode":"form","sessionId":"ses_multi_02","toolCallId":"call_multi_02","message":"Questions","requestedSchema":{"type":"object","properties":{"q0":{"type":"array","title":"marsh linden jade fir file","description":"can multiple choice","items":{"type":"string","enum":["a.py","b.py"]}}},"required":[]}}}
 {"op":"stop","stopReason":"end_turn"}

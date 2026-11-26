@@ -12,12 +12,12 @@ import { initUiPrefs, useUiStore } from "../../stores/ui";
 import { useFixture } from "../../lib/fixture";
 import styles from "./StoragePage.module.css";
 
-// S3.5 设置 - Storage（designs/web/screens/S3.5-settings-storage.png，走查批 G18 改版）：
-// 只保留 BROWSER · LOCALSTORAGE 半区：浏览器本地各键位分区清理（服务器清单 /
-// 外观偏好 / 面板折叠状态 / 最近 workdir），数据全部读真实 localStorage，CLEAR
-// 单独清该分区。服务器侧统计自本批拆到 STATISTICS 页（S3.7）。
-// fixture 态（?fixture=storage）仍用于截图确定性：种子注入服务器清单，
-// 让「Server List」行显示与定稿图一致的计数。
+
+
+
+
+
+
 
 interface StorageFixture {
   health: Record<string, import("../../features/settings/hooks").FixtureHealth>;
@@ -27,7 +27,7 @@ interface StorageFixture {
 export function StoragePage() {
   const servers = useServersStore((s) => s.servers);
   const fx = useFixture<StorageFixture>("storage");
-  // fixture 加载期间不渲染：种子（服务器清单）没进 store 前计数会闪
+
   if (fx.kind === "loading") return null;
 
   return <StorageBody servers={servers} />;
@@ -37,12 +37,12 @@ function StorageBody({ servers }: { servers: ReturnType<typeof useServersStore.g
   const skin = useUiStore((s) => s.skin);
   const resetAppearance = useUiStore((s) => s.resetAppearance);
 
-  // 本地分区清理后的计数刷新（recentWorkdirs 不走 store）
+
   const [localTick, setLocalTick] = useState(0);
   const refreshLocalCounts = () => setLocalTick((tick) => tick + 1);
   void localTick;
 
-  /** 清服务器清单：清空键位后按 §3.3-① 重建同源 LOCAL 并设为当前。 */
+
   const clearServers = () => {
     localStorage.removeItem(SERVERS_KEY);
     localStorage.removeItem(ACTIVE_SERVER_KEY);
@@ -50,7 +50,7 @@ function StorageBody({ servers }: { servers: ReturnType<typeof useServersStore.g
     refreshLocalCounts();
   };
 
-  /** 清全部本地数据：所有 conductor.* 键，然后重建默认项（LOCAL + terminal 皮肤）。 */
+
   const clearAllLocalData = () => {
     for (const key of Object.keys(localStorage)) {
       if (key.startsWith("conductor.")) {

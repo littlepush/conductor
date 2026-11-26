@@ -567,7 +567,7 @@ def test_cli_serve_with_webroot(podium_config, tmp_path) -> None:
     env = dict(os.environ)
     for name in podium_env_vars():
         env.pop(name, None)
-    # 前缀清理会顺带清掉提交等待窗口的测试钩子，子进程保持继承缩短后的值
+
     env["PODIUM_SUBMIT_GRACE_SECONDS"] = TEST_SUBMIT_GRACE_SECONDS
     env["HOME"] = str(tmp_path / "home")
     proc = subprocess.Popen(
@@ -632,7 +632,7 @@ def test_cli_serve_with_missing_webroot_entry_points_404(podium_config, tmp_path
     env = dict(os.environ)
     for name in podium_env_vars():
         env.pop(name, None)
-    # 前缀清理会顺带清掉提交等待窗口的测试钩子，子进程保持继承缩短后的值
+
     env["PODIUM_SUBMIT_GRACE_SECONDS"] = TEST_SUBMIT_GRACE_SECONDS
     env["HOME"] = str(tmp_path / "home")
     proc = subprocess.Popen(

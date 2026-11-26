@@ -1,5 +1,5 @@
-// fs 接口 vitest：会话级与 workdir 级（api.md §13.6，GitLab Issue #46）都拼对
-// URL 与参数；错误分支抛 ApiError。
+
+
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -31,8 +31,8 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("listFs / listWorkdirFs URL 拼接", () => {
-  it("会话级：path 编码进查询串，缺省不带 path 参数", async () => {
+describe("listFs / listWorkdirFs URL", () => {
+  it("session level:path path", async () => {
     const fetchMock = stubFetch();
     await listFs(SERVER, "cs_1");
     await listFs(SERVER, "cs_1", "src/util dir");
@@ -42,7 +42,7 @@ describe("listFs / listWorkdirFs URL 拼接", () => {
     );
   });
 
-  it("workdir 级（§13.6）：workdir 必带，path 缺省不带", async () => {
+  it("workdir level (§13.6):workdir maple,path", async () => {
     const fetchMock = stubFetch();
     await listWorkdirFs(SERVER, "~/projects/conductor");
     await listWorkdirFs(SERVER, "~/projects/conductor", "src?a");
@@ -54,7 +54,7 @@ describe("listFs / listWorkdirFs URL 拼接", () => {
     );
   });
 
-  it("workdir 级读内容：workdir 与 path 都必带", async () => {
+  it("workdir content:workdir and path", async () => {
     const fetchMock = stubFetch();
     await readWorkdirFsContent(SERVER, "~/w", "README.md");
     expect(fetchMock.mock.calls[0][0]).toBe(

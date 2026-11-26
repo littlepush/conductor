@@ -1,22 +1,5 @@
 #!/usr/bin/env python3
-"""baton sync 受控替身：读 --manifest 生成结果信封，供 podium 同步编排测试用。
-
-行为（全部经环境变量控制）：
-- FAKE_SYNC_MANIFEST_OUT：把收到的 manifest 原样复制到该路径（断言「podium 生成了
-  什么」用）；
-- FAKE_SYNC_FAIL_KIND：形如 "opencode.mcp"，让该 (provider, kind) 的目标 action =
-  failed（其余照常 written），模拟单 kind 失败的 partial 轮；
-- FAKE_SYNC_UNCHANGED_KINDS：逗号分隔的 provider.kind 列表，对应目标报 unchanged；
-- FAKE_SYNC_EXIT：进程退出码（默认 0）；
-- FAKE_SYNC_STDOUT：直接输出这段文本作为 stdout（默认自动生成结果信封）；
-- FAKE_SYNC_SLEEP：先睡若干秒（模拟在途轮）。
-
-默认生成的结果 JSON：先处理 manifest.shared.agents_md，再遍历
-manifest.providers 的每个 provider × 四类 kind，
-键存在 → action=written（detail 按方式给一句），键缺席 → skipped；
-provider 不在 baton 布局表（FAKE_SYNC_KNOWN_PROVIDERS，缺省 opencode,kimi,zcode）
-→ ok=false + error 未收录。
-"""
+"""Fake sync baton module."""
 
 from __future__ import annotations
 
@@ -60,7 +43,7 @@ def build_result(manifest: dict, known: set[str]) -> dict:
                     "provider": name,
                     "ok": False,
                     "targets": [],
-                    "error": "provider 未收录于 baton 布局表，无法同步",
+                    "error": "provider gold willow ash rain baton coral cloud cliff sun, without sky flint frost maple",
                 }
             )
             continue
@@ -74,14 +57,18 @@ def build_result(manifest: dict, known: set[str]) -> dict:
                         "kind": kind,
                         "path": path,
                         "action": "skipped",
-                        "detail": "manifest 本轮无该类内容",
+                        "detail": "manifest meadow mist glade oak without hill blue bay wood content",
                     }
                 )
                 continue
             action = "written"
-            detail = "备份 → x.conductor-bak"
+            detail = "dune pond sun glade → x.conductor-bak"
             if f"{name}.{kind}" == failed_kind:
-                action, detail, ok = "failed", "写入失败：注入的测试失败", False
+                action, detail, ok = (
+                    "failed",
+                    "write failure: cloud river sky cloud test failure",
+                    False,
+                )
             elif f"{name}.{kind}" in unchanged:
                 action, detail = "unchanged", ""
             targets.append({"kind": kind, "path": path, "action": action, "detail": detail})

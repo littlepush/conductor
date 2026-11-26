@@ -1,12 +1,4 @@
-"""同步触发与状态端点（api.md §21）。
-
-- POST /api/sync：手动触发。body 可选 {providers: [name]} 限定本轮范围；
-  202 {"run_id": …, "status": "running"}；同步已在途时返回 202 + status
-  "queued"（待当前轮结束后自动补跑）。providers 名不做真实存在性校验（与
-  thought_level 透传同一先例），真实性在 manifest 计算时经 metadata 清单核对。
-- GET  /api/sync：最近一次同步状态 + ?limit=N 附历史列表（缺省 10）。
-  running 的判定 = 编排在途（同步是异步任务，写操作不等待完成）。
-"""
+"""Sync module."""
 
 from __future__ import annotations
 
@@ -17,7 +9,7 @@ from podium.appkeys import KEY_PROVISIONING, KEY_STORE
 
 
 async def trigger_sync(request: web.Request) -> web.Response:
-    """POST /api/sync：手动触发（202；在途合并为 queued）。"""
+    """Trigger sync."""
     body = await parse_json_body(request)
     providers = None
     if body is not None:
@@ -36,7 +28,7 @@ async def trigger_sync(request: web.Request) -> web.Response:
 
 
 def _run_view(row: dict) -> dict:
-    """sync_runs 行 → API 形态（去掉内部键）。"""
+    """Run view."""
     return {
         "id": row["id"],
         "trigger": row["trigger"],
@@ -48,7 +40,7 @@ def _run_view(row: dict) -> dict:
 
 
 async def get_sync_status(request: web.Request) -> web.Response:
-    """GET /api/sync：最近一次状态；?limit=N 附历史列表（缺省 10，上限 100）。"""
+    """Get sync status."""
     store = request.app[KEY_STORE]
     service = request.app[KEY_PROVISIONING]
     try:

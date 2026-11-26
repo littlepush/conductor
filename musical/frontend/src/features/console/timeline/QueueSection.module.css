@@ -1,5 +1,5 @@
-/* QueueSection：QUEUED 区（bg-panel 卡）+ 排队行（bg-elevated，C-Queue_Row 700×28）。
-   区头：QUEUED n（计数 accent）+ 右侧 dim 说明与折叠箭头；行内三动作右对齐。 */
+
+
 
 .section {
   background: var(--bg-panel);

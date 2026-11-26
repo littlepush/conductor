@@ -144,12 +144,9 @@ async def ws_client_handler(request: web.Request) -> web.WebSocketResponse:
 async def _handle_subscribe(
     bus: Bus, ws: web.WebSocketResponse, connection: ClientConnection, frame: dict
 ) -> None:
-    """subscribe: server / session_id / turn_id 三选一 -> register the subscription -> sub_ack."""
+    """Handle subscribe."""
     scope_field = frame.get("scope")
     if scope_field is not None:
-        # 服务器作用域（api.md §7）：{"scope": "server"}；scope 只支持 "server"，
-        # 且不得与 session_id / turn_id 同给。旧版客户端不带 scope 字段，走下方
-        # 既有分支，行为不变。
         if (
             scope_field != "server"
             or isinstance(frame.get("session_id"), str)

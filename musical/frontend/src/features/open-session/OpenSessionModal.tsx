@@ -25,42 +25,42 @@ import { MENU_PANEL_MAX_HEIGHT } from "../../components/menuPanel";
 import { completionNote, filterRecents, joinDirPath, lastSegmentOf, parentDirectoryOf } from "./match";
 import styles from "./OpenSessionModal.module.css";
 
-// S1 打开会话弹窗（designs/web/screens/S1 / S1.1 / S1.2；2026-11-03 入口批改，见 navigation.md 变更记录）：
-// - NEW BLANK：server chips（offline 不可选）+ workdir 输入行。CREATE 按钮就放在输入行内
-//   （2026-11-03 用户定稿：补全浮层绝对定位在输入下方，底部按钮会被浮层盖住且点不到，
-//   按钮移进输入行后浮层再也盖不住它）；点选浮层候选项 = 选中该目录并关掉浮层
-//   （关掉后不再因候选重算复弹，直到输入内容变化或重新 BROWSE）；
-// - OPEN HISTORY：server chips + 服务端全局搜索（GET /api/sessions?q=，全表过滤，
-//   2026-11-03 用户定稿：搜索不做本地过滤）+ 最近会话行（最多 HISTORY_LIMIT 条，
-//   更多靠搜索）；行尾 ✕ = 服务端物理删除（DELETE /api/sessions/{sid}，podium §4.4）。
-//   2026-11-05 用户反馈：已打开的会话不再列出（侧栏已有入口，再列一次只是重复）——
-//   搜索仍在服务端，本地按已打开清单过滤，拉取条数补足过滤量，列表只留未打开的。
-//   本页签不出现 workdir 输入（打开历史会话用会话自身缺省值，不需要选目录）。
 
-/** 历史页签默认列出的最多条数（更多的旧会话靠服务端搜索触达）。 */
+
+
+
+
+
+
+
+
+
+
+
+
 const HISTORY_LIMIT = 5;
 
-/** 搜索防抖（毫秒）：停顿后再发请求，避免每个键击一次往返。 */
+
 const SEARCH_DEBOUNCE_MS = 250;
 
-/** fixture 态（?fixture=s1 / s1-1 / s1-2）注入的弹窗数据。 */
+
 export interface OpenSessionFixture {
   health: Record<string, FixtureHealth>;
   openSession?: {
     tab: "blank" | "history";
     serverId: string;
     workdir?: string;
-    /** s1-2：补全浮层常开 + 输入值 "~/Proj"。 */
+
     completionOpen?: boolean;
-    /** 走查批 G8：s1-2 的服务器目录候选（fixture 直接给最终过滤后的清单）。
-     *  真实态走 GET /api/fs?path=（podium P3），按输入前缀父目录查询。 */
+
+
     serverDirs?: string[];
-    /** s1-1：历史列表固定数据（按服务器 id）。 */
+
     sessionsByServer?: Record<string, SessionItem[]>;
   };
 }
 
-/** 防抖取值：value 稳定 delayMs 后才更新（搜索请求的触发口径）。 */
+
 function useDebouncedValue<T>(value: T, delayMs: number): T {
   const [debounced, setDebounced] = useState(value);
   useEffect(() => {
@@ -89,13 +89,13 @@ export function OpenSessionModal() {
   const fixtureHealth = fx.kind === "on" ? (fx.data.health ?? null) : null;
   const health = useServersHealth(servers, fixtureHealth);
 
-  // ---- 表单状态（关掉弹窗再开 = 重置） ----
+
   const [serverId, setServerId] = useState<string | null>(null);
   const [workdir, setWorkdir] = useState("");
   const [browseOpen, setBrowseOpen] = useState(false);
-  // 点选候选 / 重新聚焦输入前的“浮层已收起”标记：服务端目录候选会按新输入重算，
-  // 点选后 workdir 变化会让候选立刻重算复弹（选中的目录还在新候选里）——
-  // 没有这个标记，浮层永远关不掉，CREATE（曾在底部）就一直被盖住（2026-11-03 入口批改根因）。
+
+
+
   const [completionDismissed, setCompletionDismissed] = useState(false);
   const [search, setSearch] = useState("");
   const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
@@ -106,8 +106,8 @@ export function OpenSessionModal() {
 
   const [recents, setRecents] = useState<RecentWorkdir[]>([]);
 
-  // 弹窗开关迁移时刷新本地状态（渲染期派生调整，React 官方模式）：
-  // 打开 = 重读最近使用 workdir；关闭 = 重置表单（下次打开是全新状态）。
+
+
   const [wasOpen, setWasOpen] = useState(open);
   if (open !== wasOpen) {
     setWasOpen(open);
@@ -124,7 +124,7 @@ export function OpenSessionModal() {
     }
   }
 
-  // fixture 注入（s1 / s1-1 / s1-2 复刻设计稿示例内容；渲染期派生调整同上）
+
   const [seededFixture, setSeededFixture] = useState<unknown>(null);
   if (fixtureData !== seededFixture) {
     setSeededFixture(fixtureData);
@@ -160,7 +160,7 @@ export function OpenSessionModal() {
     if (dir) {
       touchRecentWorkdir({ serverId: selectedServer.id, workdir: dir, usedAt: new Date().toISOString() });
     }
-    // 草稿归属当前服务器：空白会话首次发送才建会话（S2.4，POST /api/sessions 在 U5 接线）
+
     setActiveServer(selectedServer.id);
     updateDraft(DRAFT_KEY_BLANK, { workdir: dir });
     closeModal();
@@ -172,9 +172,9 @@ export function OpenSessionModal() {
     navigate(`/session/${sid}?server=${server.id}`);
   };
 
-  // 历史行 ✕：服务端物理删除（DELETE /api/sessions/{sid}，podium §4.4 级联硬删）。
-  // 删的是当前打开的实例时 closeInstance 负责清草稿 / 抽屉 / 侧栏条目并导航离开；
-  // 列表缓存按 [serverId, "sessions"] 前缀失效——侧栏与本弹窗历史列表一并刷新。
+
+
+
   const deleteMutation = useMutation({
     mutationFn: ({ sid, server }: { sid: string; server: ServerEntry }) => deleteSession(server, sid),
     onSuccess: (_result, { sid, server }) => {
@@ -195,8 +195,8 @@ export function OpenSessionModal() {
     },
   });
 
-  // ⏎ = 主动作（CREATE / OPEN SELECTED 按钮上的 ↵）；历史页签按定稿图常显可用态：
-  // 无显式选择时打开列表第一条（最近更新），有选择开所选。
+
+
   const handleEnter = () => {
     if (tab === "blank") {
       openBlank();
@@ -216,10 +216,10 @@ export function OpenSessionModal() {
     return state?.kind === "ok";
   };
 
-  // 走查批 G8：服务器目录候选（按输入前缀的父目录查列目录，只列目录）。
-  // fixture 态直接用注入的清单；真实态走 GET /api/fs?path=（podium 已落地，
-  // 归一化与会话创建的 workdir 处理同一套）；接口失败 → query 失败 →
-  // 该组整体隐藏，浮层只剩本地最近组。
+
+
+
+
   const fixtureServerDirs = fixtureData?.serverDirs ?? null;
   const parentDir = parentDirectoryOf(workdir);
   const inputSegment = lastSegmentOf(workdir);
@@ -252,13 +252,13 @@ export function OpenSessionModal() {
   const blankDisabled = !selectedServer || !workdir.trim();
   const fixtureFocus = fixtureData?.tab === "blank";
 
-  // 历史页签的会话列表：真实态 = GET /api/sessions 的服务端全局搜索（?q= 全表过滤，
-  // 2026-11-03 用户定稿：搜索不做本地过滤），默认无搜索时只取最近 HISTORY_LIMIT 条；
-  // 2026-11-05 起本地再过滤掉已打开的会话（侧栏已有入口，再列一次只是重复）——
-  // 拉取条数按 HISTORY_LIMIT + 该服务器已打开数补足，过滤后仍尽量满 HISTORY_LIMIT 条；
-  // openedCount 进 queryKey：打开 / 移除会话后拉取窗口随之变化，自动重查。
-  // fixture 态（s1-1）无服务端可查，退回注入数据的本地过滤 + 截断，保持走查页可用
-  // （fixture 不读已打开清单，行为与定稿图一致）。
+
+
+
+
+
+
+
   const historyServer = tab === "history" ? selectedServer : null;
   const historyOnline = historyServer ? serverOnline(historyServer.id) : false;
   const fixtureSessions = fixtureData?.sessionsByServer ?? null;
@@ -290,8 +290,8 @@ export function OpenSessionModal() {
         ...(debouncedSearch ? { q: debouncedSearch } : {}),
       }),
   });
-  // 历史条目是 ≤5 条的廉价数组运算，不做手动 memo（React Compiler 对此处的
-  // 手动 memo 无法保留，同原本地过滤口径直接算）
+
+
   const historyItems: SessionItem[] = (() => {
     if (fixtureSessions && historyServer) {
       const source = fixtureSessions[historyServer.id] ?? [];
@@ -311,7 +311,7 @@ export function OpenSessionModal() {
   })();
   const historyTotal = fixtureSessions ? null : (historyQuery.data?.total ?? null);
   const historySearching = debouncedSearch !== "";
-  // 服务端有会话、没在搜索、行却全被过滤 → 空态说明「已全部打开」
+
   const allSessionsOpen =
     fixtureSessions === null && !historySearching && (historyTotal ?? 0) > 0 && historyItems.length === 0;
 
@@ -357,8 +357,8 @@ export function OpenSessionModal() {
           onChange={(key) => setTab(key as "blank" | "history")}
         />
 
-        {/* SERVER 字段行两个页签共用；WORKDIR 只属于 NEW BLANK（2026-11-03 入口批改：
-            打开历史会话用会话自身缺省值，历史页签不再出现 workdir 输入） */}
+        {
+}
         <div className={styles.labelRow}>
           <span className={styles.label}>SERVER</span>
           <span className={styles.labelNote}>· host of the workdir</span>
@@ -381,8 +381,8 @@ export function OpenSessionModal() {
           })}
         </div>
 
-        {/* WORKDIR 输入行（NEW BLANK 专属）：CREATE 放在行内右侧——补全浮层
-            绝对定位在输入下方，行内按钮永远不会被浮层盖住（2026-11-03 入口批改） */}
+        {
+}
         {tab === "blank" && (
           <>
             <div className={styles.labelRow}>
@@ -474,9 +474,9 @@ export function OpenSessionModal() {
   );
 }
 
-/** S1.2 补全浮层（走查批 G8 定稿）：绝对定位在 workdir 输入下方，不挤压布局。
- *  两组候选：RECENT · local（置顶）+ SERVER DIRS（接口可用时）。
- *  点选任一候选 = 选中并收起浮层（由父组件的 completionDismissed 保证不再复弹）。 */
+
+
+
 function CompletionPanel({
   recents,
   serverDirs,
@@ -546,7 +546,7 @@ function CompletionPanel({
   );
 }
 
-/** OPEN HISTORY 页签：服务端搜索 + 会话行（行尾 ✕ 物理删除；数据由父组件拉好传进来）。 */
+
 function HistoryTab({
   sessions,
   total,
@@ -562,13 +562,13 @@ function HistoryTab({
   onDelete,
 }: {
   sessions: SessionItem[];
-  /** 服务端命中总数（列表只展示最多 HISTORY_LIMIT 条；fixture 态为 null 不展示）。 */
+
   total: number | null;
   searching: boolean;
-  /** 服务端有会话但全在已打开清单（行被过滤空）：空态说明「已全部打开」。 */
+
   allOpen: boolean;
   online: boolean;
-  /** 正在删除的 session_id（行内 ✕ 转删除中态）。 */
+
   deleting: string | null;
   search: string;
   onSearchChange: (value: string) => void;
@@ -607,7 +607,7 @@ function HistoryTab({
               aria-label={`Delete session ${session.title}`}
               disabled={deleting !== null}
               onClick={(event) => {
-                // 行本身有点选动作：删除点击不冒泡成“选中该行”
+
                 event.stopPropagation();
                 onDelete(session.session_id);
               }}

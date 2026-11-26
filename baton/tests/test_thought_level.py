@@ -1,14 +1,4 @@
-"""thought_level（推理力度档位）应用测试（设计文档 W1 / §8 用例 ①–⑤、⑦）。
-
-覆盖：
-- effort 场景（configId=effort）+ thought_level="low" → set_config_option:effort:low；
-- 值不在可用值域 → thought_level_apply_error 记录（message 含可用值域），turn 正常完成；
-- 无 thought_level 选项 → 同上降级；
-- exec 模式带 thought_level → 降级不抛异常；
-- 省略参数 → 无 set_config_option 调用、无降级记录；
-- agent 应答 RpcError → 降级记录，turn 正常完成；
-- configId 动态检索：configId 用非 effort 值（thinking）时仍按检索结果下发（防硬编码）。
-"""
+"""Test thought level module."""
 
 import asyncio
 import io
@@ -28,11 +18,11 @@ from mock_server import MockServer
 TESTS_DIR = Path(__file__).parent
 AGENT = TESTS_DIR / "fake_agent" / "agent.py"
 SCENARIOS = TESTS_DIR / "fixtures" / "scenarios"
-PROMPT = [{"type": "text", "text": "测试 prompt"}]
+PROMPT = [{"type": "text", "text": "test prompt"}]
 
 
 def make_provider(scenario: str) -> AcpProvider:
-    """以 fake_agent 构建 AcpProvider（走完整传输栈）。"""
+    """Make provider."""
     entry = ProviderEntry(
         name="fake",
         mode="acp",
@@ -43,7 +33,7 @@ def make_provider(scenario: str) -> AcpProvider:
 
 
 def make_exec_provider() -> ExecProvider:
-    """构建 exec 条目（样例 CLI）。"""
+    """Make exec provider."""
     return ExecProvider(
         ProviderEntry(
             name="exec-sample",
@@ -56,7 +46,7 @@ def make_exec_provider() -> ExecProvider:
 
 
 def marker_text(workdir: Path) -> str:
-    """读取 fake_agent 的 mode 切换标记文件（无则空串）。"""
+    """Marker text."""
     path = workdir / "mode_marker.txt"
     return path.read_text(encoding="utf-8") if path.exists() else ""
 
@@ -64,7 +54,7 @@ def marker_text(workdir: Path) -> str:
 async def run_turn(
     provider: AcpProvider, workdir: Path, thought_level: str | None
 ) -> tuple[Any, list[Any]]:
-    """open_session（可选档位）+ 一个完整 turn，返回 (session, 事件列表)。"""
+    """Run turn."""
     session = await provider.open_session(
         workdir.as_posix(), Binding(None), thought_level=thought_level
     )
@@ -76,12 +66,9 @@ async def run_turn(
     return session, events
 
 
-# ---- 用例①：命中选项，set_config_option 按 configId 下发 ----
-
-
 @pytest.mark.asyncio
 async def test_apply_effort_low(tmp_path) -> None:
-    """effort 选项存在 + low 在值域 → set_config_option:effort:low，无降级。"""
+    """Test that apply effort low."""
     provider = make_provider("thought_level_effort.jsonl")
     await provider.start()
     session, events = await run_turn(provider, tmp_path, "low")
@@ -90,12 +77,9 @@ async def test_apply_effort_low(tmp_path) -> None:
     assert events[-1].data["stop_reason"] == "end_turn"
 
 
-# ---- 用例②：值不在 options 列表 → 降级记录（含可用值域） ----
-
-
 @pytest.mark.asyncio
 async def test_value_not_in_options_degrades(tmp_path) -> None:
-    """非法档位 → 记录降级原因（message 含可用值域），不抛异常，turn 正常完成。"""
+    """Test that value not in options degrades."""
     provider = make_provider("thought_level_effort.jsonl")
     await provider.start()
     session, events = await run_turn(provider, tmp_path, "ultra-turbo")
@@ -107,12 +91,9 @@ async def test_value_not_in_options_degrades(tmp_path) -> None:
     assert events[-1].data["stop_reason"] == "end_turn"
 
 
-# ---- 用例③：无 thought_level 选项 → 降级记录 ----
-
-
 @pytest.mark.asyncio
 async def test_no_thought_level_option_degrades(tmp_path) -> None:
-    """configOptions 无 thought_level 类别 → 记录降级原因，不抛异常。"""
+    """Test that no thought level option degrades."""
     provider = make_provider("thought_level_none.jsonl")
     await provider.start()
     session, events = await run_turn(provider, tmp_path, "low")
@@ -122,12 +103,9 @@ async def test_no_thought_level_option_degrades(tmp_path) -> None:
     assert events[-1].data["stop_reason"] == "end_turn"
 
 
-# ---- 用例③补充：agent 应答 RpcError → 降级记录 ----
-
-
 @pytest.mark.asyncio
 async def test_rpc_error_degrades(tmp_path) -> None:
-    """agent 拒绝 set_config_option（RpcError）→ 记录降级原因，turn 正常完成。"""
+    """Test that rpc error degrades."""
     provider = make_provider("thought_level_reject.jsonl")
     await provider.start()
     session, events = await run_turn(provider, tmp_path, "low")
@@ -137,12 +115,9 @@ async def test_rpc_error_degrades(tmp_path) -> None:
     assert events[-1].data["stop_reason"] == "end_turn"
 
 
-# ---- 用例④：exec 模式带参 → 降级不抛异常 ----
-
-
 @pytest.mark.asyncio
 async def test_exec_mode_degrades(tmp_path) -> None:
-    """exec 模式（无 ACP 会话）带 thought_level → 降级记录，不抛异常。"""
+    """Test that exec mode degrades."""
     provider = make_exec_provider()
     await provider.start()
     session = await provider.open_session(tmp_path.as_posix(), None, thought_level="low")
@@ -150,12 +125,9 @@ async def test_exec_mode_degrades(tmp_path) -> None:
     assert "exec mode has no ACP session" in session.thought_level_apply_error
 
 
-# ---- 用例⑤：省略参数 → 无调用、无降级记录 ----
-
-
 @pytest.mark.asyncio
 async def test_omitted_no_calls(tmp_path) -> None:
-    """省略 thought_level → 不发任何 set_config_option、无降级记录。"""
+    """Test that omitted no calls."""
     provider = make_provider("thought_level_effort.jsonl")
     await provider.start()
     session, _ = await run_turn(provider, tmp_path, None)
@@ -163,12 +135,9 @@ async def test_omitted_no_calls(tmp_path) -> None:
     assert session.thought_level_apply_error is None
 
 
-# ---- 用例⑦：configId 动态检索（防硬编码 effort） ----
-
-
 @pytest.mark.asyncio
 async def test_config_id_retrieved_dynamically(tmp_path) -> None:
-    """configId 为非 effort 值（thinking）→ 仍按检索到的 configId 下发。"""
+    """Test that config id retrieved dynamically."""
     provider = make_provider("thought_level_thinking.jsonl")
     await provider.start()
     session, _ = await run_turn(provider, tmp_path, "balanced")
@@ -176,12 +145,9 @@ async def test_config_id_retrieved_dynamically(tmp_path) -> None:
     assert session.thought_level_apply_error is None
 
 
-# ---- 用例③补充：选项畸形（缺 id / options）→ 单独文案降级 ----
-
-
 @pytest.mark.asyncio
 async def test_malformed_option_degrades_with_distinct_message(tmp_path) -> None:
-    """选项存在但缺 id / options → 文案区分「结构异常」与「未声明」。"""
+    """Test that malformed option degrades with distinct message."""
     provider = make_provider("thought_level_malformed.jsonl")
     await provider.start()
     session, events = await run_turn(provider, tmp_path, "low")
@@ -191,11 +157,8 @@ async def test_malformed_option_degrades_with_distinct_message(tmp_path) -> None
     assert events[-1].data["stop_reason"] == "end_turn"
 
 
-# ---- W2 接线：run 事件顺序 / probe console 输出 / probe --agent 补缺 ----
-
-
 def install_catalog_provider(monkeypatch, name: str, scenario: str) -> None:
-    """把 fake_agent 场景注册进 CATALOG（run_main / probe_main 的 resolve 入口）。"""
+    """Install catalog provider."""
     monkeypatch.setitem(
         CATALOG,
         name,
@@ -208,12 +171,9 @@ def install_catalog_provider(monkeypatch, name: str, scenario: str) -> None:
     )
 
 
-# ---- 用例⑥：run 链路事件顺序——error 先于 session_started ----
-
-
 @pytest.mark.asyncio
 async def test_run_error_event_precedes_session_started(tmp_path, monkeypatch) -> None:
-    """非法档位 → run_main 仍 exit 0，事件流 error 在 session_started 之前。"""
+    """Test that run error event precedes session started."""
     install_catalog_provider(monkeypatch, "fake_tl_run", "thought_level_effort.jsonl")
     server = MockServer()
     await server.start()
@@ -239,7 +199,7 @@ async def test_run_error_event_precedes_session_started(tmp_path, monkeypatch) -
 
 @pytest.mark.asyncio
 async def test_run_valid_level_no_error_event(tmp_path, monkeypatch) -> None:
-    """合法档位 → 无 error 事件，首个事件即 session_started。"""
+    """Test that run valid level no error event."""
     install_catalog_provider(monkeypatch, "fake_tl_run_ok", "thought_level_effort.jsonl")
     server = MockServer()
     await server.start()
@@ -258,11 +218,8 @@ async def test_run_valid_level_no_error_event(tmp_path, monkeypatch) -> None:
         await server.stop()
 
 
-# ---- 用例⑧：probe 接线——降级打 [error] 行，成功时 marker 记录 ----
-
-
 def _run_probe(monkeypatch, tmp_path, name: str, **kwargs) -> tuple[int, str]:
-    """跑一次 probe_main，返回 (退出码, console 输出)。"""
+    """Run probe."""
     monkeypatch.setenv("BATON_HOME", str(tmp_path / "home"))
     install_catalog_provider(monkeypatch, name, kwargs.pop("scenario"))
     buffer = io.StringIO()
@@ -271,7 +228,7 @@ def _run_probe(monkeypatch, tmp_path, name: str, **kwargs) -> tuple[int, str]:
             name,
             "cs_tl",
             str(tmp_path / "work"),
-            "你好",
+            "hello",
             fresh=True,
             out=buffer,
             **kwargs,
@@ -281,7 +238,7 @@ def _run_probe(monkeypatch, tmp_path, name: str, **kwargs) -> tuple[int, str]:
 
 
 def test_probe_thought_level_degrades_to_error_line(monkeypatch, tmp_path) -> None:
-    """probe --thought-level 非法值 → console 输出 [error] 行（binding 行后、turn 前）。"""
+    """Test that probe thought level degrades to error line."""
     (tmp_path / "work").mkdir()
     code, out = _run_probe(
         monkeypatch,
@@ -292,13 +249,13 @@ def test_probe_thought_level_degrades_to_error_line(monkeypatch, tmp_path) -> No
     )
     assert code == 0
     assert "[error] thought_level_apply_failed:" in out
-    assert "low, high, default" in out  # 可用值域为逗号拼接的自然语言形态
+    assert "low, high, default" in out
     assert out.index("[session]") < out.index("[error]") < out.index("[turn] start")
     assert marker_text(tmp_path / "work") == ""
 
 
 def test_probe_thought_level_success_records_marker(monkeypatch, tmp_path) -> None:
-    """probe --thought-level 合法值 → marker 记录 set_config_option，无 error 行。"""
+    """Test that probe thought level success records marker."""
     (tmp_path / "work").mkdir()
     code, out = _run_probe(
         monkeypatch,
@@ -312,11 +269,8 @@ def test_probe_thought_level_success_records_marker(monkeypatch, tmp_path) -> No
     assert marker_text(tmp_path / "work") == "set_config_option:effort:low\n"
 
 
-# ---- 用例⑨：probe 补 --agent（D9 补缺，与 run 语义一致） ----
-
-
 def test_probe_agent_switches_mode(monkeypatch, tmp_path) -> None:
-    """probe --agent 合法值 → 会话建立后切换成功（marker 记录 set_mode）。"""
+    """Test that probe agent switches mode."""
     (tmp_path / "work").mkdir()
     code, out = _run_probe(
         monkeypatch,
@@ -331,7 +285,7 @@ def test_probe_agent_switches_mode(monkeypatch, tmp_path) -> None:
 
 
 def test_probe_agent_unknown_startup_check_exit2(monkeypatch, tmp_path) -> None:
-    """probe --agent 未知值 → console「启动自检失败」+ 退出码 2。"""
+    """Test that probe agent unknown startup check exit2."""
     (tmp_path / "work").mkdir()
     code, out = _run_probe(
         monkeypatch,

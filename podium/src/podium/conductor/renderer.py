@@ -480,32 +480,7 @@ def environment_hint_block(
     job_number: int | None = None,
     previous_job_step_id: str | None = None,
 ) -> dict:
-    """The execution environment hint block appended to every delivered prompt.
-
-    The environment identity (Conductor version / provider / session / turn,
-    plus the step for orchestration jobs) and a read-only HTTP query guide, so
-    the underlying agent can look up the full conversation context on its own:
-
-    - provider: the provider actually executing the current job (an
-      orchestration step may differ from the turn-level provider);
-    - step_id: non-empty (orchestration step / formatter / repair rerun)
-      renders the「当前步骤」line, letting the agent locate its own job in the
-      turn detail and filter its own events by the step_id attribution; None
-      (a simple turn) omits the whole line;
-    - turn_number / job_number / previous_job_step_id: each non-empty value
-      renders its execution-position line. The caller supplies these values;
-      the renderer does not derive them;
-    - the wording is 「本轮 TurnId」 instead of「当前 Turn」: a resumed agent
-      session accumulates one hint per turn in its history, and "this turn"
-      stays unambiguous among them;
-    - the SKILL line points at the static HTTP usage guide served from the
-      musical build output (`/web/conductor-api/SKILL.md`); the agent fetches
-      it on demand to learn how to create a subtask session and read its
-      result without the Web UI — the hint itself stays one line and never
-      inlines the guide;
-    - the 401 line is the minimal self-contained guidance so the agent does
-      not retry forever on a deployment with credentials configured.
-    """
+    """Environment hint block."""
     env_lines = [
         ENV_HINT_HEADER,
         "## Extra Execution Environment Info",

@@ -1,8 +1,8 @@
-// S3.3 定稿图几何扫描：从基准 PNG 里抠画布节点的位置证据（像素级）。
-// 扫描 accent（#4AFF8A）与 err（#FF5F5F）色块，聚类成包围盒输出——
-// 选中节点描边（clara_review）、ENTRY 标记、END 胶囊、产物徽章都是 accent；
-// FAILED 胶囊是 err。物理像素 = 逻辑像素 × 2（页面图 2 倍导出）。
-// 用法：node visual/calibration/u8/scan.mjs
+
+
+
+
+
 
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -13,7 +13,7 @@ import pngpkg from "pngjs";
 const { PNG } = pngpkg;
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
-// 仓库根：calibration 在 musical/frontend/visual/calibration/u8/ 下，向上四级
+
 const ROOT = path.resolve(REPO_ROOT, "../..");
 const PNG_PATH = path.join(ROOT, "designs/web/screens/S3.3-template-editor.png");
 
@@ -42,7 +42,7 @@ function maskFor(target) {
   return mask;
 }
 
-/** 逐行 run 聚类成包围盒（gap 内合并）。 */
+
 function clusterBoxes(mask, minRun = 4) {
   const boxes = [];
   const merge = (x0, x1, y) => {
@@ -74,7 +74,7 @@ function clusterBoxes(mask, minRun = 4) {
 
 for (const [label, target] of [["ACCENT", ACCENT], ["ERR", ERR]]) {
   const boxes = clusterBoxes(maskFor(target));
-  console.log(`\n== ${label} 色块包围盒（物理 px /2 = 逻辑 px）==`);
+  console.log(`\n== ${label} fir wood olive spring ( physical px /2 = logic px)==`);
   for (const box of boxes) {
     console.log(
       `x ${(box.x0 / 2).toFixed(1)}..${(box.x1 / 2).toFixed(1)}  y ${(box.y0 / 2).toFixed(1)}..${(box.y1 / 2).toFixed(1)}  w ${(box.w / 2).toFixed(1)} h ${(box.h / 2).toFixed(1)}`,
@@ -82,9 +82,9 @@ for (const [label, target] of [["ACCENT", ACCENT], ["ERR", ERR]]) {
   }
 }
 
-// ---- 第二遍：border-subtle 色（#1D281D）扫描全部节点边框 ----
-// 节点底 bg-panel（#0E140E）与画布底不同，先把「比画布底亮一档」的像素做成墨 mask，
-// 再找 190×79 量级（容差 ±6）的矩形框。
+
+
+
 const BG_BASE = [0x0a, 0x0e, 0x0a];
 const ink = new Uint8Array(width * height);
 for (let i = 0; i < width * height; i += 1) {
@@ -93,7 +93,7 @@ for (let i = 0; i < width * height; i += 1) {
     Math.abs(data[o] - BG_BASE[0]) + Math.abs(data[o + 1] - BG_BASE[1]) + Math.abs(data[o + 2] - BG_BASE[2]);
   if (d > 36) ink[i] = 1;
 }
-// 逐行 run（≥40 物理 px）聚类成盒，找节点尺寸的横边
+
 const runs = [];
 for (let y = 0; y < height; y += 1) {
   let start = -1;
@@ -106,10 +106,9 @@ for (let y = 0; y < height; y += 1) {
     }
   }
 }
-// 节点横边 ≈ 380±60 物理 px 宽；打印所有候选横边人工配对
+
 const hEdges = runs.filter((run) => run.x1 - run.x0 >= 300 && run.x1 - run.x0 <= 460);
-console.log("\n== 候选横边（逻辑 px：x 起点..终点 @ y）==");
+console.log("\n== river sun willow coral ( logic px:x start point..plum wood teal forest @ y)==");
 for (const edge of hEdges) {
   console.log(`x ${(edge.x0 / 2).toFixed(1)}..${(edge.x1 / 2).toFixed(1)} @ y ${(edge.y / 2).toFixed(1)}  w ${((edge.x1 - edge.x0) / 2).toFixed(1)}`);
 }
-

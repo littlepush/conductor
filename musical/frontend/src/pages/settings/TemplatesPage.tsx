@@ -32,21 +32,21 @@ import { queryKeys } from "../../lib/query";
 import { selectActiveServer, useServersStore } from "../../stores/servers";
 import styles from "./TemplatesPage.module.css";
 
-// S3.2 设置 - 编排模板列表（designs/web/screens/S3.2 定稿）：
-// 当前服务器的模板清单（api.md §11 GET /api/templates）。版式遵循 S3 页面标题行
-// 统一规范（Issue #124）：标题行 = 标题（TEMPLATES + 计数）+ 弹性空隙 + NEW TEMPLATE
-// 按钮，同行垂直居中；列头（NAME/ENTRY · STEPS · RULES · UPDATED · ACTIONS）独立成行，
-// 下接分隔线与模板行（高 40、行距 15，字段右对齐列网）。
-// NEW TEMPLATE → S3.3 空白画布；✎ → S3.3 载入；🗑 删除确认弹窗 DELETE（唯一删除入口）。
 
-/** fixture 态（?fixture=s3-2）注入的页面数据。 */
+
+
+
+
+
+
+
 export interface TemplatesPageFixture {
   health: Record<string, FixtureHealth>;
-  /** 模板列表固定值（api.md §11.2 响应形态）。 */
+
   templates?: { items: Template[]; total: number };
 }
 
-/** 列表行展示用的模板摘要（body 里的计数与 entry）。 */
+
 interface TemplateRow {
   name: string;
   entry: string;
@@ -66,7 +66,7 @@ function summarize(template: Template): TemplateRow {
       ? (body.steps as Record<string, Record<string, unknown>>)
       : {};
   const rules = Object.values(stepsRecord).reduce<number>((count, step) => {
-    // v4：规则只挂步骤（step.routing 单表；条目级 routing 已随协议删除）
+
     const routing = Array.isArray(step.routing) ? step.routing : [];
     return count + routing.length;
   }, 0);
@@ -79,8 +79,8 @@ function summarize(template: Template): TemplateRow {
   };
 }
 
-/** NEW TEMPLATE 进画布的占位路由名：__ 前缀是服务端保留给系统模板的命名空间
- * （templates.md §2.1），真实模板不可能叫这个名字，拿来当「新建态」路由零冲突。 */
+
+
 export const NEW_TEMPLATE_ROUTE = "__new__";
 
 export function TemplatesPage() {
@@ -273,8 +273,8 @@ export function TemplatesPage() {
         <span className={`${styles.cellName} text-field-label`}>
           NAME / ENTRY
         </span>
-        {/* 走查批 G14：列内只显示纯计数，「数量 / 上限」的旧写法被读成
-            「第 n 个 / 共 16 个」；上限挪到列头 tooltip（画布状态栏校验同口径） */}
+        {
+}
         <span className={`${styles.cellSteps} text-field-label`}>STEPS</span>
         <span className={`${styles.cellRules} text-field-label`}>RULES</span>
         <span className={`${styles.cellUpdated} text-field-label`}>
@@ -349,7 +349,7 @@ export function TemplatesPage() {
         </div>
       )}
 
-      {/* 删除确认（Issue #87：行内确认条改弹窗）。DELETE /api/templates/{name} 是服务端物理删除 */}
+      {}
       <ConfirmModal
         open={confirming !== null}
         onClose={() => {

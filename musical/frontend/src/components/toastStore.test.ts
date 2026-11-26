@@ -1,9 +1,9 @@
-// 复制轻提示 store 的节奏测试（150ms 淡入 → 1600ms 停留 → 150ms 淡出）。
+
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { showToast, useToastStore } from "./toastStore";
 
-describe("showToast", () => {
+describe("documented behavior", () => {
   beforeEach(() => {
     vi.useFakeTimers();
     useToastStore.setState({ items: [] });
@@ -13,7 +13,7 @@ describe("showToast", () => {
     vi.useRealTimers();
   });
 
-  it("按 150/1600/150ms 节奏走完 enter → in → leave → 移除", () => {
+  it("follow 150/1600/150ms enter → in → leave → remove", () => {
     showToast("copied");
     expect(useToastStore.getState().items).toHaveLength(1);
     expect(useToastStore.getState().items[0].phase).toBe("enter");
@@ -28,7 +28,7 @@ describe("showToast", () => {
     expect(useToastStore.getState().items).toHaveLength(0);
   });
 
-  it("同频触发最多叠 3 条", () => {
+  it("3 item", () => {
     showToast("copied");
     showToast("copied");
     showToast("copied");

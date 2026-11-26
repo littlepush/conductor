@@ -27,7 +27,7 @@ PROVIDER_PATTERN = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
 
 
 async def get_agents_md(request: web.Request) -> web.Response:
-    """GET /api/agents-md：全局段 + 差异段清单。"""
+    """Get agents md."""
     store = request.app[KEY_STORE]
     rows = await store.list_agents_md_sections()
     by_provider = {row["provider"]: row for row in rows}
@@ -50,7 +50,7 @@ async def get_agents_md(request: web.Request) -> web.Response:
 
 
 def _validated_provider(request: web.Request) -> str | None:
-    """provider 路径参数校验（global 走专用路由；这里只接受 provider 名形态）。"""
+    """Validated provider."""
     provider = request.match_info["provider"]
     if provider == "global" or not PROVIDER_PATTERN.match(provider):
         return None
@@ -58,12 +58,12 @@ def _validated_provider(request: web.Request) -> str | None:
 
 
 async def put_global(request: web.Request) -> web.Response:
-    """PUT /api/agents-md/global：写全局段（body {content}，整段替换）。"""
+    """Put global."""
     return await _put_section(request, "global")
 
 
 async def put_provider_section(request: web.Request) -> web.Response:
-    """PUT /api/agents-md/{provider}：写某 provider 的差异段。"""
+    """Put provider section."""
     provider = _validated_provider(request)
     if provider is None:
         return bad_request(
@@ -86,7 +86,7 @@ async def _put_section(request: web.Request, provider: str) -> web.Response:
 
 
 async def delete_provider_section(request: web.Request) -> web.Response:
-    """DELETE /api/agents-md/{provider}：删差异段（204；全局段不可删，用 PUT 清空）。"""
+    """Delete provider section."""
     provider = _validated_provider(request)
     if provider is None:
         return bad_request(

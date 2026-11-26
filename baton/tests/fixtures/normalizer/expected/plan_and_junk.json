@@ -4,12 +4,12 @@
   "data": {
    "entries": [
     {
-     "content": "第一步",
+     "content": "First step",
      "priority": "high",
      "status": "in_progress"
     },
     {
-     "content": "第二步",
+     "content": "Second step",
      "priority": "medium",
      "status": "pending"
     }

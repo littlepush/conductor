@@ -1,11 +1,11 @@
-// Logo Conductor（主 Logo，400 × 400）。图形从 designs/conductor-web.pen 设计稿源文件经 pencil 导出后转换而来，
-// 颜色一律 currentColor，跟随调用处的 accent 变量（designs/web/components.md：Logo 图标颜色取 accent，随皮肤变化）。
-// 内部定位为图形结构的一部分（源文件即绝对定位），不取设计变量，禁止手改坐标。
+
+
+
 
 export function LogoConductor({ className }: { className?: string }) {
   return (
     <div className={className}
-     
+
       style={{"boxSizing": "border-box", "height": "400px", "overflow": "hidden", "position": "relative", "width": "400px"}}
     >
       <div
@@ -32,7 +32,7 @@ export function LogoConductor({ className }: { className?: string }) {
       <svg
         viewBox="0 0 17.199979782104492 27.299989700317383"
         preserveAspectRatio="none"
-       
+
         style={{"boxSizing": "border-box", "height": "27.3px", "left": "248.85px", "overflow": "visible", "position": "absolute", "top": "142.6px", "width": "17.2px", "zIndex": "7"}}
       >
         <path
@@ -47,7 +47,7 @@ export function LogoConductor({ className }: { className?: string }) {
       <svg
         viewBox="-0.0000050067901611328125 0 111.02655529975891 62.393898010253906"
         preserveAspectRatio="none"
-       
+
         style={{"boxSizing": "border-box", "height": "62.394px", "left": "155.524px", "overflow": "visible", "position": "absolute", "top": "76.7px", "width": "111.027px", "zIndex": "8"}}
       >
         <path
@@ -58,7 +58,7 @@ export function LogoConductor({ className }: { className?: string }) {
       <svg
         viewBox="0 0 1 71.74996948242188"
         preserveAspectRatio="none"
-       
+
         style={{"boxSizing": "border-box", "height": "71.75px", "left": "199.65px", "overflow": "visible", "position": "absolute", "top": "255.35px", "width": "3.906px", "zIndex": "9"}}
       >
         <path
@@ -73,7 +73,7 @@ export function LogoConductor({ className }: { className?: string }) {
       <svg
         viewBox="0.0000035762786865234375 0.000012516975402832031 108.36982369422913 172.76111114025116"
         preserveAspectRatio="none"
-       
+
         style={{"boxSizing": "border-box", "height": "172.761px", "left": "142.036px", "overflow": "visible", "position": "absolute", "top": "169.889px", "width": "108.37px", "zIndex": "10"}}
       >
         <path
@@ -89,7 +89,7 @@ export function LogoConductor({ className }: { className?: string }) {
       <svg
         viewBox="0 0 12.35000991821289 12.549989700317383"
         preserveAspectRatio="none"
-       
+
         style={{"boxSizing": "border-box", "height": "12.55px", "left": "186.05px", "opacity": "0.12", "overflow": "visible", "position": "absolute", "top": "209.4px", "width": "12.35px", "zIndex": "11"}}
       >
         <path
@@ -104,7 +104,7 @@ export function LogoConductor({ className }: { className?: string }) {
       <svg
         viewBox="0 0 13.199999809265137 7.949999809265137"
         preserveAspectRatio="none"
-       
+
         style={{"boxSizing": "border-box", "height": "7.95px", "left": "191.35px", "opacity": "0.12", "overflow": "visible", "position": "absolute", "top": "236.45px", "width": "13.2px", "zIndex": "12"}}
       >
         <path

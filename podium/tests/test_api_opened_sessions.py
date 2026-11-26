@@ -63,27 +63,25 @@ async def test_opened_sessions_register_order_re_register_and_remove(podium_conf
         status, body = await http_json("GET", base)
         assert status == 200
         assert body["total"] == 2
-        # 晚打开的在上（侧栏顺序）
+
         assert [item["session_id"] for item in body["items"]] == [sid_b, sid_a]
         assert [item["opened_at"] for item in body["items"]] == [
             body_b["opened_at"],
             body_a["opened_at"],
         ]
 
-        # 重复登记：位置与时间不变（INSERT OR IGNORE）
         status, body_again = await http_json("POST", base, json={"session_id": sid_a})
         assert status == 200
         assert body_again["opened_at"] == body_a["opened_at"]
         status, body = await http_json("GET", base)
         assert [item["session_id"] for item in body["items"]] == [sid_b, sid_a]
 
-        # 移除：204，清单更新；会话本身仍在
         status, _ = await http_json("DELETE", f"{base}/{sid_a}")
         assert status == 204
         status, body = await http_json("GET", base)
         assert [item["session_id"] for item in body["items"]] == [sid_b]
         assert (await pod.store.get_session(sid_a)) is not None
-        # 重复移除 -> 404
+
         status, body = await http_json("DELETE", f"{base}/{sid_a}")
         assert status == 404
         assert body["error"]["code"] == "not_found"
@@ -108,7 +106,7 @@ async def test_opened_sessions_register_validation(podium_config) -> None:
         assert status == 400
         status, body = await http_json("POST", base, json={"session_id": "  "})
         assert status == 400
-        # 合法会话照常受理
+
         status, _ = await http_json("POST", base, json={"session_id": sid})
         assert status == 200
 
@@ -126,17 +124,14 @@ async def test_opened_sessions_cascade_on_session_delete(podium_config) -> None:
         assert status == 204
         status, body = await http_json("GET", base)
         assert body["total"] == 0
-        # 登记随会话删除一并清理：再按 sid 移除 -> 404
+
         status, _ = await http_json("DELETE", f"{base}/{sid}")
         assert status == 404
 
 
-# ---- 清单变更通知帧（api.md §7 服务器作用域）----
-
-
 @pytest.mark.asyncio
 async def test_register_broadcasts_registered_frame(podium_config) -> None:
-    """POST 新登记 -> opened_sessions_changed(registered) 帧且带 opened_at；重复登记不发帧。"""
+    """Test that register broadcasts registered frame."""
     import asyncio
 
     from conftest import open_server_scope_ws, recv_ws_frame
@@ -155,7 +150,7 @@ async def test_register_broadcasts_registered_frame(podium_config) -> None:
                 "session_id": sid,
                 "opened_at": body["opened_at"],
             }
-            # 重复登记（INSERT OR IGNORE 未生效）-> 不发帧
+
             status, body_again = await http_json("POST", base, json={"session_id": sid})
             assert status == 200
             with pytest.raises(asyncio.TimeoutError):
@@ -167,7 +162,7 @@ async def test_register_broadcasts_registered_frame(podium_config) -> None:
 
 @pytest.mark.asyncio
 async def test_remove_broadcasts_removed_frame(podium_config) -> None:
-    """DELETE 移除成功（204）-> opened_sessions_changed(removed) 帧；重复移除（404）不发帧。"""
+    """Test that remove broadcasts removed frame."""
     import asyncio
 
     from conftest import open_server_scope_ws, recv_ws_frame
@@ -177,7 +172,6 @@ async def test_remove_broadcasts_removed_frame(podium_config) -> None:
         sid = await make_session(pod.store)
         ws, ws_session = await open_server_scope_ws(pod)
         try:
-            # 先订阅再登记：收到 registered 帧
             status, _ = await http_json("POST", base, json={"session_id": sid})
             assert status == 200
             frame = await recv_ws_frame(ws)
@@ -190,7 +184,7 @@ async def test_remove_broadcasts_removed_frame(podium_config) -> None:
                 "action": "removed",
                 "session_id": sid,
             }
-            # 重复移除 -> 404，不发帧
+
             status, _ = await http_json("DELETE", f"{base}/{sid}")
             assert status == 404
             with pytest.raises(asyncio.TimeoutError):
@@ -202,7 +196,7 @@ async def test_remove_broadcasts_removed_frame(podium_config) -> None:
 
 @pytest.mark.asyncio
 async def test_register_unknown_session_broadcasts_nothing(podium_config) -> None:
-    """会话不存在（404）不发帧。"""
+    """Test that register unknown session broadcasts nothing."""
     import asyncio
 
     from conftest import open_server_scope_ws, recv_ws_frame

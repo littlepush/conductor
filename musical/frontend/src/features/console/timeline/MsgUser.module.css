@@ -1,19 +1,19 @@
-/* Msg User（C-Msg_User 760×49）：正文散文不套卡；附件 chip 圆角 r3 暗底。 */
+
 
 .msgUser {
   font-size: var(--fs-body);
   line-height: 1.6;
   color: var(--text-primary);
-  /* ❯ 提示符墨缘 2.5（C-Msg_User 基准实测） */
+
   padding-left: 2px;
-  /* flex 行：❯ 提示符 + markdown 正文列（正文里允许块级元素：表格 / 代码块 /
-     列表，2026-11-03 用户反馈）；附件行 flex-basis 100% 换行到下方 */
+
+
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
 }
 
-/* 终端式提示符（设计稿 C-Msg_User / S2.5 用户消息行实测：accent 绿 ❯，墨缘 2.5 逻辑 px） */
+
 .prompt {
   color: var(--accent);
   margin-right: 5px;
@@ -32,7 +32,7 @@
   flex-wrap: wrap;
   gap: 6px;
   margin-top: 8px;
-  /* chip 对齐正文列（C-Msg_User 基准实测：chip 墨缘 18.5 逻辑 px ≈ 文本起点） */
+
   padding-left: 17px;
 }
 
@@ -41,8 +41,8 @@
   align-items: center;
   gap: 5px;
   height: 20px;
-  /* 左 15：文本列对齐基准（C-Msg_User 基准实测文本起点 50 逻辑 px）；
-     右 1：基准 chip 矩形贴文本墨缘（1px 余量） */
+
+
   padding: 0 1px 0 15px;
   background: var(--bg-elevated);
   border-radius: 3px;
@@ -62,8 +62,8 @@
   text-overflow: ellipsis;
 }
 
-/* 图片附件缩略图行（2026-11-04 用户反馈：图片附件可点开预览）：
-   缩略图高 88，圆角 3 描边 subtle，与附件行同左缘对齐；hover 提示可点。 */
+
+
 .imageRow {
   flex-basis: 100%;
   display: flex;

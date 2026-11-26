@@ -1,4 +1,4 @@
-// S1.2 workdir 补全匹配的 vitest 覆盖。
+
 
 import { describe, expect, it } from "vitest";
 
@@ -11,30 +11,30 @@ const RECENTS: RecentWorkdir[] = [
   { serverId: "srv_local", workdir: "~/work/release", usedAt: "2026-10-24T18:22:00.000Z" },
 ];
 
-describe("filterRecents", () => {
-  it("大小写不敏感的子串匹配", () => {
+describe("documented behavior", () => {
+  it("handles the documented case", () => {
     expect(filterRecents(RECENTS, "~/proj")).toHaveLength(2);
     expect(filterRecents(RECENTS, "~/PROJ")).toHaveLength(2);
   });
 
-  it("单个命中", () => {
+  it("handles the documented case", () => {
     const result = filterRecents(RECENTS, "baton");
     expect(result).toHaveLength(1);
     expect(result[0].serverId).toBe("srv_devbox");
   });
 
-  it("空输入不弹补全（返回空）", () => {
+  it("empty input (return empty)", () => {
     expect(filterRecents(RECENTS, "")).toHaveLength(0);
     expect(filterRecents(RECENTS, "   ")).toHaveLength(0);
   });
 
-  it("无命中返回空", () => {
+  it("without during return empty", () => {
     expect(filterRecents(RECENTS, "/nonexistent")).toHaveLength(0);
   });
 });
 
-describe("BROWSE 降级", () => {
-  it("全量返回最近记录，不过滤", () => {
+describe("BROWSE fallback", () => {
+  it("full return", () => {
     expect(listAllRecents(RECENTS)).toHaveLength(3);
     expect(listAllRecents(RECENTS).map((item) => item.workdir)).toEqual([
       "~/Projects/conductor",
@@ -44,14 +44,14 @@ describe("BROWSE 降级", () => {
   });
 });
 
-describe("completionNote", () => {
-  it("服务器目录可用：两组候选口径说明（走查批 G8）", () => {
+describe("documented behavior", () => {
+  it("server directory description (inspection batch G8)", () => {
     expect(completionNote(2, true)).toBe(
       "candidates = server directories (dirs only) · local recents pinned on top",
     );
   });
 
-  it("服务器目录不可用：只剩本地组并说明（podium P3 落地前）", () => {
+  it("server directory unavailable: only description (podium P3 before)", () => {
     expect(completionNote(2, false)).toBe(
       "2 local recents matched · server directory listing unavailable",
     );
@@ -59,38 +59,38 @@ describe("completionNote", () => {
 });
 
 describe("parentDirectoryOf / lastSegmentOf", () => {
-  it("取输入前缀的父目录与最后一段", () => {
+  it("get input before directory and last one section", () => {
     expect(parentDirectoryOf("~/Projects/con")).toBe("~/Projects");
     expect(lastSegmentOf("~/Projects/con")).toBe("con");
   });
 
-  it("没有分隔符时返回 null（不查服务器目录）", () => {
+  it("with when return null(server directory)", () => {
     expect(parentDirectoryOf("proj")).toBeNull();
   });
 
-  it("一级绝对路径查文件系统根：/ho → 父目录 /、前缀 ho", () => {
+  it("path file leaf:/ho → parent directory /, before ho", () => {
     expect(parentDirectoryOf("/ho")).toBe("/");
     expect(lastSegmentOf("/ho")).toBe("ho");
     expect(parentDirectoryOf("/home")).toBe("/");
   });
 
-  it("单独的 ~ 查家目录：父目录 ~、前缀为空", () => {
+  it("~ directory: parent directory ~, before empty", () => {
     expect(parentDirectoryOf("~")).toBe("~");
     expect(lastSegmentOf("~")).toBe("");
   });
 
-  it("~x 别名输入中返回 null（不做猜测式补全）", () => {
+  it("~x input during return null()", () => {
     expect(parentDirectoryOf("~x")).toBeNull();
   });
 });
 
-describe("joinDirPath", () => {
-  it("根目录拼接不出现双斜杠", () => {
+describe("documented behavior", () => {
+  it("root directory", () => {
     expect(joinDirPath("/", "home")).toBe("/home");
     expect(joinDirPath("/", "usr")).toBe("/usr");
   });
 
-  it("非根目录正常拼接", () => {
+  it("directory normal", () => {
     expect(joinDirPath("~", "x")).toBe("~/x");
     expect(joinDirPath("~/Projects", "conductor")).toBe("~/Projects/conductor");
   });

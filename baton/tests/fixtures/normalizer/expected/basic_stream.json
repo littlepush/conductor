@@ -7,7 +7,7 @@
    "block_index": 0,
    "content": {
     "type": "text",
-    "text": "你好"
+    "text": "Hello"
    },
    "synthetic_message_id": false
   }
@@ -20,7 +20,7 @@
    "block_index": 0,
    "content": {
     "type": "text",
-    "text": "，世界"
+    "text": ", world"
    },
    "synthetic_message_id": false
   }
@@ -33,7 +33,7 @@
    "block_index": 0,
    "content": {
     "type": "text",
-    "text": "思考一下"
+    "text": "Thinking briefly"
    },
    "synthetic_message_id": true
   }
@@ -46,7 +46,7 @@
    "block_index": 0,
    "content": {
     "type": "text",
-    "text": "答案"
+    "text": "Answer"
    },
    "synthetic_message_id": false
   }
@@ -73,7 +73,7 @@
    "block_index": 2,
    "content": {
     "type": "text",
-    "text": "附文"
+    "text": "Appendix"
    },
    "synthetic_message_id": false
   }

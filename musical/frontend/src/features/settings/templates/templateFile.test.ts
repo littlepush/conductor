@@ -451,7 +451,7 @@ describe("templateFile parsing", () => {
     expect(utf8).toMatchObject({ kind: "error", error: { code: "utf8" } });
   });
 
-  it("reports JSON syntax and exact top-level field errors", () => {
+  it("reports JSON syntax and exact top-level errors", () => {
     expect(parseTemplateFile("{")).toMatchObject({
       kind: "error",
       error: { code: "json_syntax" },

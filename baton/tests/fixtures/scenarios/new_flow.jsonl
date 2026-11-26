@@ -1,6 +1,6 @@
 {"op":"caps","resume":true,"loadSession":true}
-{"op":"notify","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"先看一眼"}}}
-{"op":"notify","update":{"sessionUpdate":"tool_call","toolCallId":"t1","title":"读取 README.md","name":"Read","kind":"read","status":"pending","rawInput":{"file_path":"README.md"}}}
+{"op":"notify","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"review first"}}}
+{"op":"notify","update":{"sessionUpdate":"tool_call","toolCallId":"t1","title":"read README.md","name":"Read","kind":"read","status":"pending","rawInput":{"file_path":"README.md"}}}
 {"op":"notify","update":{"sessionUpdate":"tool_call_update","toolCallId":"t1","status":"completed"}}
-{"op":"notify","update":{"sessionUpdate":"agent_message_chunk","messageId":"m9","content":{"type":"text","text":"搞定"}}}
+{"op":"notify","update":{"sessionUpdate":"agent_message_chunk","messageId":"m9","content":{"type":"text","text":"completed"}}}
 {"op":"stop","stopReason":"end_turn"}

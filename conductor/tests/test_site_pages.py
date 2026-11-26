@@ -1,11 +1,4 @@
-"""Site page tests (design doc §4 address table; designs/web "S4 系列").
-
-The five pages are public HTML served by the same app as the APIs; the
-tests cover the routes, the content type, the asset prefix and the fact
-that unknown paths keep the uniform JSON error shape. Page behavior
-(login form, services rendering, activation) is browser-side and is
-walked through in the browser per the task's verification requirements.
-"""
+"""Test site pages module."""
 
 from __future__ import annotations
 

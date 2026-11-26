@@ -1,18 +1,18 @@
 .editor {
   display: flex;
   flex-direction: column;
-  /* 行高 / 行距走变量：组件定稿图（C-List_Editor）口径 26/4，S3.3.3 解剖图
-     口径 24/5（pitch 29，设计稿两处导出不一致，同 U6 C-Queue_Row 案，证据
-     逐值扫描留档 calibration/u8）；缺省取组件图口径 */
+
+
+
   --le-row-height: 26px;
   --le-gap: 4px;
   gap: var(--le-gap);
   font-family: var(--font-mono);
 }
 
-/* 行：凹槽底 + 细边框（border-subtle）圆角小块；新增行同边框但底透明
-   （定稿图逐值扫描：值行 interior = bg-inset，新增行 interior = 页面底色）；
-   悬浮 accent 软底、× 转 err 色（S3.3.3 HOVER 态） */
+
+
+
 .row {
   display: flex;
   align-items: center;
@@ -25,7 +25,7 @@
   border-radius: 4px;
 }
 
-/* 新增行：边框同款，底透明（透出页面底色） */
+
 .addRow {
   background: transparent;
 }
@@ -38,7 +38,7 @@
   color: var(--err);
 }
 
-/* 编辑 / 新增激活态：accent 描边（S3.3.3 EDITING / ADD 态），底保持各自形态 */
+
 .row.editing {
   border-color: var(--accent);
   background: var(--bg-inset);
@@ -48,7 +48,7 @@
   border-color: var(--accent);
 }
 
-/* 拖拽浮起（S3.3.3 REORDER 态）：行抬起，accent 描边 + 投影 */
+
 .row.dragging {
   border-color: var(--accent);
   background: var(--bg-elevated);
@@ -104,7 +104,7 @@
   color: var(--text-primary);
 }
 
-/* 重名校验拒绝：err 描边（行仍留编辑态） */
+
 .row:has(.inputError) {
   border-color: var(--err);
 }

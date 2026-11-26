@@ -1,8 +1,8 @@
-/* S3.2 模板列表页（designs/web/screens/S3.2 定稿）：标题行遵循 S3 页面标题行
-   统一规范（Issue #124）——标题（TEMPLATES + 计数）左、NEW TEMPLATE 按钮右，
-   同行垂直居中（行高 28，与 ServersPage.titleRow 同值）；列头独立成行（与模板行
-   共用同一列网：右缘对齐，列间距 12/12/7.5/0.5 逐值取自定稿图 PNG 扫描）；
-   分隔线；模板行高 40、行距 15。标题字体遵循字体混排原则（Issue #83）用 body。 */
+
+
+
+
+
 
 .page {
   padding: 22px 28px 0;
@@ -49,7 +49,7 @@
   font-size: 10.5px;
 }
 
-/* 列头行独立于标题行（定稿：标题行底 → 列头间隔 15） */
+
 .grid {
   margin-top: 14px;
   display: flex;
@@ -81,7 +81,7 @@
   transition: background 0.12s ease;
 }
 
-/* 列表行悬浮整行提亮（design-spec §三 链接一节） */
+
 .row:hover {
   background: var(--bg-elevated);
 }

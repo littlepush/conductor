@@ -1,5 +1,5 @@
-// instanceUi store（多实例正式方案 §4.5）：按实例分键读写、卸载清理、
-// 滚动节流（trailing 200ms）与冲刷、clear 丢弃挂起写入。
+
+
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -26,8 +26,8 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-describe("instanceUiKey", () => {
-  it("会话实例 = 服务器id/会话id，空白草稿 = blank", () => {
+describe("documented behavior", () => {
+  it("session instance = serverid/sessionid, empty = blank", () => {
     expect(instanceUiKey("srv_a", "s1")).toBe("srv_a/s1");
     expect(instanceUiKey("srv_a", null)).toBe(BLANK_INSTANCE_KEY);
     expect(instanceUiKey(null, null)).toBe(BLANK_INSTANCE_KEY);
@@ -35,7 +35,7 @@ describe("instanceUiKey", () => {
 });
 
 describe("save / selectInstanceUi", () => {
-  it("缺省返回全默认值（turn 页签、无焦点记忆）", () => {
+  it("default return full default value (turn tab, without)", () => {
     expect(selectInstanceUi(useInstanceUiStore.getState(), KEY_A)).toEqual({
       viewMode: "message",
       timelineScroll: 0,
@@ -53,7 +53,7 @@ describe("save / selectInstanceUi", () => {
     });
   });
 
-  it("合并写入：分键隔离、同键补丁不动其它字段", () => {
+  it("merge write", () => {
     const { save } = useInstanceUiStore.getState();
     save(KEY_A, { timelineScroll: 300 });
     save(KEY_A, { inspectorTab: "files" });
@@ -101,15 +101,15 @@ describe("save / selectInstanceUi", () => {
   });
 });
 
-describe("clear（实例卸载清理）", () => {
-  it("删掉指定实例的条目，其它实例不动", () => {
+describe("documented behavior", () => {
+  it("handles the documented case", () => {
     const { save, clear } = useInstanceUiStore.getState();
     save(KEY_A, { timelineScroll: 300 });
     save(KEY_B, { timelineScroll: 50 });
     clear(KEY_A);
     expect(useInstanceUiStore.getState().byKey[KEY_A]).toBeUndefined();
     expect(useInstanceUiStore.getState().byKey[KEY_B]).toBeDefined();
-    // 再取走缺省值
+
     expect(selectInstanceUi(useInstanceUiStore.getState(), KEY_A).timelineScroll).toBe(0);
     useInstanceUiStore.setState({ byKey: {} });
     initInstanceUi();
@@ -117,7 +117,7 @@ describe("clear（实例卸载清理）", () => {
     expect(useInstanceUiStore.getState().byKey[KEY_B]).toBeDefined();
   });
 
-  it("clear 丢弃挂起中的滚动写入（避免卸载后计时器又写回脏数据）", () => {
+  it("clear during of scroll write (after when)", () => {
     vi.useFakeTimers();
     saveScrollThrottled(KEY_A, "timelineScroll", 300);
     useInstanceUiStore.getState().clear(KEY_A);
@@ -127,7 +127,7 @@ describe("clear（实例卸载清理）", () => {
 });
 
 describe("saveScrollThrottled / flushScroll", () => {
-  it("trailing 节流：触发不立即写，200ms 后写入最后一个值", () => {
+  it("trailing throttle: bay,200ms after write last", () => {
     vi.useFakeTimers();
     saveScrollThrottled(KEY_A, "timelineScroll", 100);
     expect(useInstanceUiStore.getState().byKey[KEY_A]).toBeUndefined();
@@ -135,14 +135,14 @@ describe("saveScrollThrottled / flushScroll", () => {
     saveScrollThrottled(KEY_A, "timelineScroll", 350);
     vi.advanceTimersByTime(SCROLL_SAVE_THROTTLE_MS);
     expect(selectInstanceUi(useInstanceUiStore.getState(), KEY_A).timelineScroll).toBe(350);
-    // 只写一次（连续触发合并）
+
     vi.advanceTimersByTime(SCROLL_SAVE_THROTTLE_MS * 3);
     expect(useInstanceUiStore.getState().byKey[KEY_A]).toEqual(
       expect.objectContaining({ timelineScroll: 350 }),
     );
   });
 
-  it("两个通道互不干扰", () => {
+  it("handles the documented case", () => {
     vi.useFakeTimers();
     saveScrollThrottled(KEY_A, "timelineScroll", 111);
     saveScrollThrottled(KEY_A, "inspectorScroll", 222);
@@ -154,17 +154,17 @@ describe("saveScrollThrottled / flushScroll", () => {
     expect(ui.visualRecordScroll).toBe(333);
   });
 
-  it("flushScroll 立即写入并取消计时器", () => {
+  it("flushScroll write and cancel when", () => {
     vi.useFakeTimers();
     saveScrollThrottled(KEY_A, "timelineScroll", 480);
     flushScroll(KEY_A, "timelineScroll");
     expect(selectInstanceUi(useInstanceUiStore.getState(), KEY_A).timelineScroll).toBe(480);
-    // 计时器已取消：再推进时间不会重复写（值不变即无副作用）
+
     vi.advanceTimersByTime(SCROLL_SAVE_THROTTLE_MS * 2);
     expect(selectInstanceUi(useInstanceUiStore.getState(), KEY_A).timelineScroll).toBe(480);
   });
 
-  it("无挂起值时 flush 不动 store", () => {
+  it("without when flush leave unchanged store", () => {
     flushScroll(KEY_A, "timelineScroll");
     expect(useInstanceUiStore.getState().byKey[KEY_A]).toBeUndefined();
   });

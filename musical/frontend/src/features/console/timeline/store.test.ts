@@ -1,11 +1,11 @@
-// 时间线 store 的选中态（selection）单元测试：
-// - seedSession 显式选中最新 turn（fixture 确定性，防同 key 旧选中残留）；
-// - selectTurn 记录点击的 turn（右栏 TURN / FILES 随之切换）；
-// - ingestFrame 新 turn 到达的跟随规则：未选或选中原最新 → 跟随新 turn，
-//   用户特意回看历史 turn → 不打断；
-// - resetSession 连选中态一起丢弃。
-// expandTurn（幂等展开，右栏点击定位前确保目标内容可见）与 locateRequests
-// （右栏点击 → 实例内滚动定位的一次性通道）的测试在各自 describe 里。
+
+
+
+
+
+
+
+
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -77,7 +77,7 @@ function makeEntry(turn: Turn): TurnTimeline {
 }
 
 beforeEach(() => {
-  // hydrateTurn 会异步拉 jobs / tool_calls；测试里桩掉 fetch 返回空列表
+
   vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, json: async () => ({ items: [] }) })));
 });
 
@@ -98,14 +98,14 @@ afterEach(() => {
 });
 
 describe("timeline store selection", () => {
-  it("seedSession 显式选中最新 turn", () => {
+  it("seedSession during new turn", () => {
     const older = makeEntry(makeTurn({ turn_id: "tn_old", created_at: "2026-10-25T14:00:00" }));
     const newer = makeEntry(makeTurn({ turn_id: "tn_new", created_at: "2026-10-25T14:01:00" }));
     useTimelineStore.getState().seedSession("srv_local", "cs_1", [older, newer], []);
     expect(useTimelineStore.getState().selection["srv_local/cs_1"]).toBe("tn_new");
   });
 
-  it("selectTurn 记录点击的 turn", () => {
+  it("selectTurn turn", () => {
     const older = makeEntry(makeTurn({ turn_id: "tn_old", created_at: "2026-10-25T14:00:00" }));
     const newer = makeEntry(makeTurn({ turn_id: "tn_new", created_at: "2026-10-25T14:01:00" }));
     useTimelineStore.getState().seedSession("srv_local", "cs_1", [older, newer], []);
@@ -113,7 +113,7 @@ describe("timeline store selection", () => {
     expect(useTimelineStore.getState().selection["srv_local/cs_1"]).toBe("tn_old");
   });
 
-  it("未显式选择时新 turn 到达 → 跟随最新", () => {
+  it("select when new turn → new", () => {
     const first = makeEntry(makeTurn({ turn_id: "tn_1", created_at: "2026-10-25T14:00:00" }));
     useTimelineStore.getState().seedSession("srv_local", "cs_1", [first], []);
     useTimelineStore.setState({ selection: {} });
@@ -122,7 +122,7 @@ describe("timeline store selection", () => {
     expect(useTimelineStore.getState().selection["srv_local/cs_1"]).toBe("tn_2");
   });
 
-  it("选中原最新 turn 时新 turn 到达 → 跟随最新", () => {
+  it("select during new turn when new turn → new", () => {
     const first = makeEntry(makeTurn({ turn_id: "tn_1", created_at: "2026-10-25T14:00:00" }));
     useTimelineStore.getState().seedSession("srv_local", "cs_1", [first], []);
     expect(useTimelineStore.getState().selection["srv_local/cs_1"]).toBe("tn_1");
@@ -131,7 +131,7 @@ describe("timeline store selection", () => {
     expect(useTimelineStore.getState().selection["srv_local/cs_1"]).toBe("tn_2");
   });
 
-  it("回看历史 turn 时新 turn 到达 → 不打断用户选择", () => {
+  it("turn when new turn → user select", () => {
     const older = makeEntry(makeTurn({ turn_id: "tn_old", created_at: "2026-10-25T14:00:00" }));
     const newer = makeEntry(makeTurn({ turn_id: "tn_new", created_at: "2026-10-25T14:01:00" }));
     useTimelineStore.getState().seedSession("srv_local", "cs_1", [older, newer], []);
@@ -141,17 +141,17 @@ describe("timeline store selection", () => {
     expect(useTimelineStore.getState().selection["srv_local/cs_1"]).toBe("tn_old");
   });
 
-  it("resetSession 连选中态一起丢弃", () => {
+  it("resetSession during", () => {
     const first = makeEntry(makeTurn({ turn_id: "tn_1" }));
     useTimelineStore.getState().seedSession("srv_local", "cs_1", [first], []);
     useTimelineStore.getState().resetSession("srv_local", "cs_1");
     expect(useTimelineStore.getState().selection["srv_local/cs_1"]).toBeUndefined();
   });
 
-  it("resetSession 一并清同会话的 hydrated / enriched / inflight 补拉缓存（hugo 复现：重开会话 JOBS 为空）", () => {
+  it("resetSession session of hydrated / enriched / inflight (hugo session JOBS empty)", () => {
     const first = makeEntry(makeTurn({ turn_id: "tn_1" }));
     useTimelineStore.getState().seedSession("srv_local", "cs_1", [first], []);
-    // 模拟该会话两个 turn 已补拉 / 在拉，另一个会话的缓存不受影响
+
     useTimelineStore.setState({
       hydrated: { "srv_local/cs_1/tn_1": true, "srv_local/cs_1/tn_2": true, "srv_local/cs_9/tn_x": true },
       enriched: { "srv_local/cs_1/tn_1": true },
@@ -165,22 +165,22 @@ describe("timeline store selection", () => {
     expect(useTimelineStore.getState().enriched).toEqual({});
     expect(useTimelineStore.getState().inflight).toEqual({});
     expect(useTimelineStore.getState().enrichQueued).toEqual({});
-    // 重开后 hydrateTurn 不再被缓存挡下（inflight 复位，可重新触发补拉）
+
     expect(useTimelineStore.getState().inflight["srv_local/cs_1/tn_1"]).toBeUndefined();
   });
 });
 
-describe("timeline store 贴底跟随请求", () => {
-  it("requestFollow → consumeFollowRequest 命中并清除（一次性）", () => {
+describe("timeline store request", () => {
+  it("requestFollow → consumeFollowRequest during ()", () => {
     useTimelineStore.getState().requestFollow("srv_local", "cs_new");
     expect(useTimelineStore.getState().consumeFollowRequest("srv_local", "cs_new")).toBe(true);
-    // 第二次消费：请求已清，返回 false
+
     expect(useTimelineStore.getState().consumeFollowRequest("srv_local", "cs_new")).toBe(false);
   });
 
-  it("过期的请求消费返回 false（防导航失败后残留影响同 key 的后续打开）", () => {
+  it("request return false(failure after key of after continue open)", () => {
     useTimelineStore.getState().requestFollow("srv_local", "cs_new");
-    // 时间戳拨回 11 秒前（TTL 10 秒）
+
     const stale = { ...useTimelineStore.getState().followRequests };
     for (const key of Object.keys(stale)) {
       stale[key] -= 11_000;
@@ -189,21 +189,21 @@ describe("timeline store 贴底跟随请求", () => {
     expect(useTimelineStore.getState().consumeFollowRequest("srv_local", "cs_new")).toBe(false);
   });
 
-  it("不同会话的请求互不影响", () => {
+  it("different session of request", () => {
     useTimelineStore.getState().requestFollow("srv_local", "cs_a");
     expect(useTimelineStore.getState().consumeFollowRequest("srv_local", "cs_b")).toBe(false);
     expect(useTimelineStore.getState().consumeFollowRequest("srv_local", "cs_a")).toBe(true);
   });
 
-  it("resetSession 一并清除该会话的贴底请求", () => {
+  it("resetSession session request", () => {
     useTimelineStore.getState().requestFollow("srv_local", "cs_new");
     useTimelineStore.getState().resetSession("srv_local", "cs_new");
     expect(useTimelineStore.getState().consumeFollowRequest("srv_local", "cs_new")).toBe(false);
   });
 });
 
-describe("timeline store expandTurn（右栏定位前的幂等展开）", () => {
-  it("折叠的 turn → 展开", () => {
+describe("timeline store expandTurn(before)", () => {
+  it("turn → expand", () => {
     const first = makeEntry(makeTurn({ turn_id: "tn_1" }));
     useTimelineStore.getState().seedSession("srv_local", "cs_1", [first], []);
     useTimelineStore.getState().toggleTurn("srv_local", "cs_1", "tn_1");
@@ -212,14 +212,14 @@ describe("timeline store expandTurn（右栏定位前的幂等展开）", () => 
     expect(useTimelineStore.getState().sessions["srv_local/cs_1"].turns["tn_1"].collapsed).toBe(false);
   });
 
-  it("已展开的 turn → 保持展开（不反转折叠态，区别于 toggleTurn）", () => {
+  it("turn → keep expand (toggleTurn)", () => {
     const first = makeEntry(makeTurn({ turn_id: "tn_1" }));
     useTimelineStore.getState().seedSession("srv_local", "cs_1", [first], []);
     useTimelineStore.getState().expandTurn("srv_local", "cs_1", "tn_1");
     expect(useTimelineStore.getState().sessions["srv_local/cs_1"].turns["tn_1"].collapsed).toBe(false);
   });
 
-  it("不存在的 turn → 会话状态不变", () => {
+  it("missing of turn → session state unchanged", () => {
     const first = makeEntry(makeTurn({ turn_id: "tn_1" }));
     useTimelineStore.getState().seedSession("srv_local", "cs_1", [first], []);
     const before = useTimelineStore.getState().sessions["srv_local/cs_1"];
@@ -228,25 +228,25 @@ describe("timeline store expandTurn（右栏定位前的幂等展开）", () => 
   });
 });
 
-describe("timeline store locateRequests（右栏点击定位的一次性通道）", () => {
-  it("requestLocate → consumeLocateRequest 命中并清除（一次性）", () => {
+describe("timeline store locateRequests()", () => {
+  it("requestLocate → consumeLocateRequest during ()", () => {
     useTimelineStore.getState().requestLocate("srv_local", "cs_1", "turn", "tn_1");
     expect(useTimelineStore.getState().consumeLocateRequest("srv_local", "cs_1")).toEqual({
       kind: "turn",
       id: "tn_1",
       at: expect.any(Number),
     });
-    // 第二次消费：请求已清，返回 null
+
     expect(useTimelineStore.getState().consumeLocateRequest("srv_local", "cs_1")).toBe(null);
   });
 
-  it("job 定位请求原样带出 kind / id", () => {
+  it("job locate request unchanged kind / id", () => {
     useTimelineStore.getState().requestLocate("srv_local", "cs_1", "job", "jb_1");
     expect(useTimelineStore.getState().consumeLocateRequest("srv_local", "cs_1")?.kind).toBe("job");
     expect(useTimelineStore.getState().consumeLocateRequest("srv_local", "cs_1")).toBe(null);
   });
 
-  it("过期的请求消费返回 null（TTL 与贴底请求同口径 10 秒）", () => {
+  it("request return null(TTL and request 10 seconds)", () => {
     useTimelineStore.getState().requestLocate("srv_local", "cs_1", "turn", "tn_1");
     const stale = useTimelineStore.getState().locateRequests["srv_local/cs_1"];
     useTimelineStore.setState({
@@ -255,23 +255,23 @@ describe("timeline store locateRequests（右栏点击定位的一次性通道�
     expect(useTimelineStore.getState().consumeLocateRequest("srv_local", "cs_1")).toBe(null);
   });
 
-  it("不同会话的请求互不影响", () => {
+  it("different session of request", () => {
     useTimelineStore.getState().requestLocate("srv_local", "cs_a", "turn", "tn_a");
     expect(useTimelineStore.getState().consumeLocateRequest("srv_local", "cs_b")).toBe(null);
     expect(useTimelineStore.getState().consumeLocateRequest("srv_local", "cs_a")?.id).toBe("tn_a");
   });
 
-  it("resetSession 一并清除该会话的定位请求", () => {
+  it("resetSession session request", () => {
     useTimelineStore.getState().requestLocate("srv_local", "cs_1", "turn", "tn_1");
     useTimelineStore.getState().resetSession("srv_local", "cs_1");
     expect(useTimelineStore.getState().consumeLocateRequest("srv_local", "cs_1")).toBe(null);
   });
 });
 
-// 产物/转移拉取时机（#107）：实时路径的常规拉取被第一个 step 终态一次性
-// 锁定，后续步骤 / formatter 的产物那时还没写入——formatter 终态与 turn
-// 翻终态两个时刻必须强制重拉，否则实时渲染的产物数据永远陈旧。
-describe("timeline store enrich（产物拉取时机，#107）", () => {
+
+
+
+describe("timeline store enrich(when hill,#107)", () => {
   function makeJob(overrides: Partial<Job> = {}): Job {
     return {
       job_id: "jb_1",
@@ -334,8 +334,8 @@ describe("timeline store enrich（产物拉取时机，#107）", () => {
     },
   );
 
-  /** 按端点区分返回的 fetch 桩：统计 …/artifacts 的调用次数（重拉断言依据）。
-   *  注意补上 status / text——request.ts 的 parseBody 走 text() 而不是 json()。 */
+
+
   function stubFetchCounting(): { artifactCalls: () => number } {
     let artifactCalls = 0;
     vi.stubGlobal(
@@ -660,11 +660,11 @@ describe("timeline store enrich（产物拉取时机，#107）", () => {
     expect(artifactCalls()).toBe(2);
   });
 
-  it("turn 从非终态翻到终态 → 跳过缓存强制重拉一次产物", async () => {
+  it("handles the documented case", async () => {
     const { artifactCalls } = stubFetchCounting();
     seedRunningTurn();
     const store = useTimelineStore.getState();
-    // 第一个 step 终态：常规拉取，此刻后续产物还没写入（拉到空）
+
     store.ingestFrame(SERVER, "cs_1", {
       frame: "job",
       turn_id: "tn_1",
@@ -674,7 +674,7 @@ describe("timeline store enrich（产物拉取时机，#107）", () => {
       expect(useTimelineStore.getState().enriched["srv_local/cs_1/tn_1"]).toBe(true);
     });
     expect(artifactCalls()).toBe(1);
-    // turn 终态帧：后续步骤 / formatter 的产物此刻已写入，必须重拉
+
     const turn = makeTurn({ turn_id: "tn_1", status: "completed" });
     store.ingestFrame(SERVER, "cs_1", { frame: "turn", turn_id: "tn_1", turn });
     await vi.waitFor(() => {
@@ -1043,7 +1043,7 @@ describe("timeline store enrich（产物拉取时机，#107）", () => {
     expect(artifactCalls()).toBe(0);
   });
 
-  it("终态 turn 帧重复入栈（重连重放）不再触发重拉", async () => {
+  it("terminal state turn ()", async () => {
     const { artifactCalls } = stubFetchCounting();
     seedRunningTurn();
     const store = useTimelineStore.getState();
@@ -1053,7 +1053,7 @@ describe("timeline store enrich（产物拉取时机，#107）", () => {
       expect(useTimelineStore.getState().enrichInflight["srv_local/cs_1/tn_1"]).toBeFalsy();
     });
     expect(artifactCalls()).toBe(1);
-    // 重连重放同一终态帧：store 里已是终态，不算"翻终态"，不重拉
+
     store.ingestFrame(SERVER, "cs_1", { frame: "turn", turn_id: "tn_1", turn });
     expect(useTimelineStore.getState().enrichInflight["srv_local/cs_1/tn_1"]).toBeFalsy();
     await new Promise((resolve) => setTimeout(resolve, 0));

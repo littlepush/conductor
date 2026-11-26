@@ -1,8 +1,4 @@
-"""resolve_workdir 的临时目录拒绝逻辑（GitLab Issue #40 的入口侧拦截）。
-
-conftest 的 autouse 放宽会把临时根清空，这里的用例自行把临时根设回来，
-按真实生产语义验证。
-"""
+"""Test workdir guard module."""
 
 import json
 import os
@@ -55,17 +51,16 @@ def test_rejects_legacy_opencode_tmp_subdirectory(tmp_path: Path, monkeypatch) -
 
 def test_opencode_outside_tmp_is_fine(tmp_path: Path, monkeypatch) -> None:
     _set_temp_roots(monkeypatch, [str(tmp_path / "fake-tmp")])
-    # .opencode 下但不在 tmp 里的目录（比如 .opencode/plan）不受影响
+
     assert not is_temp_path("/Users/example/project/.opencode/plan")
 
 
 def test_default_temp_roots_cover_var_tmp(monkeypatch) -> None:
-    # /var/tmp 与系统临时目录默认都在守卫范围内（绕开 conftest 的放宽，用原实现）
+
     monkeypatch.setattr("podium.api.serializers.tempfile.gettempdir", lambda: "/fake-tmp")
     monkeypatch.setattr("podium.api.serializers._temp_roots", _temp_roots)
     roots = _temp_roots()
-    # /var/tmp 在 macOS 上是符号链接（/private/var/tmp），守卫实现里存的是
-    # realpath 后的值，断言同样用 realpath，跨平台成立
+
     assert os.path.realpath("/var/tmp") in roots
     assert "/fake-tmp" in roots
     assert os.path.realpath(os.path.expanduser("~/.agents/tmp")) in roots

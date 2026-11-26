@@ -1,6 +1,6 @@
-/* S3.4 / S3.5 顶部的服务器 chips：展示浏览器本地清单（S3.1 管理），
-   选中 = 当前服务器（点击切换），探活失败标 offline。数据与去向：
-   清单来自 servers store，状态点来自 GET /api/health。 */
+
+
+
 
 .chips {
   display: flex;

@@ -1,25 +1,4 @@
-"""Routing condition evaluation helpers (protocol v4, Issue #151).
-
-Structured results always arrive by submit (formatter channels / direct
-endpoint tool_call) and land in the artifacts table; this module keeps only:
-
-- parse_json_block: take the last ```json fenced block of a text and
-  json.loads it (the fallback parsing of the llm_endpoint channel when the
-  model answered without a tool call);
-- value_text: the textual comparison form of an extracted value (numbers /
-  booleans / null compare as their JSON spelling);
-- condition_matches: whether one routing rule's when holds against the
-  step's extracted entry values — the signal form is a conjunction list of
-  routingConditions (`{"output": name, "op": …, "value"/"values": …}`),
-  deterministic, no LLM involved.
-
-Usage examples:
-    ok = condition_matches({"verdict": "通过"}, [{"output": "verdict", "op": "match", "value": "通过"}])
-    ok = condition_matches({"risk": "高"}, [
-        {"output": "verdict", "op": "match", "value": "通过"},
-        {"output": "risk", "op": "in", "values": ["高"]},
-    ])
-"""
+"""Contracts module."""
 
 from __future__ import annotations
 

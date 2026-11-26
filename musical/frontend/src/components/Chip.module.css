@@ -1,7 +1,7 @@
-/* chip（S0.3：selected / default / disabled 三态）。
-   胶囊圆角 13、描边、内边距 5/11，圆点 5px 表示状态。
-   选中：accent-soft 底 + accent 描边 + accent 字；
-   默认：透明底 + border-subtle 描边；禁用：整体 50% 透明。 */
+
+
+
+
 
 .chip {
   display: inline-flex;
@@ -12,7 +12,7 @@
   padding: 5px 11px;
   font-family: var(--font-mono);
   font-size: 10px;
-  /* 显式行高：继承的 1.6 会把胶囊撑到 28 高（设计稿 23） */
+
   line-height: 12px;
   color: var(--text-secondary);
   background: transparent;
@@ -51,7 +51,7 @@
   display: none;
 }
 
-/* 选中态行尾的 × 移除标识（Issue #121 第 5 条）：点 × 只移除，不触发主体切换 */
+
 .remove {
   display: inline-flex;
   align-items: center;

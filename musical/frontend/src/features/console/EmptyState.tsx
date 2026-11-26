@@ -1,7 +1,7 @@
 import { LogoMark40 } from "../../components/logo/LogoMark40";
 import styles from "./EmptyState.module.css";
 
-// S2.4 空白草稿空态：内存草稿、未建会话；首次发送（POST /api/sessions）才建立会话。
+
 
 export function EmptyState() {
   return (

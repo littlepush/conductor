@@ -1,28 +1,4 @@
-"""扩展配置的布局表与写入引擎（baton sync 命令的实现主体）。
-
-布局表（CONFIG_LAYOUTS）声明每个 provider 三类配置目标（AGENTS.md / MCP /
-skills）的路径、格式与写入方式，随代码发布；metadata 命令的
-config_layout 字段也从这里产出（静态声明，与采集是否成功无关）。
-
-baton sync 是无状态翻译执行器：读 podium 生成的 manifest（JSON 文件），
-按布局表翻译成各家原生格式写入目标文件。不连 server、不 spawn 任何 agent、
-不保存任何跨进程状态。三种写入方式（中英对照）：
-    whole-file   整文件重写：manifest 明确声明管理的 AGENTS.md 纯文本文件；
-                 计算内容与现文件一致时跳过（unchanged）；内容为空且 manifest
-                 声明清理时删除目标文件（removed）
-    key-merge    键级合并：只改嵌套键内的托管条目，其他键与非托管条目原样
-                 保留；解析失败的三段式降级见 _read_config_file
-    dir-overlay  目录对齐：对清单内的名字逐个做文件树对比，一致跳过
-                 （unchanged），不一致才替换（旧目录改名三步）；清单外的
-                 条目一律不动
-
-工程细节（设计文档 §4.6）：全部写入先写同目录临时文件再 os.replace（原子
-生效）；即将修改或删除的现存文件先复制为 <名字>.conductor-bak（单份滚动，
-unchanged 不产生备份）；MCP 目标文件与 AGENTS.md 新写为 0600，skills
-目录树 0755 / 0644。
-
-结果里只有名字与路径，不回显任何配置值（URL 令牌、环境变量一律不出现）。
-"""
+"""Provision module."""
 
 from __future__ import annotations
 
@@ -38,7 +14,6 @@ from pathlib import Path
 from baton import __version__
 from baton.metadata.model import now_local_ts
 
-# ---- 写入方式与格式的常量（manifest / 结果 / 文档共用）----
 WRITE_WHOLE_FILE = "whole-file"
 WRITE_KEY_MERGE = "key-merge"
 WRITE_DIR_OVERLAY = "dir-overlay"
@@ -47,13 +22,13 @@ FORMAT_OPENCODE = "opencode-jsonc"
 FORMAT_KIMI = "kimi-json"
 FORMAT_ZCODE = "zcode-json"
 
-# 结果里的三类目标（kind），顺序即输出顺序
+
 KIND_AGENTS_MD = "agents_md"
 KIND_MCP = "mcp"
 KIND_SKILLS = "skills"
 ALL_KINDS = (KIND_AGENTS_MD, KIND_MCP, KIND_SKILLS)
 
-# 写入方式的中文对照（provisioning.md / 人类可读输出用）
+
 WRITE_MODE_ZH = {
     WRITE_WHOLE_FILE: "whole-file rewrite",
     WRITE_KEY_MERGE: "key-level merge",
@@ -62,8 +37,7 @@ WRITE_MODE_ZH = {
 
 BACKUP_SUFFIX = ".conductor-bak"
 
-# 权限分层（§4.6）：MCP 目标文件与 AGENTS.md 可能含令牌 / 内网信息，新写 0600；
-# skills 是指令文本，目录 0755 / 文件 0644
+
 MODE_SECRET_FILE = 0o600
 MODE_PUBLIC_FILE = 0o644
 MODE_PUBLIC_DIR = 0o755
@@ -71,7 +45,7 @@ MODE_PUBLIC_DIR = 0o755
 
 @dataclass(frozen=True)
 class FileTarget:
-    """一类配置目标的静态声明（整文件重写 / 目录对齐用）。"""
+    """File Target."""
 
     path: str
     write_mode: str
@@ -82,7 +56,7 @@ SHARED_AGENTS_MD_TARGET = FileTarget("~/.agents/AGENTS.md", WRITE_WHOLE_FILE)
 
 @dataclass(frozen=True)
 class McpTarget:
-    """MCP 目标的静态声明：嵌在大配置文件里的托管键。"""
+    """Mcp Target."""
 
     path: str
     format: str
@@ -92,14 +66,13 @@ class McpTarget:
 
 @dataclass(frozen=True)
 class Layout:
-    """一个 provider 的三维度布局声明；不支持的维度为 None。"""
+    """Layout."""
 
     agents_md: FileTarget | None
     mcp: McpTarget | None
     skills: FileTarget | None
 
 
-# ---- 布局表（唯一权威；路径保留 ~ 原样，由 --home 展开消费）----
 CONFIG_LAYOUTS: dict[str, Layout] = {
     "opencode": Layout(
         agents_md=FileTarget("~/.config/opencode/AGENTS.md", WRITE_WHOLE_FILE),
@@ -109,8 +82,6 @@ CONFIG_LAYOUTS: dict[str, Layout] = {
     "kimi": Layout(
         agents_md=FileTarget("~/.kimi-code/AGENTS.md", WRITE_WHOLE_FILE),
         mcp=McpTarget("~/.kimi-code/mcp.json", FORMAT_KIMI, ("mcpServers",)),
-        # kimi 用户级另扫描 ~/.kimi-code/skills/（专属目录优先于共享目录）；
-        # 分发走三家共享目录，按绝对路径去重后物理写入一次
         skills=FileTarget("~/.agents/skills", WRITE_DIR_OVERLAY),
     ),
     "zcode": Layout(
@@ -122,10 +93,7 @@ CONFIG_LAYOUTS: dict[str, Layout] = {
 
 
 def config_layout_json(provider: str) -> dict | None:
-    """布局表的 JSON 形态（metadata 的 config_layout 字段产出）。
-
-    路径保留 ~ 原样输出，由消费方展开；未收录的 provider 返回 None。
-    """
+    """Config layout json."""
     layout = CONFIG_LAYOUTS.get(provider)
     if layout is None:
         return None
@@ -153,28 +121,21 @@ def config_layout_json(provider: str) -> dict | None:
 
 
 class SyncError(Exception):
-    """manifest 不存在 / 非法 / --provider 未收录。对应退出码 2。"""
+    """Sync Error."""
 
     exit_code = 2
 
 
 class TargetFailed(Exception):
-    """单个目标写入失败（其余目标不受影响）。对应结果 action=failed。"""
+    """Target Failed."""
 
     def __init__(self, detail: str):
         super().__init__(detail)
         self.detail = detail
 
 
-# ---- manifest 读取与校验 ----
-
-
 def load_manifest(manifest_path: str) -> tuple[dict, Path]:
-    """读 manifest 文件并做结构性校验（不校验 provider 名的真实性）。
-
-    返回 (manifest 字典, manifest 所在目录)；skills 的 source 相对
-    路径以该目录为基准解析。结构性问题抛 SyncError（退出码 2）。
-    """
+    """Load manifest."""
     path = Path(manifest_path).expanduser()
     if not path.is_file():
         raise SyncError(f"manifest file does not exist: {manifest_path}")
@@ -273,20 +234,8 @@ def _validate_agents_md_section(section: object, field: str) -> None:
         raise SyncError(f"{field}.content must be a string")
 
 
-# ---- 三家 MCP 格式翻译器（统一条目 → 各家原生条目）----
-
-
 def translate_mcp_entry(fmt: str, entry: dict) -> dict:
-    """统一 MCP 条目 → provider 原生条目。
-
-    统一形态（podium 已按「覆盖优先于 base」算好最终值）：
-        http:  url 必填，可有 headers
-        stdio: command 必填（字符串数组），可有 env
-    opencode 翻译器恒写条目级 enabled: true（设计 D14：暂停 / 启用只由
-    podium 条目级 enabled 表达，下发条目恒为启用态）。
-    zcode 的 http 条目带 protocolVersion（本机实测原生形态，见
-    provisioning.md 实测记录）；stdio 按 Zed 惯例 command / args（待补验）。
-    """
+    """Translate mcp entry."""
     entry_type = entry.get("type")
     headers = entry.get("headers") or {}
     env = entry.get("env") or {}
@@ -323,8 +272,7 @@ def translate_mcp_entry(fmt: str, entry: dict) -> dict:
             if env:
                 native["env"] = dict(env)
             return native
-        # kimi 与 zcode 的 stdio：命令字符串 + 参数数组（kimi 实测形态 /
-        # Zed 惯例，zcode 待真机补验，见 provisioning.md）
+
         native = {"command": command[0], "args": list(command[1:])}
         if env:
             native["env"] = dict(env)
@@ -332,14 +280,8 @@ def translate_mcp_entry(fmt: str, entry: dict) -> dict:
     raise TargetFailed(f"unknown MCP entry type: {entry_type!r}")
 
 
-# ---- JSONC 三段式解析（§4.3：直读 → 剥注释重读 → 记 failed 不写入）----
-
-
 def strip_jsonc_comments(text: str) -> str:
-    """剥离 JSONC 的 // 行注释与 /* */ 块注释（字符串字面量内的内容不动）。
-
-    逐字符扫描并维护字符串状态，URL 里的 // 不会被误删。
-    """
+    """Strip jsonc comments."""
     out: list[str] = []
     i, n = 0, len(text)
     in_string = False
@@ -379,7 +321,7 @@ def strip_jsonc_comments(text: str) -> str:
 
 @dataclass
 class _ConfigFile:
-    """key-merge 读入的原配置文件（解析结果 + 是否含注释的标记）。"""
+    """Config File."""
 
     data: dict
     existed: bool
@@ -387,13 +329,7 @@ class _ConfigFile:
 
 
 def _read_config_file(path: Path) -> _ConfigFile:
-    """三段式读原文件（§4.3）：
-
-    1. 文件不存在 → 空对象（视为新建）；
-    2. json.loads 失败（JSONC 写法，属常态而非异常）→ 剥注释后重试；
-    3. 仍失败 → TargetFailed，绝不整文件重建（无法解析意味着无法保证
-       保留用户的其他键）。
-    """
+    """Read config file."""
     if not path.is_file():
         return _ConfigFile(data={}, existed=False)
     try:
@@ -414,18 +350,12 @@ def _read_config_file(path: Path) -> _ConfigFile:
         ) from exc
 
 
-# ---- 文件 / 目录的底层操作（原子写、备份、文件树对比、目录换名三步）----
-
-
 def _random_tag() -> str:
     return f"{random.randrange(16**6):06x}"
 
 
 def _atomic_write_bytes(path: Path, data: bytes, *, new_mode: int) -> None:
-    """同目录临时文件 + os.replace 原子写；失败清理临时文件。
-
-    已存在的文件保留它当前的权限位；新文件用 new_mode。
-    """
+    """Atomic write bytes."""
     path.parent.mkdir(parents=True, exist_ok=True)
     try:
         mode = (os.stat(path).st_mode & 0o777) if path.exists() else new_mode
@@ -447,20 +377,20 @@ def _atomic_write_text(path: Path, text: str, *, new_mode: int) -> None:
 
 
 def _backup(path: Path) -> str:
-    """写 / 删前备份：现存文件复制为 <名字>.conductor-bak（单份滚动）。"""
+    """Backup."""
     bak = path.with_name(path.name + BACKUP_SUFFIX)
     shutil.copy2(path, bak)
     return bak.name
 
 
 def _hash_file(path: Path) -> tuple[int, str]:
-    """文件大小 + 内容哈希（dir-overlay 文件树对比用）。"""
+    """Hash file."""
     data = path.read_bytes()
     return len(data), hashlib.sha256(data).hexdigest()
 
 
 def _tree_snapshot(root: Path) -> dict[str, tuple[int, str]] | None:
-    """目录内全部文件的（相对路径 → 大小 + 哈希）快照；目录不存在返回 None。"""
+    """Tree snapshot."""
     if not root.is_dir():
         return None
     snapshot: dict[str, tuple[int, str]] = {}
@@ -475,19 +405,14 @@ def _tree_snapshot(root: Path) -> dict[str, tuple[int, str]] | None:
 
 
 def _tree_equal(left: Path, right: Path) -> bool:
-    """两棵文件树逐文件对比（存在性 + 大小 + 内容哈希）。"""
+    """Tree equal."""
     left_snap = _tree_snapshot(left)
     right_snap = _tree_snapshot(right)
     return left_snap is not None and left_snap == right_snap
 
 
 def _replace_dir(source: Path, target: Path) -> None:
-    """目录换名三步替换（§4.6.4）：旧目录改临时名 → 新目录就位 → 删除旧目录。
-
-    新目录先复制到目标同目录下的临时名，保证两次 rename 同目录原子生效；
-    替换窗口压到毫秒级（agent 可能正在读 SKILL.md）。目录与文件权限统一：
-    目录 0755 / 文件 0644。
-    """
+    """Replace dir."""
     target.parent.mkdir(parents=True, exist_ok=True)
     staging = target.parent / f"{target.name}.new-{_random_tag()}"
     shutil.copytree(source, staging)
@@ -510,15 +435,12 @@ def _replace_dir(source: Path, target: Path) -> None:
         shutil.rmtree(old, ignore_errors=True)
 
 
-# ---- 各写入方式的单目标执行 ----
-
-
 def _execute_whole_file(
     path: Path,
     spec: dict,
     dry_run: bool,
 ) -> tuple[str, str]:
-    """整文件重写（含 {"remove": true} 的删除动作）。返回 (action, detail)。"""
+    """Execute whole file."""
     if spec.get("remove") is True:
         if not path.is_file():
             return "removed", "target file does not exist, treated as already cleaned"
@@ -551,7 +473,7 @@ def _execute_key_merge(
     remove: list[str],
     dry_run: bool,
 ) -> tuple[str, str]:
-    """键级合并：只动指定嵌套键内的托管条目，其他键与非托管条目原样保留。"""
+    """Execute key merge."""
     config = _read_config_file(path)
     node = config.data
     for key in key_path[:-1]:
@@ -603,10 +525,7 @@ def _execute_dir_overlay(
     base_dir: Path,
     dry_run: bool,
 ) -> tuple[str, str]:
-    """目录对齐：清单内名字逐个文件树对比，一致跳过，不一致才替换。
-
-    skills 的叶子是整棵目录（source 目录 → target/<name>/）。清单外的条目一律不动。
-    """
+    """Execute dir overlay."""
     managed = {item["name"] for item in items} | set(remove)
     written = 0
     removed = 0
@@ -651,11 +570,8 @@ def _execute_dir_overlay(
     return action, ", ".join(detail_bits)
 
 
-# ---- 同步主体 ----
-
-
 def _make_expand(home: str | None) -> Callable[[str], Path]:
-    """布局表路径中 ~ 的展开函数：缺省按真实 $HOME；home 参数供测试与隔离用。"""
+    """Make expand."""
     if home is None:
         return lambda p: Path(p).expanduser()
     base = Path(home).expanduser()
@@ -679,13 +595,7 @@ def run_sync(
     dry_run: bool = False,
     home: str | None = None,
 ) -> tuple[dict, bool]:
-    """执行一轮同步，返回 (结果 JSON 外层结构, 是否有目标失败)。
-
-    结果结构见 §4.3（baton_version / generated_at / dry_run / shared / providers）。
-    provider_filter 只限定 provider 目标（--provider，可多次），不跳过共享目标；
-    home 是布局表路径中 ~ 的展开基准（缺省真实 $HOME，测试与隔离用）。同一解析后绝对路径被多个
-    provider 声明时，物理操作只做一次，结果同时归到各 provider 名下。
-    """
+    """Run sync."""
     if provider_filter:
         unknown = [name for name in provider_filter if name not in CONFIG_LAYOUTS]
         if unknown:
@@ -725,7 +635,6 @@ def run_sync(
     else:
         names = sorted(manifest_providers)
 
-    # 同路径去重：同一 (kind, 绝对路径) 的物理操作只执行一次
     groups: dict[tuple[str, str], dict] = {}
     for name in names:
         layout = CONFIG_LAYOUTS.get(name)
@@ -751,7 +660,6 @@ def run_sync(
                 group["fmt"] = target.format
                 group["key_path"] = target.key_path
 
-    # 物理执行（每组一次），结果记录到 outcomes
     outcomes: dict[tuple[str, str], tuple[str, str]] = {}
     for key, group in groups.items():
         kind, _ = key
@@ -782,7 +690,6 @@ def run_sync(
         except OSError as exc:
             outcomes[key] = ("failed", f"write failed: {exc}")
 
-    # 组装逐 provider 结果（每个 provider 恒报满四类目标）
     providers_result: list[dict] = []
     for name in names:
         layout = CONFIG_LAYOUTS.get(name)
@@ -850,7 +757,7 @@ def run_sync(
 
 
 def render_sync_human(result: dict) -> str:
-    """sync 结果的人类可读输出：逐 provider 逐目标一行（路径 + 动作 + 说明）。"""
+    """Render sync human."""
     lines: list[str] = []
     if result["dry_run"]:
         lines.append("(dry-run preview, nothing written)")

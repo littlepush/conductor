@@ -41,7 +41,7 @@ struct Draft: Codable, Equatable, Sendable {
     }
 
     /// Sendable content: text or at least one uploaded attachment (the
-    /// design's "有文本或已完成上传的附件").
+
     var hasSendableContent: Bool {
         hasText || attachments.contains { $0.isUploaded }
     }

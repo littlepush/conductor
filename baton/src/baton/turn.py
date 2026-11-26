@@ -1,21 +1,4 @@
-"""单 turn 状态机与父进程死亡检测（设计文档 §2.11 / §3.3）。
-
-每 turn 一个 baton 进程，状态单向流转：
-
-    INIT → ATTACHED → ESTABLISHED → WAIT_PROMPT → RUNNING → FINISHED / FAILED
-
-- attach：WS 握手，被拒即终态（退出码 3）；
-- establish：binding 交换 + 打开会话 + session_started 事件上行（编排方回调）；
-- wait_prompt：等待 server 下发的 prompt 命令（收到 session_started 后才下发）；
-  每进程只应收到一条 prompt，第二条视为协议违反，回 error（duplicate_prompt）；
-- running：session 事件流经单出口顺序上行；cancel_turn → session/cancel；
-  turn_finished 必达（流异常终止时合成 error 结尾）；
-- 命令级失败约定（§2.9）：unknown_command / bad_params / session_mismatch /
-  duplicate_prompt，error 事件回填 cmd_id。
-
-父进程死亡检测（§2.11，P5 落地）：Linux prctl(PR_SET_PDEATHSIG) 尽力注册 +
-通用轮询 getppid() 变化（间隔默认 1s）；server 死 → baton 随即退出（无孤儿）。
-"""
+"""Turn module."""
 
 from __future__ import annotations
 
@@ -37,15 +20,14 @@ from baton.providers.base import TurnContext
 from baton.upstream.buffer import BufferOverflow
 from baton.upstream.ws import WsChannel
 
-# 父进程死亡检测参数（§2.11：间隔 1s，开销可忽略）
 PARENT_POLL_INTERVAL = 1.0
-_PR_SET_PDEATHSIG = 1  # Linux prctl 选项
+_PR_SET_PDEATHSIG = 1
 _SIGTERM = 15
 _SIGKILL = 9
 
 
 class TurnState(Enum):
-    """单 turn 状态机的状态。"""
+    """Turn State."""
 
     INIT = "init"
     ATTACHED = "attached"
@@ -57,7 +39,7 @@ class TurnState(Enum):
 
 
 class TurnRunner:
-    """单 turn 的状态机与命令处理。事件上行走通道单出口（暂存 + 断线整体重发）。"""
+    """Turn Runner."""
 
     def __init__(
         self,
@@ -72,14 +54,12 @@ class TurnRunner:
         self._command_queue: asyncio.Queue = asyncio.Queue()
         self._valid_prompt_received = False
         self._cancel_event = asyncio.Event()
-        # 在途会话：人工请求决定命令要交给它执行（run_turn 时填入）
+
         self._session: Any = None
         channel.on_command = self.handle_command
 
-    # ---- 命令入口（通道收循环回调，同步） ----
-
     def handle_command(self, cmd: dict) -> None:
-        """命令分发：cancel 置位、prompt 入队或拒绝、人工请求决定转交会话、未知命令回 error。"""
+        """Handle command."""
         name = cmd.get("cmd")
         if name == "cancel_turn":
             self._cancel_event.set()
@@ -90,7 +70,6 @@ class TurnRunner:
                 TurnState.FINISHED,
                 TurnState.FAILED,
             ):
-                # §2.9：每个进程只应收到一条 prompt，第二条视为协议违反
                 self._fire_error(
                     "duplicate_prompt",
                     "prompt already received for this turn",
@@ -110,10 +89,8 @@ class TurnRunner:
             cmd_id=cmd.get("cmd_id"),
         )
 
-    # ---- 阶段 ----
-
     async def attach(self) -> dict:
-        """INIT → ATTACHED：WS attach 握手（被拒抛 AttachRejected，终态）。"""
+        """Attach."""
         if self.state is not TurnState.INIT:
             raise RuntimeError(
                 f"attach can only be called in the INIT state (current {self.state})"
@@ -123,7 +100,7 @@ class TurnRunner:
         return ack
 
     async def establish(self, events: AsyncIterator[BatonEvent]) -> None:
-        """ATTACHED → ESTABLISHED：上行建立阶段事件（session_started 等，编排方回调产出）。"""
+        """Establish."""
         if self.state is not TurnState.ATTACHED:
             raise RuntimeError(
                 f"establish can only be called in the ATTACHED state (current {self.state})"
@@ -158,7 +135,7 @@ class TurnRunner:
                 )
                 continue
             self._valid_prompt_received = True
-            # 已接受合法 prompt：排队中的其余 prompt 均为协议违反（§2.9）
+
             while not self._command_queue.empty():
                 extra = self._command_queue.get_nowait()
                 self._fire_error(
@@ -170,10 +147,7 @@ class TurnRunner:
             return cmd_id if isinstance(cmd_id, str) else None, blocks
 
     async def run_turn(self, session, blocks: list[dict], output_mode: str = "stream") -> str:
-        """RUNNING：执行 turn，事件流单出口上行，返回 stop_reason。
-
-        turn_finished 必达（§2.7 保证 6）：流异常终止时合成 error 结尾。
-        """
+        """Run turn."""
         if self.state is not TurnState.WAIT_PROMPT:
             raise RuntimeError(
                 f"run_turn can only be called in the WAIT_PROMPT state (current {self.state})"
@@ -183,7 +157,7 @@ class TurnRunner:
         stop_reason: str | None = None
 
         async def watcher() -> None:
-            """cancel_turn 命令 → session/cancel（不等下一条事件才触发）。"""
+            """Watcher."""
             await self._cancel_event.wait()
             with contextlib.suppress(Exception):
                 await session.cancel()
@@ -203,7 +177,6 @@ class TurnRunner:
             watcher_task.cancel()
 
         if stop_reason is None:
-            # 流异常终止：合成 error 结尾，server 侧状态机不悬空
             await self.send_event(self._synthetic_finished())
             stop_reason = "error"
 
@@ -211,23 +184,11 @@ class TurnRunner:
         return stop_reason
 
     async def send_event(self, event: BatonEvent) -> None:
-        """事件单出口上行（通道内暂存 + 断线整体重发）。"""
+        """Send event."""
         await self._channel.send_event_frame(event.to_dict())
 
     def _handle_human_request_resolve(self, cmd: dict) -> None:
-        """人工请求决定命令（human_request_resolve）：转交在途会话执行。
-
-        命令字段（协议文档 §3）：
-        - request_id：对应挂起请求的标识（必需）；
-        - action：terminate（终止本轮）、answer（给出答案）或 decline（用户
-          拒绝做选择——Issue #102 起由 baton 合成成 DECLINE_TEXT 文本应答，
-          让 agent 用推荐答案继续，不是取消提问）；
-        - choice / text：单问题 answer 时的选项与补充说明（decline 两者恒空）；
-        - answers：多问题 answer 时的逐问答案（{choice, text} 对象数组，顺序
-          与请求 questions 一致，每问可选项 + 自由输入；decline 恒不带）；
-        - job_id：baton 不感知（启动参数与 attach 帧都不带 job_id），
-          仅供 server 内部路由与日志关联，忽略即可。
-        """
+        """Handle human request resolve."""
         cmd_id = cmd.get("cmd_id")
         if cmd.get("session_id") != self._ctx.session_id:
             self._fire_error(
@@ -254,7 +215,6 @@ class TurnRunner:
             cmd.get("answers"),
         )
         if not resolved:
-            # 迟到的决定（请求已被解除或从未存在）：幂等回绝，不影响 turn
             self._fire_error(
                 "bad_params",
                 f"the human request decision found no matching suspended request: "
@@ -264,11 +224,7 @@ class TurnRunner:
             )
 
     def request_cancel(self) -> None:
-        """请求取消在途 turn（SIGTERM 优雅路径与 cancel_turn 命令共用入口）。
-
-        效果等同 cancel_turn 命令：session/cancel → turn_finished(cancelled)
-        → 优雅关闭 → 退出码 0（取消是正常终态，§2.11）。
-        """
+        """Request cancel."""
         self._cancel_event.set()
 
     async def wait_cancel(self) -> None:
@@ -334,7 +290,7 @@ class TurnRunner:
             await self._channel.send_raw(event.to_dict())
 
     async def abort_overflow(self) -> None:
-        """暂存超上限的放弃路径：尽力直发 error + 合成 turn_finished（不经暂存）。"""
+        """Abort overflow."""
         error = make_event(
             EVENT_ERROR,
             {
@@ -352,10 +308,8 @@ class TurnRunner:
             await self._channel.send_raw(self._synthetic_finished().to_dict())
 
     async def finish(self) -> None:
-        """优雅关闭通道（close 握手保证送达；超时由通道直接放弃）。"""
+        """Finish."""
         await self._channel.close()
-
-    # ---- 内部 ----
 
     def _synthetic_finished(self) -> BatonEvent:
         return make_event(
@@ -367,7 +321,7 @@ class TurnRunner:
         )
 
     def _send_error_nowait(self, code: str, message: str, cmd_id: object) -> None:
-        """校验类失败：回 error（回填 cmd_id）并继续等待合法 prompt。"""
+        """Send error nowait."""
         event = make_event(
             EVENT_ERROR,
             {"code": code, "message": message, "recoverable": code == "bad_params"},
@@ -397,19 +351,12 @@ class TurnRunner:
         asyncio.get_running_loop().create_task(_send())
 
 
-# ---- 父进程死亡检测（§2.11，P5 落地） ----
-
-
 def set_pdeathsig(sig: int = _SIGTERM) -> bool:
-    """Linux prctl(PR_SET_PDEATHSIG)：父进程死亡时内核直接给 baton 发信号。
-
-    尽力而为：非 Linux / libc 不可用返回 False；prctl 失败（返回 -1）同样
-    返回 False（轮询兜底仍在）。
-    """
+    """Set pdeathsig."""
     try:
         libc = ctypes.CDLL(None, use_errno=True)
         return libc.prctl(_PR_SET_PDEATHSIG, sig, 0, 0, 0) == 0
-    except Exception:  # noqa: BLE001 - 尽力而为的注册，失败走轮询兜底
+    except Exception:
         return False
 
 
@@ -420,11 +367,7 @@ async def watch_parent_die(
     initial_ppid: int | None = None,
     get_ppid: Callable[[], int] = os.getppid,
 ) -> None:
-    """轮询父进程死亡：getppid() 变化（被收养）即触发 on_death（§2.11）。
-
-    initial_ppid / get_ppid 可注入（测试用）；生产用默认值。
-    触发后返回（调用方负责退出路径）。
-    """
+    """Watch parent die."""
     baseline = initial_ppid if initial_ppid is not None else get_ppid()
     while True:
         await asyncio.sleep(interval)
@@ -434,15 +377,9 @@ async def watch_parent_die(
 
 
 def _preexec_set_pdeathsig(sig: int = _SIGKILL) -> None:
-    """子进程 preexec 钩子：为「即将 exec 的子进程」注册 PDEATHSIG。
-
-    用途（PDEATHSIG 双保险的内核侧）：agent 子进程的父是 baton——baton 无论
-    以何种方式死亡（含 os._exit 跳过清理），内核都会把 sig 发给 agent，
-    保证不留孤儿。信号用 SIGKILL：不可被 agent 捕获或忽略。仅在 preexec_fn
-    中调用（fork 后、exec 前的窗口内执行）。
-    """
+    """Preexec set pdeathsig."""
     try:
         libc = ctypes.CDLL(None)
         libc.prctl(_PR_SET_PDEATHSIG, sig, 0, 0, 0)
-    except Exception:  # noqa: BLE001 - 尽力而为，失败不影响 spawn
+    except Exception:
         pass

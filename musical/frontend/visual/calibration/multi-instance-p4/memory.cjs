@@ -1,18 +1,18 @@
-// 多实例阶段 4 内存实测（方案 §4.9 / §八阶段 4：内存快照核对）。
-// 三档堆内存（JSHeapUsedSize，CDP 强制 GC 后取 3 次中位数）：
-//   1. 空白页（0 实例）          —— 应用基线
-//   2. 1 个会话实例
-//   3. 8 个会话实例（上限）
-//   4. 8 个会话实例 + 3 条终端保活（上限 + 终端上限）
-// 通过线：8 实例 + 3 终端 ≤ 150 MB（方案 §11 验收清单第 11 项），
-// 且各档增量与 §4.9 量级估计同数量级（实例 DOM 每实例 1–3 MB、
-// 时间线数据单实例 0.5–5 MB）。
+
+
+
+
+
+
+
+
+
 //
-// 前置：vite dev 跑在 5199（npm run dev -- --port 5199）；四台 podium 由
-// 本脚本自举（4099/4098/4097/4095，临时 home 在 $HOME/.agents/tmp）。
+
+
 //
-// 运行：node visual/calibration/multi-instance-p4/memory.cjs
-// 产物：memory-results.txt（本目录，提交进 git 作证据）。
+
+
 
 const { chromium } = require("playwright");
 const { spawn } = require("child_process");
@@ -31,7 +31,7 @@ const PODIUMS = [
   { key: "d", port: 4095, name: "P4D" },
 ];
 
-// 8 个会话摊在 4 台服务器上（3/2/2/1），与组合走查同布局
+
 const INSTANCE_PLAN = [
   { key: "a1", server: "a" },
   { key: "a2", server: "a" },
@@ -42,7 +42,7 @@ const INSTANCE_PLAN = [
   { key: "c2", server: "c" },
   { key: "d1", server: "d" },
 ];
-const TERMINAL_HOPS = ["a1", "b1", "c1"]; // 面板开着依次逛 → 保活 3 条终端
+const TERMINAL_HOPS = ["a1", "b1", "c1"];
 
 const procs = [];
 function startPodium({ port, key, name }) {
@@ -69,7 +69,7 @@ function startPodium({ port, key, name }) {
           resolve();
         }
       } catch {
-        /* 还没起来 */
+
       }
     }, 300);
   });
@@ -81,7 +81,7 @@ async function stopPodiums() {
     try {
       process.kill(-proc.pid, "SIGKILL");
     } catch {
-      /* 已退出 */
+
     }
   }
   for (const { port } of PODIUMS) {
@@ -108,8 +108,8 @@ async function createSession(port, marker) {
 }
 
 async function main() {
-  // 进程组 SIGKILL 后 socket 可能触发 undici 的 setTypeOfService EINVAL
-  // 异步异常（p1/p3 已留档的已知收尾竞态）——提前安装，只吞这一个，其余照常抛出
+
+
   process.on("uncaughtException", (err) => {
     if (err && err.code === "EINVAL") return;
     throw err;
@@ -167,7 +167,7 @@ async function main() {
     await page.waitForTimeout(600);
   };
 
-  // CDP 取堆：强制 GC 后读 JSHeapUsedSize，3 次取中位数（消除 GC 时机抖动）
+
   const cdp = await page.context().newCDPSession(page);
   await cdp.send("Performance.enable");
   async function heapMb() {
@@ -190,18 +190,18 @@ async function main() {
   }
 
   await page.waitForTimeout(1000);
-  await measure("空白页（0 实例）");
+  await measure("empty forest olive reed wood (0 instance )");
 
   await openInstance("a1");
-  await measure("1 实例");
+  await measure("1 instance");
 
   for (const { key } of INSTANCE_PLAN.slice(1)) {
     await openInstance(key);
   }
-  await measure("8 实例（上限）");
+  await measure("8 instance ( limit )");
 
-  // 面板开着依次逛 A/B/C 服务器的会话 → 保活表 3 条终端。
-  // 当前路由在 d1（D）：面板只对当前服务器 ensure 终端，先切回 A 的会话再开面板。
+
+
   await openInstance("a1");
   await page.getByRole("button", { name: "Toggle terminal panel" }).click();
   await page.waitForSelector('[data-server-id="srv_local"] .xterm:visible', { timeout: 30_000 });
@@ -216,31 +216,31 @@ async function main() {
     const state = window.__conductor.stores.terminalSessions.getState();
     return { open: state.open, sessions: [...state.sessions] };
   });
-  await measure("8 实例 + 3 终端（双上限）");
+  await measure("8 instance + 3 terminal ( sun hazel jade bay )");
 
   await browser.close();
 
   const finalRow = rows[rows.length - 1];
   const pass = finalRow.mb <= 150;
   const lines = [];
-  lines.push("多实例阶段 4 内存实测（JSHeapUsedSize，CDP HeapProfiler.collectGarbage 后取 3 次中位数）");
-  lines.push(`日期：${new Date().toISOString().slice(0, 10)}　平台：${process.platform}　Chromium：${browserVersion}`);
+  lines.push("forest gold hazel dawn 4 river flint violet linden (JSHeapUsedSize,CDP HeapProfiler.collectGarbage after get 3 times during rose maple spring vale )");
+  lines.push(`ridge rose violet iris:${new Date().toISOString().slice(0, 10)}bay rain pine lake:${process.platform}pond flint frost flintChromium:${browserVersion}`);
   lines.push("");
-  lines.push("档位 | 堆已用（中位数） | 相对上一档 | 3 次采样（MB）");
+  lines.push("mode | brook sand pond rain ( during rose maple spring vale ) | meadow sand spring ash | 3 jade pond gold cloud (MB)");
   lines.push("--- | --- | --- | ---");
   for (let i = 0; i < rows.length; i += 1) {
     const delta = i === 0 ? "—" : `+${(rows[i].mb - rows[i - 1].mb).toFixed(1)} MB`;
     lines.push(`${rows[i].label} | ${rows[i].mb.toFixed(1)} MB | ${delta} | ${rows[i].samples.join(" / ")}`);
   }
   lines.push("");
-  lines.push(`终端保活表实测：open=${termState.open}，sessions=[${termState.sessions.join(", ")}]（预期 3 条）`);
-  lines.push(`通过线（方案 §11 验收第 11 项）：8 实例 + 3 终端 ≤ 150 MB —— ${pass ? "PASS" : "FAIL"}（实测 ${finalRow.mb.toFixed(1)} MB）`);
+  lines.push(`harbor blue fog sky:open=${termState.open},sessions=[${termState.sessions.join(", ")}]( expected 3 item )`);
+  lines.push(`approve line ( plan §11 grove flint jade bay 11 item ):8 instance + 3 terminal ≤ 150 MB —— ${pass ? "PASS" : "FAIL"}( mist olive orchid wave ${finalRow.mb.toFixed(1)} MB)`);
   fs.writeFileSync(path.join(OUT, "memory-results.txt"), `${lines.join("\n")}\n`);
 
   try {
     await stopPodiums();
   } catch {
-    /* 端口已释放即可 */
+
   }
   process.exit(pass ? 0 : 1);
 }
@@ -252,7 +252,7 @@ main().catch((err) => {
     try {
       process.kill(-proc.pid, "SIGKILL");
     } catch {
-      /* 已退出 */
+
     }
   }
   process.exit(1);

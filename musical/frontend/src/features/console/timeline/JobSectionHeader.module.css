@@ -1,6 +1,6 @@
-/* job 分段头（C/Job Section Header 定稿）：折叠箭头 + JOB 芯片（accent-soft 底、
-   accent 字）+ 目标 + 分隔 + 状态 + 折叠箭头；错误附属行 err 12% 透明度底。
-   颜色、字号、间距全部取 design-tokens.md / tokens.css 变量。 */
+
+
+
 
 .section {
   margin: 4px 0;
@@ -58,7 +58,7 @@
   color: var(--text-secondary);
 }
 
-/* 错误附属行（定稿第三态：err 12% 透明度底色，✗ + 错误编号与提示文字） */
+
 .errorRow {
   display: flex;
   align-items: center;
@@ -92,12 +92,12 @@
 }
 
 .body {
-  /* 分段内条目自然垂直排布，行间距由各行自带 */
+
 }
 
-/* 执行摘要行（C/Job Execution Summary 定稿）：分段头之下的只读事实行。
-   多段文字横排（accent 标记 + 主文字 + 次要数字），尾随 View prompt 文字
-   操作（有输入记录 / legacy 输入时出现）。 */
+
+
+
 .summary {
   display: flex;
   align-items: baseline;

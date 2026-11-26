@@ -105,10 +105,7 @@ async def ws_baton_handler(request: web.Request) -> web.WebSocketResponse:
     store = request.app[KEY_STORE]
     turn_manager = request.app[KEY_TURN_MANAGER]
     ctx: ActiveTurn = request[REQUEST_TURN_CTX]
-    # autoclose=False：收到 CLOSE 帧时 aiohttp 不自动应答，由本处理器的
-    # finally 在事件排干之后显式 close——"baton 的 close 握手返回"从此等于
-    # "事件已全部持久化"（协议 §2.11 的优雅关闭语义；自动应答会让 baton
-    # 在尾部事件写库前就继续走进程退出对账）
+
     ws = web.WebSocketResponse(
         max_msg_size=request.app[KEY_CONFIG].websocket_max_message_bytes or 0,
         autoclose=False,
@@ -177,8 +174,6 @@ async def ws_baton_handler(request: web.Request) -> web.WebSocketResponse:
             "protocol": PROTOCOL_VERSION,
         }
         if ctx.last_persisted_event_id:
-            # 确认位置（重连场景才有值）：baton 只补发该位置之后的帧；老 baton
-            # 忽略多出来的键，行为与旧版一致
             attach_ack["last_event_id"] = ctx.last_persisted_event_id
         await ws.send_str(json.dumps(attach_ack))
         turn_manager.attach_connection(ctx, conn)
@@ -236,8 +231,7 @@ async def ws_baton_handler(request: web.Request) -> web.WebSocketResponse:
             # reconciliation (jobs.py waits for the connection to detach) sees the complete data
             await ingestor.stop_and_drain()
             turn_manager.detach_connection(ctx, conn)
-            # 排干之后才完成关闭握手（autoclose=False，见上）；对端已消失时
-            # 关闭失败是常态，静默即可
+
             with contextlib.suppress(ConnectionError, OSError):
                 await ws.close()
     finally:
@@ -692,18 +686,7 @@ async def _handle_human_request(app: web.Application, ctx: ActiveTurn, data: dic
 
 
 async def _handle_human_request_closed(app: web.Application, ctx: ActiveTurn, data: dict) -> None:
-    """agent 在决定到达前自行结束了某条人工请求（协议 §5.2 human_request_closed）。
-
-    触发场景：部分 agent 对提问类反向请求有内置计时器（旧版 zcode 对
-    AskUserQuestion 是 300 秒），到点自动作答并继续执行——轮次没有结束，
-    §7.1.5 的 turn_finished 释放路径覆盖不到。podium 收到本事件后撤掉
-    agent_question 等待态（job 回运行态、清掉 waiting_request、广播 job 帧）：
-    提问卡片据此显示「agent 已自行继续」，此后的迟到提交走既有 409
-    （not_waiting）。等待中提交、还没送达的答案一并清掉——baton 对已关闭
-    的请求会把迟到决定幂等回绝，送了也是白送。
-
-    幂等：job 已不在等待态时 leave 是空操作；重复事件（断线重发）无害。
-    """
+    """Handle human request closed."""
     store = app[KEY_STORE]
     request_id = str(data.get("request_id") or "")
     if ctx.human_request and ctx.human_request.get("request_id") == request_id:
@@ -760,10 +743,6 @@ async def _apply_event(
         and bool(data.get("human_input"))
         and ctx.human_answer_recorded
     ):
-        # baton 的 §7.1.7 接续原文 chunk：提交时已物化 origin=human 记录
-        # （api/turns.py _submit_agent_answer，Issue #120），不再重复落库 /
-        # 转发，避免同一句话出现两条用户消息。极端情形（podium 在等待期重启、
-        # 内存标记丢失）退化成两条记录，属可接受的降级。
         return
     if event == "session_started" and not conn.prompt_sent:
         # The prompt timing contract (protocol §3): delivered after session_started, only one per connection
@@ -865,18 +844,8 @@ async def _apply_event(
         # A human request initiated by the agent: decide per the step attribute and deliver (protocol §3 / §7.1)
         await _handle_human_request(app, ctx, data)
     elif event == "human_request_closed":
-        # agent 在决定到达前自行结束了该请求（协议 §5.2；如旧版 zcode 提问的
-        # 内置计时器到点自动作答）：撤掉等待态，卡片显示「agent 已自行继续」
         await _handle_human_request_closed(app, ctx, data)
     elif event == "tool_call":
-        # terminate 决定送达之后 agent 又发起了新的工具调用：说明它没有按预期
-        # 结束本轮，而是把终止应答当成了普通的工具失败继续干活（Issue #91 实测：
-        # kimi 把 -32001 当「用户放弃回答」，接着把整个任务做完）。清掉 ctx 上的
-        # 残留 terminate 标记，让 turn_finished 按 agent 自报的 stop_reason 收尾、
-        # 引擎照常做转移评估，不再把这次结束误判成提问终止关闭。合规的 agent 收到
-        # 终止应答后只会写一条最终消息就关闭、不会再调工具，所以「新的工具调用」
-        # 是「终止未生效」的可靠信号；仅清内存标记，已写入数据库的
-        # waiting_request 等状态不受影响（本路径不经过等待态）。
         request = ctx.human_request
         if (
             request
@@ -945,11 +914,6 @@ async def _apply_event(
                 error_message=str(data.get("message", ""))[:4096] or None,
             )
     elif event == "session_title":
-        # Provider 会话标题（zcode generated / custom；first_input / default 与服务端
-        # 自己的截断派生重复，忽略）。手动改过名的会话（title_source='user'）不被覆盖
-        # （store 内守卫）；标题未变是幂等空操作（resume 兜底每个 turn 都会重发一次）。
-        # 应用成功后向网页订阅方发专用 session_title 帧（实时改标题的唯一通知源；
-        # 尾部通用 event 帧照发，但前端不从那里取标题——策略只在服务端算一次）。
         title = data.get("title")
         source = data.get("source")
         applied = (

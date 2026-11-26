@@ -49,15 +49,13 @@ from podium.store import VERSION_CACHE_KEY, Store
 
 logger = logging.getLogger("podium.metadata")
 
-# 软 TTL（Issue #184）：与 MetadataRefresher 的巡检周期对齐（1 小时）。过期数据
-# 仍可读（stale-while-revalidate），新鲜度只体现在 assemble 的 hit/stale 口径与
-# 巡检的重采判定上——不再是「过期即 miss 现场阻塞重采」的硬 TTL。
+
 TTL_SECONDS = 3600
 SINGLE_TIMEOUT_SECONDS = 15.0
-# providers list 名单探测的超时（毫秒级本地探测，宽裕上限）
+
 NAMES_TIMEOUT_SECONDS = 10.0
-# 单轮并发采集上限（Issue #184）：ACP 主通道要 spawn 真实 agent 进程，全并发
-# 可能抖；3 已把一轮全量墙钟压到约等于最慢单 provider。
+
+
 COLLECT_CONCURRENCY = 3
 
 
@@ -92,8 +90,8 @@ class CollectResult:
 class AssembledResult:
     """The assembled full-volume read (Issue #184): built from the per-provider rows, never spawns."""
 
-    status: str  # "hit"（全部新鲜） | "stale"（有行但存在过期行） | "empty"（无任何 provider 行）
-    envelope: dict  # providers[] + generated_at + baton_version（版本行有值时）
+    status: str
+    envelope: dict
 
 
 def cache_key(provider: str) -> str:
@@ -193,8 +191,7 @@ class MetadataService:
             return CollectResult(cache_status="miss", envelope=entry)
         except MetadataCollectError as exc:
             future.set_exception(exc)
-            # 无并发等待者时主动检索一次，消「exception was never retrieved」告警；
-            # 有等待者时 await 依旧正常 re-raise
+
             future.exception()
             raise
         finally:
@@ -394,8 +391,6 @@ class MetadataService:
             )
         await self._store.upsert_metadata_snapshots(rows)
         if self._bus is not None:
-            # 落库即广播（Issue #184）：帧不携带能力清单，客户端以重拉为准（重拉
-            # 必然拼装命中，毫秒级）——与 providers_changed 的既有约定同口径
             self._bus.publish_server(
                 frame={
                     "frame": "metadata_updated",

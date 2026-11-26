@@ -1,9 +1,4 @@
-"""zcode 事件翻译层测试：zcode session/event → ACP 形态 update 字典。
-
-钉住与 zcode-acp 实测结论一一对应的行为：流式工具入参缓存、工具状态机、
-batch 收尾、后台任务两种卡片形态、后台/外来 turn 的事件丢弃、turn 终态与
-计费级 usage。
-"""
+"""Test zcode events module."""
 
 from baton.providers.zcode.events import ZcodeEventTranslator
 
@@ -27,36 +22,33 @@ def tool_updated(tkind: str, call_id: str, **payload) -> dict:
     return {"type": "tool.updated", "payload": {"kind": tkind, "toolCallId": call_id, **payload}}
 
 
-# ---- 内容流 ----
-
-
 def test_text_and_reasoning_delta_with_message_id() -> None:
-    """text / reasoning 增量 → agent_message_chunk / agent_thought_chunk，带 messageId。"""
+    """Test that text and reasoning delta with message id."""
     translator = ZcodeEventTranslator()
     assert translator.handle(turn_started()).updates == []
 
-    text = translator.handle(streaming("text_delta", "你好", "m1")).updates
+    text = translator.handle(streaming("text_delta", "hello", "m1")).updates
     assert text == [
         {
             "sessionUpdate": "agent_message_chunk",
-            "content": {"type": "text", "text": "你好"},
+            "content": {"type": "text", "text": "hello"},
             "messageId": "m1",
         }
     ]
-    thought = translator.handle(streaming("reasoning_delta", "想一想", "m1")).updates
+    thought = translator.handle(streaming("reasoning_delta", "think", "m1")).updates
     assert thought == [
         {
             "sessionUpdate": "agent_thought_chunk",
-            "content": {"type": "text", "text": "想一想"},
+            "content": {"type": "text", "text": "think"},
             "messageId": "m1",
         }
     ]
-    # 空 delta 不出帧
+
     assert translator.handle(streaming("text_delta", "")).updates == []
 
 
 def test_streaming_tool_call_caches_input_for_scheduled() -> None:
-    """先流式声明工具入参、后 scheduled 帧省略 input：用缓存补齐。"""
+    """Test that streaming tool call caches input for scheduled."""
     translator = ZcodeEventTranslator()
     translator.handle(turn_started())
     translator.handle(
@@ -83,11 +75,8 @@ def test_streaming_tool_call_caches_input_for_scheduled() -> None:
     ]
 
 
-# ---- 工具状态机 ----
-
-
 def test_tool_lifecycle_started_progress_result() -> None:
-    """started（补建卡）→ progress（增量输出）→ result（终态）。"""
+    """Test that tool lifecycle started progress result."""
     translator = ZcodeEventTranslator()
     translator.handle(turn_started())
 
@@ -102,12 +91,12 @@ def test_tool_lifecycle_started_progress_result() -> None:
         }
     ]
 
-    progress = translator.handle(tool_updated("progress", "c1", stdoutTail="文件一\n")).updates
+    progress = translator.handle(tool_updated("progress", "c1", stdoutTail="file one\n")).updates
     assert len(progress) == 1
     assert progress[0]["sessionUpdate"] == "tool_call_update"
     assert progress[0]["status"] == "in_progress"
     assert progress[0]["content"] == [
-        {"type": "content", "content": {"type": "text", "text": "文件一\n"}}
+        {"type": "content", "content": {"type": "text", "text": "file one\n"}}
     ]
 
     result = translator.handle(tool_updated("result", "c1", result={"output": "done"})).updates
@@ -117,21 +106,23 @@ def test_tool_lifecycle_started_progress_result() -> None:
 
 
 def test_tool_error_terminal() -> None:
-    """error 帧 → failed 终态，错误对象渲染为文本。"""
+    """Test that tool error terminal."""
     translator = ZcodeEventTranslator()
     translator.handle(turn_started())
     translator.handle(tool_updated("scheduled", "c1", toolName="Read", input={"path": "a.py"}))
-    failed = translator.handle(tool_updated("error", "c1", error={"message": "文件不存在"})).updates
+    failed = translator.handle(
+        tool_updated("error", "c1", error={"message": "file missing"})
+    ).updates
     assert failed[-1]["status"] == "failed"
-    assert failed[-1]["rawOutput"] == '{"message": "文件不存在"}'
+    assert failed[-1]["rawOutput"] == '{"message": "file missing"}'
 
 
 def test_tool_batch_only_backfills_unfinalized() -> None:
-    """batch 只补「见过卡但没终态」的 id；errorCount>0 → failed。"""
+    """Test that tool batch only backfills unfinalized."""
     translator = ZcodeEventTranslator()
     translator.handle(turn_started())
     translator.handle(tool_updated("scheduled", "c1", toolName="Read"))
-    translator.handle(tool_updated("result", "c1", result="ok"))  # c1 已终态
+    translator.handle(tool_updated("result", "c1", result="ok"))
     translator.handle(tool_updated("scheduled", "c2", toolName="Read"))
 
     batch = translator.handle(
@@ -140,11 +131,8 @@ def test_tool_batch_only_backfills_unfinalized() -> None:
     assert batch == [{"sessionUpdate": "tool_call_update", "toolCallId": "c2", "status": "failed"}]
 
 
-# ---- 后台任务 ----
-
-
 def test_background_bash_reuses_launch_card() -> None:
-    """后台 Bash（入参 run_in_background=true 且启动卡已见）：生命周期归启动卡。"""
+    """Test that background bash reuses launch card."""
     translator = ZcodeEventTranslator()
     translator.handle(turn_started())
     translator.handle(
@@ -163,7 +151,7 @@ def test_background_bash_reuses_launch_card() -> None:
                 "toolCallId": "c1",
                 "toolName": "Bash",
                 "status": "running",
-                "outputTail": "跑着\n",
+                "outputTail": "grove snow teal wood\n",
             },
         }
     ).updates
@@ -183,7 +171,7 @@ def test_background_bash_reuses_launch_card() -> None:
                 "taskId": "exec_1",
                 "toolCallId": "c1",
                 "status": "completed",
-                "outputTail": "完成\n",
+                "outputTail": "completed\n",
             },
         }
     ).updates
@@ -192,13 +180,17 @@ def test_background_bash_reuses_launch_card() -> None:
 
 
 def test_background_agent_mints_new_card() -> None:
-    """后台 Agent（无 toolCallId）：按 taskId 开新卡，running → completed。"""
+    """Test that background agent mints new card."""
     translator = ZcodeEventTranslator()
     translator.handle(turn_started())
     updates = translator.handle(
         {
             "type": "session.updated",
-            "payload": {"taskId": "agent_1", "status": "running", "description": "读文件"},
+            "payload": {
+                "taskId": "agent_1",
+                "status": "running",
+                "description": "read file",
+            },
         }
     ).updates
     assert updates[0]["sessionUpdate"] == "tool_call"
@@ -207,39 +199,34 @@ def test_background_agent_mints_new_card() -> None:
 
 
 def test_background_turn_events_dropped() -> None:
-    """后台任务完成触发的自动 turn（inputSource=background_task）：事件全部丢弃。
-
-    翻译器与 prompt 一一对应（一个 session/send 一个实例），后台 turn 的
-    终态帧不得触发用户 prompt 的退出判据。
-    """
+    """Test that background turn events dropped."""
     translator = ZcodeEventTranslator()
     translator.handle(turn_started("t1"))
     translator.handle(
         {"type": "turn.started", "turnId": "t2", "payload": {"inputSource": "background_task"}}
     )
-    assert translator.handle(streaming("text_delta", "后台结果")).updates == []
+    assert (
+        translator.handle(streaming("text_delta", "after sun jade glade teal result")).updates == []
+    )
     outcome = translator.handle(turn_completed("t2"))
-    assert outcome.turn is None  # 不是用户 turn 的终态
-    # 用户 turn 自己的终态照常生效
+    assert outcome.turn is None
+
     outcome = translator.handle(turn_completed("t1", resultType="success"))
     assert outcome.turn is not None and outcome.turn.done is True
 
 
 def test_foreign_turn_events_dropped() -> None:
-    """turnId 换了（后端内部 turn）：它的事件与终态都丢弃。"""
+    """Test that foreign turn events dropped."""
     translator = ZcodeEventTranslator()
     translator.handle(turn_started("t1"))
     translator.handle({"type": "turn.started", "turnId": "internal", "payload": {}})
-    assert translator.handle(streaming("text_delta", "内部")).updates == []
+    assert translator.handle(streaming("text_delta", "snow harbor elm jade")).updates == []
     outcome = translator.handle(turn_completed("internal"))
     assert outcome.turn is None
-    # 本 turn 的事件恢复正常处理；本 turn 的终态照常生效
-    assert translator.handle(streaming("text_delta", "正文")).updates != []
+
+    assert translator.handle(streaming("text_delta", "body")).updates != []
     outcome = translator.handle(turn_completed("t1", resultType="success"))
     assert outcome.turn is not None and outcome.turn.done
-
-
-# ---- turn 终态与 usage ----
 
 
 def test_turn_completed_success_maps_end_turn_with_usage() -> None:
@@ -272,7 +259,7 @@ def test_turn_failed_carries_error_message() -> None:
 
 
 def test_turn_terminal_turnid_mismatch_ignored() -> None:
-    """turnId 与本 turn 不符的终态帧忽略（防止误判终态）。"""
+    """Test that turn terminal turnid mismatch ignored."""
     translator = ZcodeEventTranslator()
     translator.handle(turn_started("t1"))
     outcome = translator.handle(turn_completed("someone-else"))
@@ -280,7 +267,7 @@ def test_turn_terminal_turnid_mismatch_ignored() -> None:
 
 
 def test_session_updated_usage_frame() -> None:
-    """无 taskId 的 session.updated（usage 帧）→ usage_update（used/size）。"""
+    """Test that session updated usage frame."""
     translator = ZcodeEventTranslator()
     updates = translator.handle(
         {
@@ -292,7 +279,7 @@ def test_session_updated_usage_frame() -> None:
 
 
 def test_unknown_event_types_ignored() -> None:
-    """已知但无对应的类型安静忽略（前向兼容）。"""
+    """Test that unknown event types ignored."""
     translator = ZcodeEventTranslator()
     for etype in ("state.updated", "turn.steerQueued", "turn.terminal"):
         outcome = translator.handle({"type": etype, "payload": {}})
@@ -300,14 +287,14 @@ def test_unknown_event_types_ignored() -> None:
 
 
 def test_title_updated_translated() -> None:
-    """session.titleUpdated → session_info_update（title / titleSource / previousTitle）。"""
+    """Test that title updated translated."""
     translator = ZcodeEventTranslator()
     updates = translator.handle(
         {
             "type": "session.titleUpdated",
             "payload": {
-                "title": "修复登录超时",
-                "previousTitle": "新会话",
+                "title": "fix login timeout when",
+                "previousTitle": "new session",
                 "source": "generated",
             },
         }
@@ -315,47 +302,44 @@ def test_title_updated_translated() -> None:
     assert updates == [
         {
             "sessionUpdate": "session_info_update",
-            "title": "修复登录超时",
+            "title": "fix login timeout when",
             "titleSource": "generated",
-            "previousTitle": "新会话",
+            "previousTitle": "new session",
         }
     ]
 
 
 def test_title_updated_empty_title_ignored() -> None:
-    """空 title 不上报（无清空语义）；缺 source / previousTitle 不补空键。"""
+    """Test that title updated empty title ignored."""
     translator = ZcodeEventTranslator()
     outcome = translator.handle({"type": "session.titleUpdated", "payload": {"title": ""}})
     assert outcome.updates == [] and outcome.turn is None
     updates = translator.handle(
-        {"type": "session.titleUpdated", "payload": {"title": "只有标题"}}
+        {"type": "session.titleUpdated", "payload": {"title": "only with title"}}
     ).updates
-    assert updates == [{"sessionUpdate": "session_info_update", "title": "只有标题"}]
+    assert updates == [{"sessionUpdate": "session_info_update", "title": "only with title"}]
 
 
 def test_title_updated_passes_turn_guards() -> None:
-    """标题是会话级事件：后台 / 外来 turn 丢弃守卫生效期间也要转发。"""
+    """Test that title updated passes turn guards."""
     translator = ZcodeEventTranslator()
     translator.handle(turn_started("t1"))
-    # 外来 turn 插入（turnId 不同）→ 丢弃守卫激活
+
     translator.handle(turn_started("t-other"))
     updates = translator.handle(
         {
             "type": "session.titleUpdated",
             "turnId": "t-other",
-            "payload": {"title": "标题不受守卫影响", "source": "generated"},
+            "payload": {"title": "title birch orchid bay spring", "source": "generated"},
         }
     ).updates
     assert updates == [
         {
             "sessionUpdate": "session_info_update",
-            "title": "标题不受守卫影响",
+            "title": "title birch orchid bay spring",
             "titleSource": "generated",
         }
     ]
-
-
-# ---- 子代理归属（tool.updated 的 source/agentId → _meta，ZcodePatch 读标签）----
 
 
 def session_updated(**payload) -> dict:
@@ -363,7 +347,7 @@ def session_updated(**payload) -> dict:
 
 
 AGENT_ID = "agent_38a201bd-56de-40f9-9755-900a5183f7bb"
-# zcode 转发子代理工具时改写的 callId：tool_subagent_<agentId>_<childToolCallId>
+
 MIRRORED_CALL_ID = f"tool_subagent_{AGENT_ID}_call_55cf65bd816b4b5e8d2512b1"
 
 
@@ -386,7 +370,7 @@ def subagent_tool_frame(tkind: str, **extra) -> dict:
 
 
 def test_subagent_tool_frames_carry_meta() -> None:
-    """子代理转发的工具帧 → 每个 update 挂 _meta（标签取载荷 description）。"""
+    """Test that subagent tool frames carry meta."""
     translator = ZcodeEventTranslator()
     assert translator.handle(turn_started()).updates == []
 
@@ -411,13 +395,13 @@ def test_subagent_tool_frames_carry_meta() -> None:
             },
         }
     ]
-    # 后续帧（result）同样带 _meta
+
     updates = translator.handle(subagent_tool_frame("result", result="done")).updates
     assert updates[-1]["_meta"]["zcode/child-agent"]["label"] == "Explore podium human-input paths"
 
 
 def test_subagent_tool_frame_without_description_uses_agent_type() -> None:
-    """载荷缺 description 时标签退到 agentType，再退到 agentId 前缀。"""
+    """Test that subagent tool frame without description uses agent type."""
     translator = ZcodeEventTranslator()
     frame = subagent_tool_frame("scheduled", toolName="Read")
     del frame["payload"]["description"]
@@ -433,7 +417,7 @@ def test_subagent_tool_frame_without_description_uses_agent_type() -> None:
 
 
 def test_subagent_lifecycle_registers_label() -> None:
-    """生命周期帧（映射成 session.updated 的 spawned）先登记标签，工具帧优先用它。"""
+    """Test that subagent lifecycle registers label."""
     translator = ZcodeEventTranslator()
     assert (
         translator.handle(
@@ -447,14 +431,14 @@ def test_subagent_lifecycle_registers_label() -> None:
         ).updates
         == []
     )
-    # 工具帧自身的 description 缺席 / 不一致时，以登记表为准
+
     frame = subagent_tool_frame("scheduled", toolName="Read")
     updates = translator.handle(frame).updates
     assert updates[0]["_meta"]["zcode/child-agent"]["label"] == "Explore podium human-input paths"
 
 
 def test_subagent_lifecycle_frame_emits_no_updates() -> None:
-    """生命周期帧本身不出 update，也不干扰 usage / taskId 两条既有路径。"""
+    """Test that subagent lifecycle frame emits no updates."""
     translator = ZcodeEventTranslator()
     assert (
         translator.handle(
@@ -476,14 +460,14 @@ def test_subagent_lifecycle_frame_emits_no_updates() -> None:
 
 
 def mirrored_frame(call_id: str, tkind: str, **extra) -> dict:
-    """换一个 toolCallId 的子代理转发工具帧（并行多调用的测试要用）。"""
+    """Mirrored frame."""
     frame = subagent_tool_frame(tkind, **extra)
     frame["payload"]["toolCallId"] = call_id
     return frame
 
 
 def stopped_frame(**payload) -> dict:
-    """子代理 stopped 生命周期帧（映射成 session.updated，带 agentId 归属）。"""
+    """Stopped frame."""
     base = {
         "agentId": AGENT_ID,
         "agentType": "Explore",
@@ -495,18 +479,12 @@ def stopped_frame(**payload) -> dict:
 
 
 def test_subagent_stopped_settles_unfinished_calls() -> None:
-    """stopped 生命周期帧 → 该 agent 名下无终态的调用补 cancelled（带 _meta 归属）。
-
-    真实场景（2026-11-05 会话 cs_01m6pd39 实测）：子代理并行宣布两个调用，
-    zcode 只执行了一个，另一个停在 scheduled；批量收尾帧不转发子代理调用，
-    没有这条结算的话显示端会永远显示"进行中"。
-    """
+    """Test that subagent stopped settles unfinished calls."""
     orphan_id = f"tool_subagent_{AGENT_ID}_call_53763d9c5bf441d9a91336e1"
     done_id = f"tool_subagent_{AGENT_ID}_call_554af4a8cf5015aabbccddee"
     translator = ZcodeEventTranslator()
     translator.handle(turn_started())
-    # spawned 帧先登记 description：stopped 帧自身不带 description，
-    # 结算帧的标签取登记表（真实流程 spawned → 工具 → stopped）
+
     translator.handle(
         session_updated(
             agentId=AGENT_ID,
@@ -545,7 +523,7 @@ def test_subagent_stopped_settles_unfinished_calls() -> None:
 
 
 def test_subagent_stopped_with_phase_field_settles_too() -> None:
-    """phase="stopped"（zcode 载荷实际形态）同样命中结算，不依赖 status 字段。"""
+    """Test that subagent stopped with phase field settles too."""
     orphan_id = f"tool_subagent_{AGENT_ID}_call_aabbccddeeff00112233"
     translator = ZcodeEventTranslator()
     translator.handle(turn_started())
@@ -558,7 +536,7 @@ def test_subagent_stopped_with_phase_field_settles_too() -> None:
 
 
 def test_spawned_frame_keeps_unfinished_calls() -> None:
-    """spawned 生命周期帧（无 status 无 phase）不触发结算，后续 result 照常生效。"""
+    """Test that spawned frame keeps unfinished calls."""
     translator = ZcodeEventTranslator()
     translator.handle(turn_started())
     translator.handle(
@@ -579,7 +557,7 @@ def test_spawned_frame_keeps_unfinished_calls() -> None:
 
 
 def test_subagent_stopped_settles_only_own_agent_calls() -> None:
-    """结算只针对 stopped 帧归属的那个 agent，别的 agent 的调用不动。"""
+    """Test that subagent stopped settles only own agent calls."""
     other_agent = "agent_99aabbccddeeff"
     other_id = f"tool_subagent_{other_agent}_call_x"
     translator = ZcodeEventTranslator()
@@ -597,7 +575,7 @@ def test_subagent_stopped_settles_only_own_agent_calls() -> None:
 
 
 def test_plain_tool_frames_have_no_meta() -> None:
-    """主 agent 的工具帧不带 _meta（不做假归属）。"""
+    """Test that plain tool frames have no meta."""
     translator = ZcodeEventTranslator()
     updates = translator.handle(
         tool_updated("scheduled", "call_1", toolName="Read", input={"path": "/a"})
@@ -606,20 +584,20 @@ def test_plain_tool_frames_have_no_meta() -> None:
 
 
 def test_zcode_patch_interprets_child_agent_meta() -> None:
-    """ZcodePatch 读 _meta 里的子代理标签；别的形态返回 None。"""
+    """Test that zcode patch interprets child agent meta."""
     from baton.providers.zcode.patch import ZcodePatch
 
     patch = ZcodePatch()
     assert (
-        patch.interpret_meta({"zcode/child-agent": {"agentId": AGENT_ID, "label": "探查 podium"}})
-        == "探查 podium"
+        patch.interpret_meta({"zcode/child-agent": {"agentId": AGENT_ID, "label": "probe podium"}})
+        == "probe podium"
     )
     assert patch.interpret_meta({"opencode/child-session": {"id": "s1"}}) is None
     assert patch.interpret_meta({}) is None
 
 
 def test_normalizer_zcode_subagent_end_to_end() -> None:
-    """翻译器 + Normalizer(patch=ZcodePatch()) → tool_call 事件带 subagent 标签。"""
+    """Test that normalizer zcode subagent end to end."""
     from baton.providers.acp.normalizer import Normalizer
     from baton.providers.base import TurnContext
     from baton.providers.zcode.patch import ZcodePatch

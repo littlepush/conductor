@@ -1,6 +1,6 @@
-/* 全局复制轻提示浮层（设计稿 S2.2 注记规格）：
-   右下角浮层，距右 / 下边各 20；底色 bg-elevated + 描边 border-strong +
-   圆角 radius-ctl + 外投影；淡入上移 4px（150ms）→ 停留 → 淡出（150ms）。 */
+
+
+
 
 .viewport {
   position: fixed;

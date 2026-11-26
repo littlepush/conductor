@@ -1,10 +1,10 @@
 {"op":"caps","resume":true,"loadSession":true,"agent_name":"opencode"}
-{"op":"notify","update":{"sessionUpdate":"tool_call","toolCallId":"s1","title":"subagent","kind":"think","status":"pending","rawInput":{"agent":"hugo","description":"首轮排查","prompt":"请排查"}}}
-{"op":"notify","update":{"sessionUpdate":"agent_message_chunk","messageId":"child_msg_1","content":{"type":"text","text":"首轮工作"},"_meta":{"opencode/child-session":{"id":"ses_child","parentID":"ses_main","depth":1,"title":"首轮排查"}}}}
-{"op":"notify","update":{"sessionUpdate":"tool_call_update","toolCallId":"s1","status":"completed","rawInput":{"agent":"hugo","description":"首轮排查","prompt":"请排查"}}}
+{"op":"notify","update":{"sessionUpdate":"tool_call","toolCallId":"s1","title":"subagent","kind":"think","status":"pending","rawInput":{"agent":"hugo","description":"initial investigation","prompt":"please cedar mist marsh brook"}}}
+{"op":"notify","update":{"sessionUpdate":"agent_message_chunk","messageId":"child_msg_1","content":{"type":"text","text":"first-round work"},"_meta":{"opencode/child-session":{"id":"ses_child","parentID":"ses_main","depth":1,"title":"initial investigation"}}}}
+{"op":"notify","update":{"sessionUpdate":"tool_call_update","toolCallId":"s1","status":"completed","rawInput":{"agent":"hugo","description":"initial investigation","prompt":"please cedar mist marsh brook"}}}
 {"op":"notify","update":{"sessionUpdate":"tool_call","toolCallId":"s2","title":"subagent","kind":"think","status":"pending","rawInput":{}}}
-{"op":"notify","update":{"sessionUpdate":"tool_call_update","toolCallId":"s2","status":"in_progress","rawInput":{"agent":"hugo","sessionID":"ses_child","description":"二轮修正","prompt":"请修正"}}}
-{"op":"notify","update":{"sessionUpdate":"agent_message_chunk","messageId":"child_msg_2","content":{"type":"text","text":"二轮工作"},"_meta":{"opencode/child-session":{"id":"ses_child","parentID":"ses_main","depth":1,"title":"首轮排查"}}}}
+{"op":"notify","update":{"sessionUpdate":"tool_call_update","toolCallId":"s2","status":"in_progress","rawInput":{"agent":"hugo","sessionID":"ses_child","description":"second revision","prompt":"please frost rain ridge reed"}}}
+{"op":"notify","update":{"sessionUpdate":"agent_message_chunk","messageId":"child_msg_2","content":{"type":"text","text":"second-round work"},"_meta":{"opencode/child-session":{"id":"ses_child","parentID":"ses_main","depth":1,"title":"initial investigation"}}}}
 {"op":"notify","update":{"sessionUpdate":"tool_call_update","toolCallId":"s2","status":"completed"}}
-{"op":"notify","update":{"sessionUpdate":"agent_message_chunk","messageId":"main_msg_1","content":{"type":"text","text":"主代理收尾"}}}
+{"op":"notify","update":{"sessionUpdate":"agent_message_chunk","messageId":"main_msg_1","content":{"type":"text","text":"primary agent finalize"}}}
 {"op":"stop","stopReason":"end_turn"}

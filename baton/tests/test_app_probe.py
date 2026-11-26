@@ -1,8 +1,4 @@
-"""probe 编排测试：启动序列、binding 解析行、debug 缓存写回、退出码。
-
-用注入的 fake provider 隔离 agent 子进程，专注编排逻辑本身；
-与真实 agent 的全链路在 test_acp_session.py，真机冒烟另行执行。
-"""
+"""Test app probe module."""
 
 from pathlib import Path
 
@@ -22,7 +18,7 @@ from baton.providers.registry import InstallProbe
 
 
 class FakeSession:
-    """最小 AgentSession 假实现：按脚本吐事件。"""
+    """Fake Session."""
 
     def __init__(self, agent_session_id: str, resumed: str, stop_reason: str = "end_turn") -> None:
         self.agent_session_id = agent_session_id
@@ -45,7 +41,7 @@ class FakeSession:
         self.prompt_count += 1
         yield make_event(
             EVENT_TURN_STARTED,
-            {"prompt_summary": "测试", "block_count": len(blocks)},
+            {"prompt_summary": "test", "block_count": len(blocks)},
             turn.session_id,
             turn.provider,
             "baton@test/01",
@@ -57,7 +53,7 @@ class FakeSession:
                 "message_id": "m1",
                 "role": "assistant",
                 "block_index": 0,
-                "content": {"type": "text", "text": "你好"},
+                "content": {"type": "text", "text": "hello"},
                 "synthetic_message_id": False,
             },
             turn.session_id,
@@ -69,7 +65,7 @@ class FakeSession:
             EVENT_TOOL_CALL,
             {
                 "tool_call_id": "t1",
-                "title": "读取",
+                "title": "read",
                 "name": "Read",
                 "kind": "read",
                 "action": "read_file",
@@ -107,7 +103,7 @@ class FakeSession:
 
 
 class FakeProvider:
-    """最小 Provider 假实现：按预设恢复策略建会话。"""
+    """Fake Provider."""
 
     name = "fake"
     mode = "acp"
@@ -144,7 +140,7 @@ def install_fake(monkeypatch, session: FakeSession) -> FakeProvider:
     monkeypatch.setattr(
         app_module, "build_provider", lambda entry, *, decline_mode_switch=True: provider
     )
-    # 测试环境 PATH 不含真实 opencode 的安装路径，安装校验注入为已安装
+
     monkeypatch.setattr(
         app_module, "probe_install", lambda entry: InstallProbe(ok=True, detail="/fake/path")
     )
@@ -152,16 +148,15 @@ def install_fake(monkeypatch, session: FakeSession) -> FakeProvider:
 
 
 def test_probe_first_run_new_then_second_run_resume(monkeypatch, tmp_path: Path) -> None:
-    """多 turn 复用验证：第一次 new；同 session 第二次 resume 且 agent session id 相同。"""
+    """Test that probe first run new then second run resume."""
     monkeypatch.setenv("BATON_HOME", str(tmp_path))
     session = FakeSession("sess_fake_1", resumed="new")
     install_fake(monkeypatch, session)
 
     out1 = _run_probe(monkeypatch, fresh=True)
     assert "[session] cs_t1: no binding found -> new (agent session: sess_fake_1)" in out1
-    assert out1.index("[session]") < out1.index("[turn] start")  # binding 行固定第一行
+    assert out1.index("[session]") < out1.index("[turn] start")
 
-    # 同一 --session 第二次：缓存命中 → resume，agent session id 与上轮相同
     out2 = _run_probe(monkeypatch, fresh=False)
     assert (
         "[session] cs_t1: debug cache hit -> resume (agent session: sess_fake_1, same as the previous turn)"
@@ -170,7 +165,7 @@ def test_probe_first_run_new_then_second_run_resume(monkeypatch, tmp_path: Path)
 
 
 def test_probe_fresh_resets_cache(monkeypatch, tmp_path: Path) -> None:
-    """--fresh 清缓存 → 回到 new。"""
+    """Test that probe fresh resets cache."""
     monkeypatch.setenv("BATON_HOME", str(tmp_path))
     session = FakeSession("sess_x", resumed="new")
     install_fake(monkeypatch, session)
@@ -181,7 +176,7 @@ def test_probe_fresh_resets_cache(monkeypatch, tmp_path: Path) -> None:
 
 
 def test_probe_error_turn_exit_code(monkeypatch, tmp_path: Path) -> None:
-    """turn 以 error 收尾 → 退出码 4，且不写缓存。"""
+    """Test that probe error turn exit code."""
     monkeypatch.setenv("BATON_HOME", str(tmp_path))
     session = FakeSession("sess_err", resumed="new", stop_reason="error")
     install_fake(monkeypatch, session)
@@ -197,7 +192,7 @@ def test_probe_error_turn_exit_code(monkeypatch, tmp_path: Path) -> None:
 
 
 def test_probe_catalog_miss_exit_code(monkeypatch, tmp_path: Path) -> None:
-    """catalog 未命中 → 退出码 2。"""
+    """Test that probe catalog miss exit code."""
     import asyncio
 
     assert (
@@ -206,7 +201,7 @@ def test_probe_catalog_miss_exit_code(monkeypatch, tmp_path: Path) -> None:
 
 
 def test_probe_install_miss_exit_code(monkeypatch, tmp_path: Path) -> None:
-    """未安装 → 退出码 2（退出码契约：自检失败）。"""
+    """Test that probe install miss exit code."""
     import asyncio
 
     monkeypatch.setitem(
@@ -220,7 +215,7 @@ def test_probe_install_miss_exit_code(monkeypatch, tmp_path: Path) -> None:
 
 
 def test_probe_agent_unreachable_exit_code(monkeypatch, tmp_path: Path) -> None:
-    """agent 会话建立失败（起不来 / 握手失败）→ 人类可读 + 退出码 4，无裸 traceback。"""
+    """Test that probe agent unreachable exit code."""
     import asyncio
 
     class UnreachableProvider(FakeProvider):
@@ -234,7 +229,7 @@ def test_probe_agent_unreachable_exit_code(monkeypatch, tmp_path: Path) -> None:
             *,
             human_request_wait: bool = True,
         ) -> FakeSession:
-            raise ConnectionError("agent 子进程退出（exit=1）")
+            raise ConnectionError("agent sun wind willow moon (exit=1)")
 
     monkeypatch.setenv("BATON_HOME", str(tmp_path))
     monkeypatch.setattr(
@@ -254,20 +249,25 @@ def test_probe_agent_unreachable_exit_code(monkeypatch, tmp_path: Path) -> None:
     )
     assert exit_code == 4
     assert "agent session setup failed" in buffer.getvalue()
-    # 失败同时写 error 级文件日志（baton.log 里的失败原因原文），带失败所处阶段名（Issue #57）
+
     log_text = (tmp_path / "baton" / "logs" / "baton.log").read_text(encoding="utf-8")
     assert "ERROR baton.app agent session setup failed (phase: unknown phase)" in log_text
 
 
 def _run_probe(monkeypatch, fresh: bool) -> str:
-    """跑一次 probe_main，返回 console 输出文本。"""
+    """Run probe."""
     import asyncio
     import io
 
     buffer = io.StringIO()
     exit_code = asyncio.run(
         app_module.probe_main(
-            "opencode", "cs_t1", str(Path(__file__).parent), "你好", fresh=fresh, out=buffer
+            "opencode",
+            "cs_t1",
+            str(Path(__file__).parent),
+            "hello",
+            fresh=fresh,
+            out=buffer,
         )
     )
     assert exit_code == 0
@@ -277,11 +277,7 @@ def _run_probe(monkeypatch, fresh: bool) -> str:
 def test_prepare_entry_replaces_command_with_resolved_path(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """启动自检通过后：条目里的 command 换成解析出的绝对路径。
-
-    PATH 里没有该命令时，靠 BATON_PROVIDER_BIN_<名字> 找到可执行文件就能起
-    （设计决定 D-7 的第二层）——run / probe / metadata 三条路径都走这里。
-    """
+    """Test that prepare entry replaces command with resolved path."""
     from baton.catalog import provider_bin_env_name
 
     binary = tmp_path / "demo-bin"
@@ -299,7 +295,7 @@ def test_prepare_entry_replaces_command_with_resolved_path(
 def test_prepare_entry_reports_four_layers_when_binary_missing(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """可执行文件四层都找不到：报错带各层的尝试结果与修复办法。"""
+    """Test that prepare entry reports four layers when binary missing."""
     from baton.catalog import provider_bin_env_name
 
     monkeypatch.delenv(provider_bin_env_name("demo"), raising=False)

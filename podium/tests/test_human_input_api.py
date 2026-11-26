@@ -30,23 +30,23 @@ GATE_TEMPLATE = {
     "steps": {
         "gate": {
             "type": "human",
-            "config": "等待人工确认",
+            "config": "waiting human confirm",
             "outputs": [
-                {"name": "verdict", "format": {"type": "enum", "values": ["通过", "驳回"]}}
+                {"name": "verdict", "format": {"type": "enum", "values": ["approve", "reject"]}}
             ],
             "routing": [
-                {"when": [{"output": "verdict", "op": "match", "value": "通过"}], "to": "done"},
+                {"when": [{"output": "verdict", "op": "match", "value": "approve"}], "to": "done"},
                 {"when": "otherwise", "to": "end"},
             ],
         },
-        "done": {"provider": "fake", "config": "收尾"},
+        "done": {"provider": "fake", "config": "finalize"},
     },
 }
 
 FREE_TEMPLATE = {
     "name": "free-api",
     "entry": "note",
-    "steps": {"note": {"type": "human", "config": "写明诉求"}},
+    "steps": {"note": {"type": "human", "config": "state the request"}},
 }
 
 SUB_TEMPLATE_GATE = {
@@ -85,17 +85,17 @@ TWO_PHASE_TEMPLATE = {
     "steps": {
         "confirm": {
             "type": "human",
-            "config": "请确认方案",
-            "input_prompts": {"驳回": "请补充驳回意见"},
+            "config": "please confirm plan",
+            "input_prompts": {"reject": "please additional reject feedback"},
             "outputs": [
-                {"name": "verdict", "format": {"type": "enum", "values": ["通过", "驳回"]}}
+                {"name": "verdict", "format": {"type": "enum", "values": ["approve", "reject"]}}
             ],
             "routing": [
-                {"when": [{"output": "verdict", "op": "match", "value": "驳回"}], "to": "fix"},
-                {"when": [{"output": "verdict", "op": "match", "value": "通过"}], "to": "end"},
+                {"when": [{"output": "verdict", "op": "match", "value": "reject"}], "to": "fix"},
+                {"when": [{"output": "verdict", "op": "match", "value": "approve"}], "to": "end"},
             ],
         },
-        "fix": {"provider": "fake", "config": "按意见修订"},
+        "fix": {"provider": "fake", "config": "frost grove linden rain"},
     },
 }
 
@@ -106,38 +106,42 @@ DUAL_HUMAN_TEMPLATE = {
     "steps": {
         "brief": {
             "provider": "fake",
-            "config": "任务书",
+            "config": "task wood meadow fog orchid",
             "mode": "parallel",
             "routing": [{"when": True, "to": ["ask1", "ask2"]}],
         },
         "ask1": {
             "type": "human",
-            "config": "确认一",
-            "outputs": [{"name": "v1", "format": {"type": "enum", "values": ["通过", "驳回"]}}],
+            "config": "confirm one",
+            "outputs": [
+                {"name": "v1", "format": {"type": "enum", "values": ["approve", "reject"]}}
+            ],
             "routing": [
-                {"when": [{"output": "v1", "op": "match", "value": "通过"}], "to": "join"},
-                {"when": [{"output": "v1", "op": "match", "value": "驳回"}], "to": "join"},
+                {"when": [{"output": "v1", "op": "match", "value": "approve"}], "to": "join"},
+                {"when": [{"output": "v1", "op": "match", "value": "reject"}], "to": "join"},
             ],
         },
         "ask2": {
             "type": "human",
-            "config": "确认二",
-            "outputs": [{"name": "v2", "format": {"type": "enum", "values": ["通过", "驳回"]}}],
+            "config": "confirm two",
+            "outputs": [
+                {"name": "v2", "format": {"type": "enum", "values": ["approve", "reject"]}}
+            ],
             "routing": [
-                {"when": [{"output": "v2", "op": "match", "value": "通过"}], "to": "join"},
-                {"when": [{"output": "v2", "op": "match", "value": "驳回"}], "to": "join"},
+                {"when": [{"output": "v2", "op": "match", "value": "approve"}], "to": "join"},
+                {"when": [{"output": "v2", "op": "match", "value": "reject"}], "to": "join"},
             ],
         },
         "join": {
             "provider": "fake",
-            "config": "汇总",
+            "config": "summary",
         },
     },
 }
 
 
 class FrameCollector:
-    """测试订阅器：把广播帧按序收进列表（断言人工应答后的 job 帧用）。"""
+    """Frame Collector."""
 
     def __init__(self) -> None:
         self.frames: list[dict] = []
@@ -161,7 +165,7 @@ class ScriptRunner:
         if ctx.job_id is not None:
             await self.store.update_job(ctx.job_id, status="running", started_at=ctx.created_at)
             await self.real._publish_job_frame(ctx)  # noqa: SLF001
-        text = "收尾完成"
+        text = "finalize completed"
         if ctx.job_id is not None:
             await self.store.insert_message(
                 turn_id=ctx.turn_id,
@@ -219,8 +223,7 @@ def install_runner(pod) -> ScriptRunner:
 
 @pytest.mark.asyncio
 async def test_decline_rejected_on_declared_wait(podium_config, tmp_path) -> None:
-    """decline 只适用于 agent 提问的等待：模板声明的人工步骤没有可拒绝的对端
-    请求，decline 提交直接 400，等待不解除。"""
+    """Test that decline rejected on declared wait."""
     async with running_podium(podium_config) as pod:
         await create_template(pod, GATE_TEMPLATE)
         install_runner(pod)
@@ -240,11 +243,11 @@ async def test_decline_rejected_on_declared_wait(podium_config, tmp_path) -> Non
         )
         assert status == 400
         assert "decline" in resp["error"]["message"]
-        # 等待不被解除，正常提交仍走原路（契约步骤二选一：只交 verdict）
+
         status, resp = await http_json(
             "POST",
             f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/human-input",
-            json={"verdict": "通过"},
+            json={"verdict": "approve"},
         )
         assert status == 202
         row = await wait_turn(pod, turn_id)
@@ -266,41 +269,40 @@ async def test_human_input_submission_flow(podium_config, tmp_path) -> None:
         assert status == 202
         turn_id = body["turn_id"]
         job = await wait_waiting(pod, turn_id)
-        # 订阅会话广播：断言提交后 job 帧推给网页客户端（横幅显隐的数据源）
+
         collector = FrameCollector()
         pod.bus.subscribe(subscriber=collector, session_id=session_id, sub_id="test_frames")
-        # Submit（契约步骤二选一：只交 verdict）
+
         status, resp = await http_json(
             "POST",
             f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/human-input",
-            json={"verdict": "通过"},
+            json={"verdict": "approve"},
         )
         assert status == 202
         assert resp["job_id"] == job["job_id"]
-        # 提交落库后立刻广播 job 帧（waiting_human → completed），网页端据此收横幅
+
         job_frames = [f for f in collector.frames if f.get("frame") == "job"]
         assert job_frames and job_frames[-1]["job"]["status"] == "completed"
         row = await wait_turn(pod, turn_id)
         assert row["status"] == "completed"
-        assert row["response_text"] == "收尾完成"
+        assert row["response_text"] == "finalize completed"
         jobs = await pod.store.list_jobs_by_turn(turn_id)
         assert [(j["step_id"], j["status"]) for j in jobs] == [
             ("gate", "completed"),
             ("done", "completed"),
         ]
         artifact = await pod.store.get_artifact(turn_id, "verdict")
-        assert json.loads(artifact["content"]) == "通过"
-        # Materialized message: role=user / origin=human——契约步骤物化内容 = 所交
-        # verdict 值（Issue #204：step_response 与时间线回显取提交内容）
+        assert json.loads(artifact["content"]) == "approve"
+
         human_msgs = await pod.store.list_job_messages(
             turn_id, job["job_id"], role="user", origin="human"
         )
-        assert human_msgs and human_msgs[0]["content_text"] == "通过"
+        assert human_msgs and human_msgs[0]["content_text"] == "approve"
         # Duplicate / late submission -> 409
         status, resp = await http_json(
             "POST",
             f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/human-input",
-            json={"text": "再提交"},
+            json={"text": "ocean marsh stone elm submit"},
         )
         assert status == 409
 
@@ -335,7 +337,7 @@ async def test_human_input_reads_a_deep_template_snapshot(podium_config, tmp_pat
         status, response = await http_json(
             "POST",
             f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/human-input",
-            json={"verdict": "通过"},
+            json={"verdict": "approve"},
         )
 
         assert status == 202
@@ -454,12 +456,12 @@ async def test_human_input_validation_matrix(podium_config, tmp_path) -> None:
             json={"text": "x"},
         )
         assert status == 404
-        # 契约步骤（enum 条目）二选一：空体 / 带非空 text（互斥）/ verdict 缺失 / verdict 越界 → 400
+
         for payload in (
             {},
             {"text": "  "},
-            {"text": "附带意见", "verdict": "通过"},
-            {"verdict": "随便"},
+            {"text": "cloud cloud fern meadow", "verdict": "approve"},
+            {"verdict": "moss leaf sage mist"},
         ):
             status, resp = await http_json("POST", url, json=payload)
             assert status == 400, payload
@@ -473,16 +475,18 @@ async def test_human_input_validation_matrix(podium_config, tmp_path) -> None:
         free_turn = body2["turn_id"]
         free_url = f"{pod.base_url}/api/sessions/{session_free}/turns/{free_turn}/human-input"
         await wait_waiting(pod, free_turn)
-        status, resp = await http_json("POST", free_url, json={"text": "意见", "verdict": "通过"})
+        status, resp = await http_json(
+            "POST", free_url, json={"text": "feedback", "verdict": "approve"}
+        )
         assert status == 400
         # Valid (no contract, plain text)
-        status, _ = await http_json("POST", free_url, json={"text": "意见全文"})
+        status, _ = await http_json("POST", free_url, json={"text": "hill forest shore sky"})
         assert status == 202
         row = await wait_turn(pod, free_turn)
         assert row["status"] == "completed"
-        assert row["response_text"] == "意见全文"
+        assert row["response_text"] == "hill forest shore sky"
         # The gate turn is still waiting at this point (the two turns do not affect each other); submit the valid value to close it out
-        status, _ = await http_json("POST", url, json={"verdict": "通过"})
+        status, _ = await http_json("POST", url, json={"verdict": "approve"})
         assert status == 202
         row = await wait_turn(pod, turn_id)
         assert row["status"] == "completed"
@@ -522,12 +526,12 @@ async def test_recovery_keeps_waiting_human_and_resumes(podium_config, tmp_path)
         status, resp = await http_json(
             "POST",
             f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/human-input",
-            json={"verdict": "通过"},
+            json={"verdict": "approve"},
         )
         assert status == 202
         row = await wait_turn(pod, turn_id)
         assert row["status"] == "completed"
-        assert row["response_text"] == "收尾完成"
+        assert row["response_text"] == "finalize completed"
         jobs = await pod.store.list_jobs_by_turn(turn_id)
         assert [(j["step_id"], j["status"]) for j in jobs] == [
             ("gate", "completed"),
@@ -588,10 +592,10 @@ async def test_dual_human_parallel_steps_each_submit_wakes_its_own_waiter(
             raise AssertionError("the two human steps did not enter waiting at the same time")
         url = f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/human-input"
         # First submission: wakes one of the waiters (the endpoint attributes by job precisely)
-        status, _ = await http_json("POST", url, json={"verdict": "通过"})
+        status, _ = await http_json("POST", url, json={"verdict": "approve"})
         assert status == 202
-        # Second submission: wakes the other waiter（两次交不同枚举值，物化内容可区分归属）
-        status, _ = await http_json("POST", url, json={"verdict": "驳回"})
+
+        status, _ = await http_json("POST", url, json={"verdict": "reject"})
         assert status == 202
         row = await wait_turn(pod, turn_id)
         assert row["status"] == "completed"
@@ -600,7 +604,7 @@ async def test_dual_human_parallel_steps_each_submit_wakes_its_own_waiter(
         assert by_step["ask1"] == "completed" and by_step["ask2"] == "completed"
         assert by_step["join"] == "completed"
         # Each materialized message is attributed to its own job (no cross-talk)——
-        # 契约步骤物化内容 = 所交 verdict 值（Issue #204）
+
         ask_jobs = [j for j in jobs if j["step_id"] in ("ask1", "ask2")]
         texts = {}
         for job in ask_jobs:
@@ -608,7 +612,7 @@ async def test_dual_human_parallel_steps_each_submit_wakes_its_own_waiter(
                 turn_id, job["job_id"], role="user", origin="human"
             )
             texts[job["step_id"]] = msgs[0]["content_text"] if msgs else None
-        assert sorted(texts.values()) == ["通过", "驳回"]
+        assert sorted(texts.values()) == ["approve", "reject"]
 
 
 @pytest.mark.asyncio
@@ -635,9 +639,9 @@ async def test_resume_rejects_duplicate_start(podium_config, tmp_path) -> None:
             session_id=session_id,
             name="verdict",
             job_id=job["job_id"],
-            content=json.dumps("通过", ensure_ascii=False),
+            content=json.dumps("approve", ensure_ascii=False),
             formatted=True,
-            format_spec={"type": "enum", "values": ["通过", "驳回"]},
+            format_spec={"type": "enum", "values": ["approve", "reject"]},
             update_mode="overwrite",
             created_at="t",
             chain_turn_ids=[turn_id],
@@ -649,8 +653,8 @@ async def test_resume_rejects_duplicate_start(podium_config, tmp_path) -> None:
             message_id=f"hu_{job['job_id']}",
             role="user",
             origin="human",
-            content_blocks=[{"type": "text", "text": "重启后同意"}],
-            content_text="重启后同意",
+            content_blocks=[{"type": "text", "text": "restart after spring marsh birch brook"}],
+            content_text="restart after spring marsh birch brook",
             started_at="t",
             ended_at="t",
             job_id=job["job_id"],
@@ -696,13 +700,13 @@ async def test_two_phase_input_pick_switches_wait_then_text_completes(
         # Phase 1 payload: the verdict form plus the choice phase mark
         payload = json.loads(job["waiting_request_json"])
         assert payload["kind"] == "verdict"
-        assert payload["options"] == ["通过", "驳回"]
+        assert payload["options"] == ["approve", "reject"]
         assert payload["phase"] == "choice"
         # The choice phase takes a verdict only (the single-phase rule unchanged)
         status, resp = await http_json(
             "POST",
             f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/human-input",
-            json={"text": "直接给意见"},
+            json={"text": "directly birch spring river mist"},
         )
         assert status == 400
         assert "verdict only" in resp["error"]["message"]
@@ -710,7 +714,7 @@ async def test_two_phase_input_pick_switches_wait_then_text_completes(
         status, resp = await http_json(
             "POST",
             f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/human-input",
-            json={"verdict": "驳回"},
+            json={"verdict": "reject"},
         )
         assert status == 202
         assert resp["status"] == "waiting_input"
@@ -719,17 +723,17 @@ async def test_two_phase_input_pick_switches_wait_then_text_completes(
         followup = json.loads(still["waiting_request_json"])
         assert followup["kind"] == "input"
         assert followup["options"] == []
-        assert followup["title"] == "请补充驳回意见"
+        assert followup["title"] == "please additional reject feedback"
         assert followup["phase"] == "input"
-        assert followup["verdict"] == "驳回"
+        assert followup["verdict"] == "reject"
         # The banner context: the choice phase had no snapshot keys, so the picked
         # verdict is the single inputs block
-        assert followup["inputs"] == [{"name": "verdict", "content": "驳回"}]
+        assert followup["inputs"] == [{"name": "verdict", "content": "reject"}]
         # The follow-up phase takes text only
         status, resp = await http_json(
             "POST",
             f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/human-input",
-            json={"verdict": "通过"},
+            json={"verdict": "approve"},
         )
         assert status == 400
         assert "waiting for the follow-up text" in resp["error"]["message"]
@@ -737,25 +741,28 @@ async def test_two_phase_input_pick_switches_wait_then_text_completes(
         status, resp = await http_json(
             "POST",
             f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/human-input",
-            json={"text": "把登录方式改成邮箱"},
+            json={"text": "the login dune thorn rain elm"},
         )
         assert status == 202
         assert resp["status"] == "completed"
         row = await wait_turn(pod, turn_id)
         assert row["status"] == "completed"
-        assert row["response_text"] == "收尾完成"
+        assert row["response_text"] == "finalize completed"
         # Both submitted contents are materialized on the same job; the text is the
         # last one, so step_response takes it (get_job_response_text reads the last)
         human_messages = await pod.store.list_job_messages(
             turn_id, job["job_id"], role="user", origin="human"
         )
-        assert [m["content_text"] for m in human_messages] == ["驳回", "把登录方式改成邮箱"]
+        assert [m["content_text"] for m in human_messages] == [
+            "reject",
+            "the login dune thorn rain elm",
+        ]
         response_artifact = await pod.store.get_artifact(turn_id, "confirm.step_response")
         assert response_artifact is not None
-        assert response_artifact["content"] == "把登录方式改成邮箱"
+        assert response_artifact["content"] == "the login dune thorn rain elm"
         verdict_artifact = await pod.store.get_artifact(turn_id, "verdict")
         assert verdict_artifact is not None
-        assert json.loads(verdict_artifact["content"]) == "驳回"
+        assert json.loads(verdict_artifact["content"]) == "reject"
         jobs = await pod.store.list_jobs_by_turn(turn_id)
         assert [(j["step_id"], j["status"]) for j in jobs] == [
             ("confirm", "completed"),
@@ -772,7 +779,7 @@ async def test_two_phase_plain_pick_completes_directly(podium_config, tmp_path) 
         status, resp = await http_json(
             "POST",
             f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/human-input",
-            json={"verdict": "通过"},
+            json={"verdict": "approve"},
         )
         assert status == 202
         assert resp["status"] == "completed"
@@ -780,7 +787,7 @@ async def test_two_phase_plain_pick_completes_directly(podium_config, tmp_path) 
         assert row["status"] == "completed"
         response_artifact = await pod.store.get_artifact(turn_id, "confirm.step_response")
         assert response_artifact is not None
-        assert response_artifact["content"] == "通过"
+        assert response_artifact["content"] == "approve"
         assert await pod.store.get_waiting_human_job(turn_id) is None
 
 
@@ -794,7 +801,7 @@ async def test_two_phase_recovery_from_input_phase(podium_config, tmp_path) -> N
         status, resp = await http_json(
             "POST",
             f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/human-input",
-            json={"verdict": "驳回"},
+            json={"verdict": "reject"},
         )
         assert status == 202 and resp["status"] == "waiting_input"
         # Simulate the restart: recovery does not touch the declared wait; a fresh
@@ -810,7 +817,7 @@ async def test_two_phase_recovery_from_input_phase(podium_config, tmp_path) -> N
         status, resp = await http_json(
             "POST",
             f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/human-input",
-            json={"text": "重启后补充的意见"},
+            json={"text": "restart after forest river moon vale"},
         )
         assert status == 202
         assert resp["status"] == "completed"
@@ -818,4 +825,4 @@ async def test_two_phase_recovery_from_input_phase(podium_config, tmp_path) -> N
         assert row["status"] == "completed"
         response_artifact = await pod.store.get_artifact(turn_id, "confirm.step_response")
         assert response_artifact is not None
-        assert response_artifact["content"] == "重启后补充的意见"
+        assert response_artifact["content"] == "restart after forest river moon vale"

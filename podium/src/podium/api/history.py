@@ -45,16 +45,7 @@ async def get_session_messages(request: web.Request) -> web.Response:
 
 
 async def get_turn_events(request: web.Request) -> web.Response:
-    """GET .../events: the raw events of the turn (?after_seq=&limit= sequential paging).
-
-    The item carries job_id / step_id (session -> turn -> step -> event_list
-    nesting; step_id=NULL means a turn-level event, e.g. podium-generated
-    user_input / final_response).
-
-    原始原子记录的顺序翻页：排障与进行中 turn 的补洞重放用。终态 turn 的记录
-    装载走 snapshot 端点（2026-11-04 用户反馈：终态记录应是独立接口，不在
-    events 翻页上叠 exclude / fold 过滤参数）。
-    """
+    """Get turn events."""
     session_id = request.match_info["session_id"]
     turn_id = request.match_info["turn_id"]
     store = request.app[KEY_STORE]
@@ -126,21 +117,7 @@ async def get_recent_message_chunks(request: web.Request) -> web.Response:
 
 
 async def get_turn_snapshot(request: web.Request) -> web.Response:
-    """GET .../snapshot: the terminal-turn record snapshot (structured final state, one response).
-
-    终态 turn 的记录接口（2026-11-04 用户反馈：终态不需要逐补丁重放，也不该
-    在 events 翻页上叠过滤参数——最终状态服务端直接给出，一次返回）：
-
-    - tool_calls：每个工具调用一条最终快照（快照为全量替换语义，取最后一个
-      补丁的完整数据，含 raw / content），首末补丁的 ts 合成进 started_at /
-      ended_at（真实上报缺这两项），并带 job_id / step_id / subagent 归属；
-    - usage：上下文 token 采样（used 相同的连续双发已合并，保留每段末条）；
-    - human_requests：人工请求记录 + ts / subagent。
-
-    正文在 messages 端点（聚合落库）、STEP 头在 jobs 端点——两者本就是聚合
-    接口，快照不重复携带。进行中的 turn 也能取（返回当前累积状态），但 S2
-    客户端只对终态 turn 用它；实时流与断线补洞走 events / WS 事件帧。
-    """
+    """Get turn snapshot."""
     session_id = request.match_info["session_id"]
     turn_id = request.match_info["turn_id"]
     store = request.app[KEY_STORE]
@@ -151,8 +128,7 @@ async def get_turn_snapshot(request: web.Request) -> web.Response:
 
 
 def _snapshot_from_rows(rows: list[dict]) -> dict:
-    """折叠事件行 → 快照结构（纯函数便于测试）：只投影 tool_call / usage /
-    human_request 三类（其余事件或未被时间线消费，或已由聚合端点承载）。"""
+    """Snapshot from rows."""
     tool_calls: list[dict] = []
     usage: list[dict] = []
     human_requests: list[dict] = []

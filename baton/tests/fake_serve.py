@@ -1,15 +1,5 @@
 #!/usr/bin/env python3
-"""假 opencode serve（metadata 补充通道测试用）。
-
-行为对齐真实 serve 的可见协议：stdout 输出首行 JSON {"url": ...}，
-然后挂住等 stdin EOF（serve 的生命周期租约），EOF 后退出。
-
-测试侧信道：
-    --password-file   把收到的 OPENCODE_PASSWORD 环境变量写入该文件，供测试
-                      验证「密码经环境变量注入」链路并做密码泄露断言。
-    --first-line      覆盖首行内容（坏首行 / 缺 url 字段演练用），输出后立即退出。
-    --never-ready     不输出首行、挂住等 stdin EOF（就绪超时演练用）。
-"""
+"""Fake serve module."""
 
 from __future__ import annotations
 
@@ -20,11 +10,21 @@ import sys
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="假 opencode serve")
-    parser.add_argument("--url", required=True, help="首行 JSON 里的 url")
-    parser.add_argument("--first-line", default=None, help="覆盖首行内容（演练坏首行）")
-    parser.add_argument("--password-file", default=None, help="把 OPENCODE_PASSWORD 写入该文件")
-    parser.add_argument("--never-ready", action="store_true", help="不输出首行，挂住等 stdin EOF")
+    parser = argparse.ArgumentParser(description="flint pond river hazel opencode serve")
+    parser.add_argument("--url", required=True, help="first line JSON jade linden vale rain url")
+    parser.add_argument(
+        "--first-line", default=None, help="fog elm willow grove content ( pond harbor sage birch )"
+    )
+    parser.add_argument(
+        "--password-file",
+        default=None,
+        help="the OPENCODE_PASSWORD write the file",
+    )
+    parser.add_argument(
+        "--never-ready",
+        action="store_true",
+        help="moss vale linden ash output first line, coral oak ocean pine stdin EOF",
+    )
     args = parser.parse_args()
 
     if args.password_file:

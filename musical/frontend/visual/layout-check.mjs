@@ -1,17 +1,16 @@
-// S2 布局尺寸断言（方案 U5 / U7 验证表：playwright 尺寸断言）。
+// S2 layout dimension assertions from the U5 and U7 verification tables.
 //
 // npm run visual:layout
 //
-// 四布局状态（design-spec §二）逐项断言：
-//   A 默认        视口 1440×900：侧栏 264、右面板 296、内容列 800
-//   B 侧栏收起    侧栏 52、内容列仍为 800
-//   C 双栏收起    右栏收成 48 宽窄轨、内容列仍为 800
-//   D 超宽屏      视口 2100×900：侧栏 264 / 面板 296 不变、内容列 800 且水平居中
-// U7 尺寸（方案 U7 验证表）：
-//   文件抽屉 720 宽全高（fixture=s2-6 抽屉态断言）
-//   终端面板 294 高全宽（fixture=s2-7；design-spec 写 280，定稿图实测 294.5，
-//   按 PNG 像素扫描口径取 294，依据留档 visual/calibration/u7/README §二）
-// 跑 dev server（fixture 固定数据态），本机执行，不进 CI。
+// Four layout states from design-spec section 2:
+//   A default, 1440×900: sidebar 264, inspector 296, content column 800
+//   B collapsed sidebar: sidebar 52, content column remains 800
+//   C both panels collapsed: inspector strip 48, content column remains 800
+//   D ultrawide, 2100×900: panels unchanged and the 800 column is centered
+// U7 also checks a full-height 720 px file drawer and a full-width 294 px
+// terminal dock. The approved image measures 294.5 px even though an older
+// design-spec entry says 280; the PNG scan and rationale are recorded in
+// visual/calibration/u7/README. This local fixture check is not part of CI.
 
 import { createServer } from "vite";
 import { chromium } from "playwright";
@@ -37,7 +36,7 @@ async function main() {
 
   const browser = await chromium.launch();
   try {
-    // ---------- A/B/C：1440×900 ----------
+    // ---------- A/B/C: 1440×900 ----------
     const page = await (await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 })).newPage();
     await page.goto("http://127.0.0.1:5199/?fixture=s2-4#/", { waitUntil: "networkidle" });
     await page.evaluate(async () => {
@@ -52,69 +51,69 @@ async function main() {
       page.locator('[data-layout="inspector-strip"]').evaluate((el) => el.getBoundingClientRect().width).catch(() => 0);
     const contentCol = () => page.locator('[data-layout="content-col"]').evaluate((el) => el.getBoundingClientRect().width);
 
-    // A 默认
-    check("A 侧栏 264", await sidebarWidth(), 264);
-    check("A 右面板 296", await inspectorWidth(), 296);
-    check("A 内容列 800", await contentCol(), 800);
+    // A: default.
+    check("A sidebar 264", await sidebarWidth(), 264);
+    check("A inspector 296", await inspectorWidth(), 296);
+    check("A content column 800", await contentCol(), 800);
 
-    // B 侧栏收起
+    // B: sidebar collapsed.
     await page.getByRole("button", { name: "Collapse sidebar" }).click();
-    check("B 侧栏 52", await sidebarWidth(), 52);
-    check("B 右面板 296（不变）", await inspectorWidth(), 296);
-    check("B 内容列 800（不变）", await contentCol(), 800);
+    check("B sidebar 52", await sidebarWidth(), 52);
+    check("B inspector remains 296", await inspectorWidth(), 296);
+    check("B content column remains 800", await contentCol(), 800);
 
-    // C 双栏收起
+    // C: both panels collapsed.
     await page.getByRole("button", { name: "Collapse panel" }).click();
-    check("C 侧栏 52", await sidebarWidth(), 52);
-    check("C 右栏窄轨 48", await stripWidth(), 48);
-    check("C 内容列 800（不变）", await contentCol(), 800);
+    check("C sidebar 52", await sidebarWidth(), 52);
+    check("C inspector strip 48", await stripWidth(), 48);
+    check("C content column remains 800", await contentCol(), 800);
 
-    // 展开复原（同时验证展开按钮可用）
+    // Restore both panels and verify that their expand buttons work.
     await page.getByRole("button", { name: "Expand panel" }).click();
     await page.getByRole("button", { name: "Expand sidebar" }).click();
-    check("复原 侧栏 264", await sidebarWidth(), 264);
-    check("复原 右面板 296", await inspectorWidth(), 296);
+    check("restored sidebar 264", await sidebarWidth(), 264);
+    check("restored inspector 296", await inspectorWidth(), 296);
     await page.close();
 
-    // ---------- D：21:9 超宽（2100×900） ----------
+    // ---------- D: 21:9 ultrawide (2100×900) ----------
     const wide = await (await browser.newContext({ viewport: { width: 2100, height: 900 }, deviceScaleFactor: 2 })).newPage();
     await wide.goto("http://127.0.0.1:5199/?fixture=s2-4#/", { waitUntil: "networkidle" });
     await wide.evaluate(async () => {
       await document.fonts.ready;
       await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
     });
-    check("D 侧栏 264（chrome 全宽不变）", await wide.locator('[data-layout="sidebar"]').evaluate((el) => el.getBoundingClientRect().width), 264);
-    check("D 右面板 296", await wide.locator('[data-layout="inspector"]').evaluate((el) => el.getBoundingClientRect().width), 296);
+    check("D sidebar remains 264", await wide.locator('[data-layout="sidebar"]').evaluate((el) => el.getBoundingClientRect().width), 264);
+    check("D inspector 296", await wide.locator('[data-layout="inspector"]').evaluate((el) => el.getBoundingClientRect().width), 296);
     const geo = await wide.locator('[data-layout="content-col"]').evaluate((el) => {
       const r = el.getBoundingClientRect();
       const p = el.parentElement.getBoundingClientRect();
       return { width: r.width, relLeft: r.left - p.left, parentWidth: p.width };
     });
-    check("D 内容列 800", geo.width, 800);
-    // 居中：内容列相对父容器左缘 = (父宽 - 800) / 2（±2px）
-    check("D 内容列居中", geo.relLeft, (geo.parentWidth - 800) / 2, 2);
+    check("D content column 800", geo.width, 800);
+    // Center within the parent with a tolerance of 2 px.
+    check("D content column centered", geo.relLeft, (geo.parentWidth - 800) / 2, 2);
     const topbarWidth = await wide.locator("header").first().evaluate((el) => el.getBoundingClientRect().width);
-    check("D 顶栏全宽 2100", topbarWidth, 2100);
+    check("D top bar spans 2100", topbarWidth, 2100);
     await wide.close();
 
-    // ---------- U7：文件抽屉 720 / 终端面板 294 ----------
+    // ---------- U7: file drawer 720 / terminal dock 294 ----------
     const u7 = await (await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 })).newPage();
     await u7.goto("http://127.0.0.1:5199/?fixture=s2-6#/session/cs_dev_pipeline?server=srv_local", { waitUntil: "networkidle" });
     await u7.evaluate(async () => {
       await document.fonts.ready;
       await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
     });
-    // 抽屉 720 宽、全高（覆盖到视口顶，顶栏之上）
+    // The 720 px drawer covers the full viewport, including the top bar.
     const drawerGeo = await u7.locator('[role="dialog"]').evaluate((el) => {
       const r = el.getBoundingClientRect();
       return { width: r.width, top: r.top, height: r.height };
     });
-    check("抽屉宽 720", drawerGeo.width, 720);
-    check("抽屉全高（顶 0）", drawerGeo.top, 0);
-    check("抽屉高 900", drawerGeo.height, 900);
-    // Explorer 树 220 宽（定稿图 PNG 实测口径）
+    check("drawer width 720", drawerGeo.width, 720);
+    check("drawer starts at top 0", drawerGeo.top, 0);
+    check("drawer height 900", drawerGeo.height, 900);
+    // The approved PNG measures the Explorer tree at 220 px.
     const treeWidth = await u7.locator('[data-layout="file-tree"]').evaluate((el) => el.getBoundingClientRect().width);
-    check("Explorer 树 220", treeWidth, 220);
+    check("Explorer tree 220", treeWidth, 220);
     await u7.close();
 
     const u7t = await (await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 })).newPage();
@@ -127,12 +126,12 @@ async function main() {
       const r = el.getBoundingClientRect();
       return { width: r.width, height: r.height, bottom: r.bottom };
     });
-    check("终端面板全宽 1440", dockGeo.width, 1440);
-    check("终端面板高 294", dockGeo.height, 294);
-    check("终端面板贴底（bottom 900）", dockGeo.bottom, 900);
+    check("terminal dock spans 1440", dockGeo.width, 1440);
+    check("terminal dock height 294", dockGeo.height, 294);
+    check("terminal dock bottom 900", dockGeo.bottom, 900);
     await u7t.close();
 
-    // ---------- 外观页皮肤卡严格等分（窄窗口也不被徽章最小宽撑破，2026-11-04） ----------
+    // ---------- Appearance cards remain equal at the narrow test width ----------
     const narrow = await (await browser.newContext({ viewport: { width: 860, height: 688 }, deviceScaleFactor: 2 })).newPage();
     await narrow.goto("http://127.0.0.1:5199/#/settings/appearance", { waitUntil: "networkidle" });
     await narrow.evaluate(async () => {
@@ -142,7 +141,7 @@ async function main() {
       [...document.querySelector("[class*=cards]").children].map((c) => c.getBoundingClientRect().width),
     );
     for (const [index, w] of cardWidths.entries()) {
-      check(`外观皮肤卡等分 @860 卡${index + 1}`, w, cardWidths[0], 1);
+      check(`appearance card ${index + 1} equal width at 860`, w, cardWidths[0], 1);
     }
     await narrow.close();
   } finally {
@@ -152,10 +151,10 @@ async function main() {
 
   let failed = 0;
   for (const r of results) {
-    console.log(`${r.pass ? "PASS" : "FAIL"}  ${r.name}  实际 ${r.actual}  期望 ${r.expected}`);
+    console.log(`${r.pass ? "PASS" : "FAIL"}  ${r.name}  actual ${r.actual}  expected ${r.expected}`);
     if (!r.pass) failed += 1;
   }
-  console.log(`\n布局尺寸断言：${results.length - failed}/${results.length} 通过`);
+  console.log(`\nLayout assertions: ${results.length - failed}/${results.length} passed`);
   process.exit(failed > 0 ? 1 : 0);
 }
 

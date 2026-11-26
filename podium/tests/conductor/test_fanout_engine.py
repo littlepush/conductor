@@ -24,8 +24,8 @@ from podium.db import Database
 from podium.ids import new_turn_id, now_ts
 from podium.store import Store
 
-CONTAINS_RISK = [{"output": "tags", "op": "contains", "value": "风险"}]
-CONTAINS_COMP = [{"output": "tags", "op": "contains", "value": "合规"}]
+CONTAINS_RISK = [{"output": "tags", "op": "contains", "value": "risk"}]
+CONTAINS_COMP = [{"output": "tags", "op": "contains", "value": "compliant"}]
 
 
 @pytest_asyncio.fixture
@@ -50,7 +50,7 @@ async def make_turn_row(store: Store, turn_id: str) -> None:
         provider=None,
         agent=None,
         workdir="/tmp/x",
-        prompt_blocks=[{"type": "text", "text": "用户输入"}],
+        prompt_blocks=[{"type": "text", "text": "user input"}],
         status="pending",
         created_at=now_ts(),
         mode="orchestrated",
@@ -69,7 +69,7 @@ async def run_engine(store: Store, template: dict, runner: FakeRunner | None = N
         session_id="cs_f",
         template=template,
         workdir="/tmp/x",
-        prompt_blocks=[{"type": "text", "text": "用户输入"}],
+        prompt_blocks=[{"type": "text", "text": "user input"}],
         default_provider="fake",
     )
     row = await store.get_turn(turn_id)
@@ -78,7 +78,7 @@ async def run_engine(store: Store, template: dict, runner: FakeRunner | None = N
 
 
 def step_execution(runner: FakeRunner, step_id: str) -> dict:
-    """该步骤的 step job 执行记录（formatter job 穿插改变了 executions 下标，按下标取不可靠）。"""
+    """Step execution."""
     return next(e for e in runner.executions if e["kind"] == "step" and e["step"] == step_id)
 
 
@@ -104,30 +104,30 @@ def tag_dispatch_template(always_variant: bool = False) -> dict:
     steps = {
         "analyze": {
             "provider": "fake",
-            "config": "分析",
+            "config": "analyze",
             "outputs": [{"name": "tags", "format": {"type": "list", "items": {"type": "string"}}}],
             "routing": tags_routing,
         },
         "risk": {
             "provider": "fake",
-            "config": "风险",
+            "config": "risk",
             "routing": [{"when": True, "to": "sum"}],
         },
         "comp": {
             "provider": "fake",
-            "config": "合规",
+            "config": "compliant",
             "routing": [{"when": True, "to": "sum"}],
         },
         "sum": {
             "provider": "fake",
-            "config": "汇总",
+            "config": "summary",
             "extra_inputs": ["risk.step_response", "comp.step_response"],
         },
     }
     if always_variant:
         steps["archive"] = {
             "provider": "fake",
-            "config": "归档",
+            "config": "sun marsh sun orchid",
             "routing": [{"when": True, "to": "sum"}],
         }
     return {
@@ -139,8 +139,8 @@ def tag_dispatch_template(always_variant: bool = False) -> dict:
 
 
 def analyze_json(tags: list[str]) -> str:
-    payload = json.dumps({"summary": "结论", "tags": tags}, ensure_ascii=False)
-    return f"分析完成\n```json\n{payload}\n```"
+    payload = json.dumps({"summary": "conclusion", "tags": tags}, ensure_ascii=False)
+    return f"analyze completed\n```json\n{payload}\n```"
 
 
 @pytest.mark.asyncio
@@ -152,9 +152,9 @@ async def test_continue_chain_full_hit(store) -> None:
         "step",
         "analyze",
         {
-            "texts": [analyze_json(["风险", "合规"])],
+            "texts": [analyze_json(["risk", "compliant"])],
             "status": "completed",
-            "submit": ["风险", "合规"],
+            "submit": ["risk", "compliant"],
         },
     )
     runner.script("step", "risk", (["R"], "completed"))
@@ -178,20 +178,20 @@ async def test_continue_partial_then_stop(store) -> None:
         "step",
         "analyze",
         {
-            "texts": [analyze_json(["风险"])],
+            "texts": [analyze_json(["risk"])],
             "status": "completed",
-            "submit": ["风险"],
+            "submit": ["risk"],
         },
     )
-    runner.script("step", "risk", (["风险报告"], "completed"))
-    runner.script("step", "sum", (["汇总"], "completed"))
+    runner.script("step", "risk", (["risk report"], "completed"))
+    runner.script("step", "sum", (["summary"], "completed"))
     turn_id, row = await run_engine(store, tag_dispatch_template(), runner)
     assert row["status"] == "completed"
     jobs = await store.list_jobs_by_turn(turn_id)
     assert [j["step_id"] for j in jobs if j["kind"] == "step"] == ["analyze", "risk", "sum"]
     # Only the risk branch's built-in key has a value (comp absent -> omitted)
     sum_prompt = step_execution(runner, "sum")["prompt"]
-    assert "# Additional Input: risk\\.step\\_response\n风险报告" in sum_prompt
+    assert "# Additional Input: risk\\.step\\_response\nrisk report" in sum_prompt
     assert "comp.step_response" not in sum_prompt
 
 
@@ -221,8 +221,8 @@ async def test_continue_no_hit_without_default_fails(store) -> None:
 @pytest.mark.parametrize(
     "tags,expected",
     [
-        (["风险", "合规"], ["analyze", "risk", "comp", "sum"]),
-        (["风险"], ["analyze", "risk", "sum"]),
+        (["risk", "compliant"], ["analyze", "risk", "comp", "sum"]),
+        (["risk"], ["analyze", "risk", "sum"]),
     ],
 )
 async def test_tag_dispatch_execution_orders(store, tags, expected) -> None:
@@ -260,8 +260,8 @@ async def test_always_variant_executes_unconditionally(store) -> None:
             "submit": [],
         },
     )
-    runner.script("step", "archive", (["已归档"], "completed"))
-    runner.script("step", "sum", (["汇总"], "completed"))
+    runner.script("step", "archive", (["archived"], "completed"))
+    runner.script("step", "sum", (["summary"], "completed"))
     turn_id, row = await run_engine(store, tag_dispatch_template(always_variant=True), runner)
     assert row["status"] == "completed"
     jobs = await store.list_jobs_by_turn(turn_id)
@@ -277,19 +277,19 @@ async def test_always_mid_chain_with_continue_keeps_evaluating(store) -> None:
         "step",
         "analyze",
         {
-            "texts": [analyze_json(["风险", "合规"])],
+            "texts": [analyze_json(["risk", "compliant"])],
             "status": "completed",
-            "submit": ["风险", "合规"],
+            "submit": ["risk", "compliant"],
         },
     )
     runner.script("step", "risk", (["R"], "completed"))
-    runner.script("step", "archive", (["已归档"], "completed"))
+    runner.script("step", "archive", (["archived"], "completed"))
     runner.script("step", "comp", (["C"], "completed"))
     runner.script("step", "sum", (["S"], "completed"))
     body = tag_dispatch_template()
     body["steps"]["archive"] = {
         "provider": "fake",
-        "config": "归档",
+        "config": "sun marsh sun orchid",
         "routing": [{"when": True, "to": "sum"}],
     }
     # archive rides along on the first rule's to list (continue) -> the compliance rule after it is still evaluated
@@ -349,9 +349,9 @@ async def test_multi_hit_same_target_dedup(store) -> None:
         "step",
         "analyze",
         {
-            "texts": [analyze_json(["风险"])],
+            "texts": [analyze_json(["risk"])],
             "status": "completed",
-            "submit": ["风险"],
+            "submit": ["risk"],
         },
     )
     runner.script("step", "risk", (["R1"], "completed"))
@@ -360,7 +360,7 @@ async def test_multi_hit_same_target_dedup(store) -> None:
     body = tag_dispatch_template()
     # The second rule also points at risk (hitting the same step as the first rule):
     body["steps"]["analyze"]["routing"][1] = {
-        "when": [{"output": "tags", "op": "contains_any", "values": ["风险", "合规"]}],
+        "when": [{"output": "tags", "op": "contains_any", "values": ["risk", "compliant"]}],
         "continue": True,
         "to": "risk",
     }
@@ -386,30 +386,36 @@ def compete_template() -> dict:
         "steps": {
             "brief": {
                 "provider": "fake",
-                "config": "任务书",
+                "config": "task wood meadow fog orchid",
                 "routing": [{"when": True, "to": ["plan_a", "plan_b"]}],
             },
             "plan_a": {
                 "provider": "fake",
-                "config": "方案 A",
+                "config": "plan A",
                 "extra_inputs": ["brief.step_response"],
                 "routing": [{"when": True, "to": "judge"}],
             },
             "plan_b": {
                 "provider": "fake",
-                "config": "方案 B",
+                "config": "plan B",
                 "extra_inputs": ["brief.step_response"],
                 "routing": [{"when": True, "to": "judge"}],
             },
             "judge": {
                 "provider": "fake",
-                "config": "评审",
+                "config": "review",
                 "extra_inputs": ["plan_a.step_response", "plan_b.step_response"],
                 "outputs": [
-                    {"name": "verdict", "format": {"type": "enum", "values": ["通过", "需修改"]}}
+                    {
+                        "name": "verdict",
+                        "format": {"type": "enum", "values": ["approve", "requires changes"]},
+                    }
                 ],
                 "routing": [
-                    {"when": [{"output": "verdict", "op": "match", "value": "通过"}], "to": "end"},
+                    {
+                        "when": [{"output": "verdict", "op": "match", "value": "approve"}],
+                        "to": "end",
+                    },
                     {"when": "otherwise", "to": "end"},
                 ],
             },
@@ -422,10 +428,12 @@ async def test_fanout_serial_order_and_join_render(store) -> None:
     """The execution order = the activation order (the to-list declaration order); judge's second section renders two
     subsections in arrival order; judge enters only after both branches finish their transition evaluation (forward waiting)."""
     runner = FakeRunner(store)
-    runner.script("step", "brief", (["任务书全文"], "completed"))
-    runner.script("step", "plan_a", (["方案 A 全文"], "completed"))
-    runner.script("step", "plan_b", (["方案 B 全文"], "completed"))
-    runner.script("step", "judge", {"texts": ["评审结论"], "status": "completed", "submit": "通过"})
+    runner.script("step", "brief", (["task hazel sun bay fern"], "completed"))
+    runner.script("step", "plan_a", (["plan A full text"], "completed"))
+    runner.script("step", "plan_b", (["plan B full text"], "completed"))
+    runner.script(
+        "step", "judge", {"texts": ["review result"], "status": "completed", "submit": "approve"}
+    )
     turn_id, row = await run_engine(store, compete_template(), runner)
     assert row["status"] == "completed"
     jobs = await store.list_jobs_by_turn(turn_id)
@@ -437,8 +445,8 @@ async def test_fanout_serial_order_and_join_render(store) -> None:
     ]
     judge_prompt = step_execution(runner, "judge")["prompt"]
     assert "# Input Data" not in judge_prompt
-    assert "# Additional Input: plan\\_a\\.step\\_response\n方案 A 全文" in judge_prompt
-    assert "# Additional Input: plan\\_b\\.step\\_response\n方案 B 全文" in judge_prompt
+    assert "# Additional Input: plan\\_a\\.step\\_response\nplan A full text" in judge_prompt
+    assert "# Additional Input: plan\\_b\\.step\\_response\nplan B full text" in judge_prompt
     assert judge_prompt.index(
         "# Additional Input: plan\\_a\\.step\\_response"
     ) < judge_prompt.index("# Additional Input: plan\\_b\\.step\\_response")
@@ -576,10 +584,10 @@ async def test_same_name_iterations_accumulate_via_append(store) -> None:
     runner.script("step", "s", (["S"], "completed"))
     runner.script("step", "join", (["J"], "completed"))
     # x's formatter slot runs both entries each round (declaration order: verdict enum first,
-    # then the x-log string): verdict submits 需修改 in round 1 (rework) and 通过 in round 2
+
     # (exit to join); x-log submits the round texts
     log_submits = iter(["X1", "X2"])
-    verdict_submits = iter(["需修改", "通过"])
+    verdict_submits = iter(["requires changes", "approve"])
 
     def take_submit(step_id, prompt):
         if "a string" in prompt:
@@ -601,11 +609,17 @@ async def test_same_name_iterations_accumulate_via_append(store) -> None:
                 "provider": "fake",
                 "config": "x",
                 "outputs": [
-                    {"name": "verdict", "format": {"type": "enum", "values": ["通过", "需修改"]}},
+                    {
+                        "name": "verdict",
+                        "format": {"type": "enum", "values": ["approve", "requires changes"]},
+                    },
                     {"name": "x-log", "format": {"type": "string"}, "update_mode": "append"},
                 ],
                 "routing": [
-                    {"when": [{"output": "verdict", "op": "match", "value": "需修改"}], "to": "x"},
+                    {
+                        "when": [{"output": "verdict", "op": "match", "value": "requires changes"}],
+                        "to": "x",
+                    },
                     {"when": "otherwise", "to": "join"},
                 ],
             },
@@ -628,7 +642,7 @@ async def test_same_name_iterations_accumulate_via_append(store) -> None:
     join_prompt = step_execution(runner, "join")["prompt"]
     assert '# Additional Input: x\\-log\n"X1"\n\n---\n\n"X2"' in join_prompt
     assert "# Additional Input: s\\.step\\_response\nS" in join_prompt
-    assert "（第 2 次）" not in join_prompt
+    assert "( number 2 times )" not in join_prompt
 
 
 # ---- Wave wrap-up decision and failure routing (§8.3 items 11 / 12) ----
@@ -673,7 +687,7 @@ async def test_branch_failed_terminates_and_voids_remaining(store) -> None:
     runner = FakeRunner(store)
     runner.script("step", "brief", (["B"], "completed"))
     runner.script("step", "boom", {"texts": [], "status": "failed"})
-    runner.script("step", "never", (["永不"], "completed"))
+    runner.script("step", "never", (["dune frost violet pond"], "completed"))
     body = {
         "name": "void",
         "entry": "brief",
@@ -717,9 +731,9 @@ async def test_audit_multi_match_and_unmatched_rules(store) -> None:
         "step",
         "analyze",
         {
-            "texts": [analyze_json(["风险", "合规"])],
+            "texts": [analyze_json(["risk", "compliant"])],
             "status": "completed",
-            "submit": ["风险", "合规"],
+            "submit": ["risk", "compliant"],
         },
     )
     runner.script("step", "risk", (["R"], "completed"))
@@ -756,12 +770,14 @@ def filter_template() -> dict:
                 ],
                 "routing": [
                     {
-                        "when": [{"output": "tags", "op": "contains", "value": "甲"}],
+                        "when": [
+                            {"output": "tags", "op": "contains", "value": "cliff teal hazel linden"}
+                        ],
                         "continue": True,
                         "to": "plan_a",
                     },
                     {
-                        "when": [{"output": "tags", "op": "contains", "value": "乙"}],
+                        "when": [{"output": "tags", "op": "contains", "value": "beta"}],
                         "continue": True,
                         "to": "plan_b",
                     },
@@ -797,9 +813,9 @@ async def test_filter_static_predecessor_not_activated(store) -> None:
         "step",
         "analyze",
         {
-            "texts": [analyze_json(["甲"])],
+            "texts": [analyze_json(["cliff teal hazel linden"])],
             "status": "completed",
-            "submit": ["甲"],
+            "submit": ["cliff teal hazel linden"],
         },
     )
     runner.script("step", "plan_a", (["PA"], "completed"))
@@ -822,9 +838,9 @@ async def test_filter_predecessor_routes_elsewhere(store) -> None:
         "step",
         "analyze",
         {
-            "texts": [analyze_json(["甲", "乙"])],
+            "texts": [analyze_json(["cliff teal hazel linden", "beta"])],
             "status": "completed",
-            "submit": ["甲", "乙"],
+            "submit": ["cliff teal hazel linden", "beta"],
         },
     )
     runner.script("step", "plan_a", (["PA"], "completed"))
@@ -884,7 +900,12 @@ async def test_filter_join_zero_arrivals_not_failed(store) -> None:
                     {"name": "tags", "format": {"type": "list", "items": {"type": "string"}}}
                 ],
                 "routing": [
-                    {"when": [{"output": "tags", "op": "contains", "value": "甲"}], "to": "plan_a"},
+                    {
+                        "when": [
+                            {"output": "tags", "op": "contains", "value": "cliff teal hazel linden"}
+                        ],
+                        "to": "plan_a",
+                    },
                     {"when": "otherwise", "to": "end"},
                 ],
             },
@@ -897,9 +918,9 @@ async def test_filter_join_zero_arrivals_not_failed(store) -> None:
         "step",
         "analyze",
         {
-            "texts": [analyze_json(["甲"])],
+            "texts": [analyze_json(["cliff teal hazel linden"])],
             "status": "completed",
-            "submit": ["甲"],
+            "submit": ["cliff teal hazel linden"],
         },
     )
     runner2.script("step", "plan_a", (["PA"], "completed"))
@@ -940,7 +961,7 @@ async def test_decide_resume_after_branch_gap_pending_activation(store) -> None:
         provider=None,
         agent=None,
         workdir="/tmp/x",
-        prompt_blocks=[{"type": "text", "text": "用户输入"}],
+        prompt_blocks=[{"type": "text", "text": "user input"}],
         status="failed",
         created_at=now_ts(),
         mode="orchestrated",
@@ -970,13 +991,13 @@ async def test_decide_resume_after_branch_gap_pending_activation(store) -> None:
         message_id="m_brief",
         role="assistant",
         origin="agent",
-        content_blocks=[{"type": "text", "text": "任务书全文"}],
-        content_text="任务书全文",
+        content_blocks=[{"type": "text", "text": "task hazel sun bay fern"}],
+        content_text="task hazel sun bay fern",
         started_at=now_ts(),
         ended_at=now_ts(),
         job_id="job_brief",
     )
-    # brief 完成时的自动回复产物（真实引擎在完成路径写入；手工构造的老轮次补上）
+
     await store.upsert_artifact(
         turn_id=prev_turn_id,
         session_id="cs_f",
@@ -985,7 +1006,7 @@ async def test_decide_resume_after_branch_gap_pending_activation(store) -> None:
         formatted=False,
         format_json=None,
         update_mode="overwrite",
-        content="任务书全文",
+        content="task hazel sun bay fern",
         created_at=now_ts(),
     )
     await store.record_transition_with_activations(
@@ -1026,7 +1047,7 @@ async def test_engine_resume_restores_all_pending_activations(store) -> None:
 
     template = compete_template()
     template["on_abnormal_exit"] = "resume"
-    # The previous turn: brief completes (output "任务书全文"), the fan-out registers plan_a / plan_b,
+
     # and an abnormal wrap-up follows the two pending activations
     prev_turn_id = new_turn_id()
     await store.insert_turn(
@@ -1035,7 +1056,7 @@ async def test_engine_resume_restores_all_pending_activations(store) -> None:
         provider=None,
         agent=None,
         workdir="/tmp/x",
-        prompt_blocks=[{"type": "text", "text": "用户输入"}],
+        prompt_blocks=[{"type": "text", "text": "user input"}],
         status="failed",
         created_at=now_ts(),
         mode="orchestrated",
@@ -1066,13 +1087,13 @@ async def test_engine_resume_restores_all_pending_activations(store) -> None:
         message_id="m_brief",
         role="assistant",
         origin="agent",
-        content_blocks=[{"type": "text", "text": "任务书全文"}],
-        content_text="任务书全文",
+        content_blocks=[{"type": "text", "text": "task hazel sun bay fern"}],
+        content_text="task hazel sun bay fern",
         started_at=now_ts(),
         ended_at=now_ts(),
         job_id="job_brief",
     )
-    # brief 完成时的自动回复产物（真实引擎在完成路径写入；手工构造的老轮次补上）
+
     await store.upsert_artifact(
         turn_id=prev_turn_id,
         session_id="cs_f",
@@ -1081,7 +1102,7 @@ async def test_engine_resume_restores_all_pending_activations(store) -> None:
         formatted=False,
         format_json=None,
         update_mode="overwrite",
-        content="任务书全文",
+        content="task hazel sun bay fern",
         created_at=now_ts(),
     )
     await store.record_transition_with_activations(
@@ -1126,7 +1147,7 @@ async def test_engine_resume_restores_all_pending_activations(store) -> None:
         provider=None,
         agent=None,
         workdir="/tmp/x",
-        prompt_blocks=[{"type": "text", "text": "继续"}],
+        prompt_blocks=[{"type": "text", "text": "continue"}],
         status="pending",
         created_at=now_ts(),
         mode="orchestrated",
@@ -1135,9 +1156,11 @@ async def test_engine_resume_restores_all_pending_activations(store) -> None:
         resumed_from=prev_turn_id,
     )
     runner = FakeRunner(store)
-    runner.script("step", "plan_a", (["方案 A"], "completed"))
-    runner.script("step", "plan_b", (["方案 B"], "completed"))
-    runner.script("step", "judge", {"texts": ["评审结论"], "status": "completed", "submit": "通过"})
+    runner.script("step", "plan_a", (["plan A"], "completed"))
+    runner.script("step", "plan_b", (["plan B"], "completed"))
+    runner.script(
+        "step", "judge", {"texts": ["review result"], "status": "completed", "submit": "approve"}
+    )
     engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
     runner.bind(engine)
     await engine.run_turn(
@@ -1145,7 +1168,7 @@ async def test_engine_resume_restores_all_pending_activations(store) -> None:
         session_id="cs_f",
         template=template,
         workdir="/tmp/x",
-        prompt_blocks=[{"type": "text", "text": "继续"}],
+        prompt_blocks=[{"type": "text", "text": "continue"}],
         default_provider="fake",
         resume_plan=plan,
     )
@@ -1161,11 +1184,13 @@ async def test_engine_resume_restores_all_pending_activations(store) -> None:
     ]
     # The starting step reads the brief built-in entry written in the previous link turn (chain inheritance)
     assert (
-        "# Additional Input: brief\\.step\\_response\n任务书全文" in runner.executions[0]["prompt"]
+        "# Additional Input: brief\\.step\\_response\ntask hazel sun bay fern"
+        in runner.executions[0]["prompt"]
     )
     # The sibling restore item (plan_b) reads the same artifact
     assert (
-        "# Additional Input: brief\\.step\\_response\n任务书全文" in runner.executions[1]["prompt"]
+        "# Additional Input: brief\\.step\\_response\ntask hazel sun bay fern"
+        in runner.executions[1]["prompt"]
     )
     # judge reads the two branches' built-in entries written by the two new evaluations
     judge_prompt = step_execution(runner, "judge")["prompt"]
@@ -1196,7 +1221,7 @@ async def test_engine_resume_reenters_all_broken_parallel_branches(store) -> Non
         provider=None,
         agent=None,
         workdir="/tmp/x",
-        prompt_blocks=[{"type": "text", "text": "用户输入"}],
+        prompt_blocks=[{"type": "text", "text": "user input"}],
         status="failed",
         created_at=now_ts(),
         mode="orchestrated",
@@ -1227,8 +1252,8 @@ async def test_engine_resume_reenters_all_broken_parallel_branches(store) -> Non
         message_id="m_brief",
         role="assistant",
         origin="agent",
-        content_blocks=[{"type": "text", "text": "任务书全文"}],
-        content_text="任务书全文",
+        content_blocks=[{"type": "text", "text": "task hazel sun bay fern"}],
+        content_text="task hazel sun bay fern",
         started_at=now_ts(),
         ended_at=now_ts(),
         job_id="job_brief",
@@ -1241,7 +1266,7 @@ async def test_engine_resume_reenters_all_broken_parallel_branches(store) -> Non
         formatted=False,
         format_json=None,
         update_mode="overwrite",
-        content="任务书全文",
+        content="task hazel sun bay fern",
         created_at=now_ts(),
     )
     await store.record_transition_with_activations(
@@ -1323,7 +1348,7 @@ async def test_engine_resume_reenters_all_broken_parallel_branches(store) -> Non
         provider=None,
         agent=None,
         workdir="/tmp/x",
-        prompt_blocks=[{"type": "text", "text": "继续"}],
+        prompt_blocks=[{"type": "text", "text": "continue"}],
         status="pending",
         created_at=now_ts(),
         mode="orchestrated",
@@ -1332,9 +1357,11 @@ async def test_engine_resume_reenters_all_broken_parallel_branches(store) -> Non
         resumed_from=prev_turn_id,
     )
     runner = FakeRunner(store)
-    runner.script("step", "plan_a", (["方案 A"], "completed"))
-    runner.script("step", "plan_b", (["方案 B"], "completed"))
-    runner.script("step", "judge", {"texts": ["评审结论"], "status": "completed", "submit": "通过"})
+    runner.script("step", "plan_a", (["plan A"], "completed"))
+    runner.script("step", "plan_b", (["plan B"], "completed"))
+    runner.script(
+        "step", "judge", {"texts": ["review result"], "status": "completed", "submit": "approve"}
+    )
     engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
     runner.bind(engine)
     await engine.run_turn(
@@ -1342,7 +1369,7 @@ async def test_engine_resume_reenters_all_broken_parallel_branches(store) -> Non
         session_id="cs_f",
         template=template,
         workdir="/tmp/x",
-        prompt_blocks=[{"type": "text", "text": "继续"}],
+        prompt_blocks=[{"type": "text", "text": "continue"}],
         default_provider="fake",
         resume_plan=plan,
     )
@@ -1355,11 +1382,11 @@ async def test_engine_resume_reenters_all_broken_parallel_branches(store) -> Non
     assert sorted(step_ids) == ["judge", "plan_a", "plan_b"]
     # Both re-entered branches read the brief artifact (snapshot, non-consuming)
     assert (
-        "# Additional Input: brief\\.step\\_response\n任务书全文"
+        "# Additional Input: brief\\.step\\_response\ntask hazel sun bay fern"
         in step_execution(runner, "plan_a")["prompt"]
     )
     assert (
-        "# Additional Input: brief\\.step\\_response\n任务书全文"
+        "# Additional Input: brief\\.step\\_response\ntask hazel sun bay fern"
         in step_execution(runner, "plan_b")["prompt"]
     )
     # judge sees both branches' outputs — one arrival per branch, none duplicated

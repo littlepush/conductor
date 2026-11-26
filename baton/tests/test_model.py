@@ -1,15 +1,4 @@
-"""model（模型指定）注入测试（Issue #21；降级口径与 thought_level 完全同构）。
-
-覆盖：
-- ACP 通道：命中 model 选项 → set_config_option 按 configId 下发；值不在可用
-  清单 / 无 model 选项 / agent 应答 RpcError → model_apply_error 记录，turn 正常完成；
-- exec 通道：带 model → 降级记录，不抛异常；
-- 省略参数 → 无 set_config_option 调用、无降级记录；
-- run 链路：降级 error 事件先于 session_started 上行；
-- probe 链路：降级打 [error] 行（binding 行后、[turn] 开始前），成功时 marker 记录；
-- zcode 通道（test_zcode_session.py）：显式 --model 走 setModel 降级梯子、
-  形态非法 / 全部候选被拒 → model_apply_error 记录。
-"""
+"""Test model module."""
 
 import asyncio
 import io
@@ -29,11 +18,11 @@ from mock_server import MockServer
 TESTS_DIR = Path(__file__).parent
 AGENT = TESTS_DIR / "fake_agent" / "agent.py"
 SCENARIOS = TESTS_DIR / "fixtures" / "scenarios"
-PROMPT = [{"type": "text", "text": "测试 prompt"}]
+PROMPT = [{"type": "text", "text": "test prompt"}]
 
 
 def make_provider(scenario: str) -> AcpProvider:
-    """以 fake_agent 构建 AcpProvider（走完整传输栈）。"""
+    """Make provider."""
     entry = ProviderEntry(
         name="fake",
         mode="acp",
@@ -44,7 +33,7 @@ def make_provider(scenario: str) -> AcpProvider:
 
 
 def make_exec_provider() -> ExecProvider:
-    """构建 exec 条目（样例 CLI）。"""
+    """Make exec provider."""
     return ExecProvider(
         ProviderEntry(
             name="exec-sample",
@@ -57,7 +46,7 @@ def make_exec_provider() -> ExecProvider:
 
 
 def marker_text(workdir: Path) -> str:
-    """读取 fake_agent 的 mode 切换标记文件（无则空串）。"""
+    """Marker text."""
     path = workdir / "mode_marker.txt"
     return path.read_text(encoding="utf-8") if path.exists() else ""
 
@@ -65,7 +54,7 @@ def marker_text(workdir: Path) -> str:
 async def run_turn(
     provider: AcpProvider, workdir: Path, model: str | None
 ) -> tuple[Any, list[Any]]:
-    """open_session（可选模型）+ 一个完整 turn，返回 (session, 事件列表)。"""
+    """Run turn."""
     session = await provider.open_session(workdir.as_posix(), Binding(None), model=model)
     events: list[Any] = []
     turn = TurnContext(session_id="cs_1", provider="fake")
@@ -75,12 +64,9 @@ async def run_turn(
     return session, events
 
 
-# ---- ACP 通道：命中选项，set_config_option 按 configId 下发 ----
-
-
 @pytest.mark.asyncio
 async def test_apply_model_hit(tmp_path) -> None:
-    """model 选项存在 + 值在清单内 → set_config_option:model:<id>，无降级。"""
+    """Test that apply model hit."""
     provider = make_provider("model_select.jsonl")
     await provider.start()
     session, events = await run_turn(provider, tmp_path, "acme/big-one")
@@ -89,12 +75,9 @@ async def test_apply_model_hit(tmp_path) -> None:
     assert events[-1].data["stop_reason"] == "end_turn"
 
 
-# ---- ACP 通道：值不在 options 列表 → 降级记录（含可用清单） ----
-
-
 @pytest.mark.asyncio
 async def test_value_not_in_options_degrades(tmp_path) -> None:
-    """非法模型 id → 记录降级原因（message 含可用清单），不抛异常，turn 正常完成。"""
+    """Test that value not in options degrades."""
     provider = make_provider("model_select.jsonl")
     await provider.start()
     session, events = await run_turn(provider, tmp_path, "acme/nope")
@@ -106,12 +89,9 @@ async def test_value_not_in_options_degrades(tmp_path) -> None:
     assert events[-1].data["stop_reason"] == "end_turn"
 
 
-# ---- ACP 通道：无 model 选项 → 降级记录 ----
-
-
 @pytest.mark.asyncio
 async def test_no_model_option_degrades(tmp_path) -> None:
-    """configOptions 无 model 类别 → 记录降级原因，不抛异常。"""
+    """Test that no model option degrades."""
     provider = make_provider("thought_level_effort.jsonl")
     await provider.start()
     session, events = await run_turn(provider, tmp_path, "acme/big-one")
@@ -121,12 +101,9 @@ async def test_no_model_option_degrades(tmp_path) -> None:
     assert events[-1].data["stop_reason"] == "end_turn"
 
 
-# ---- ACP 通道：agent 应答 RpcError → 降级记录 ----
-
-
 @pytest.mark.asyncio
 async def test_rpc_error_degrades(tmp_path) -> None:
-    """agent 拒绝 set_config_option（RpcError）→ 记录降级原因，turn 正常完成。"""
+    """Test that rpc error degrades."""
     provider = make_provider("model_reject.jsonl")
     await provider.start()
     session, events = await run_turn(provider, tmp_path, "acme/big-one")
@@ -136,12 +113,9 @@ async def test_rpc_error_degrades(tmp_path) -> None:
     assert events[-1].data["stop_reason"] == "end_turn"
 
 
-# ---- exec 通道：带参 → 降级不抛异常 ----
-
-
 @pytest.mark.asyncio
 async def test_exec_mode_degrades(tmp_path) -> None:
-    """exec 模式（无 ACP 会话）带 model → 降级记录，不抛异常。"""
+    """Test that exec mode degrades."""
     provider = make_exec_provider()
     await provider.start()
     session = await provider.open_session(tmp_path.as_posix(), None, model="acme/big-one")
@@ -149,12 +123,9 @@ async def test_exec_mode_degrades(tmp_path) -> None:
     assert "exec mode has no ACP session" in session.model_apply_error
 
 
-# ---- 省略参数 → 无调用、无降级记录 ----
-
-
 @pytest.mark.asyncio
 async def test_omitted_no_calls(tmp_path) -> None:
-    """省略 model → 不发任何 set_config_option、无降级记录。"""
+    """Test that omitted no calls."""
     provider = make_provider("model_select.jsonl")
     await provider.start()
     session, _ = await run_turn(provider, tmp_path, None)
@@ -162,11 +133,8 @@ async def test_omitted_no_calls(tmp_path) -> None:
     assert session.model_apply_error is None
 
 
-# ---- run / probe 接线 ----
-
-
 def install_catalog_provider(monkeypatch, name: str, scenario: str) -> None:
-    """把 fake_agent 场景注册进 CATALOG（run_main / probe_main 的 resolve 入口）。"""
+    """Install catalog provider."""
     monkeypatch.setitem(
         CATALOG,
         name,
@@ -181,7 +149,7 @@ def install_catalog_provider(monkeypatch, name: str, scenario: str) -> None:
 
 @pytest.mark.asyncio
 async def test_run_error_event_precedes_session_started(tmp_path, monkeypatch) -> None:
-    """非法模型 → run_main 仍 exit 0，事件流 error 在 session_started 之前。"""
+    """Test that run error event precedes session started."""
     install_catalog_provider(monkeypatch, "fake_model_run", "model_select.jsonl")
     server = MockServer()
     await server.start()
@@ -209,7 +177,7 @@ async def test_run_error_event_precedes_session_started(tmp_path, monkeypatch) -
 
 @pytest.mark.asyncio
 async def test_run_valid_model_no_error_event(tmp_path, monkeypatch) -> None:
-    """合法模型 → 无 error 事件，首个事件即 session_started。"""
+    """Test that run valid model no error event."""
     install_catalog_provider(monkeypatch, "fake_model_run_ok", "model_select.jsonl")
     server = MockServer()
     await server.start()
@@ -233,7 +201,7 @@ async def test_run_valid_model_no_error_event(tmp_path, monkeypatch) -> None:
 
 
 def _run_probe(monkeypatch, tmp_path, name: str, **kwargs) -> tuple[int, str]:
-    """跑一次 probe_main，返回 (退出码, console 输出)。"""
+    """Run probe."""
     monkeypatch.setenv("BATON_HOME", str(tmp_path / "home"))
     install_catalog_provider(monkeypatch, name, kwargs.pop("scenario"))
     buffer = io.StringIO()
@@ -242,7 +210,7 @@ def _run_probe(monkeypatch, tmp_path, name: str, **kwargs) -> tuple[int, str]:
             name,
             "cs_model",
             str(tmp_path / "work"),
-            "你好",
+            "hello",
             fresh=True,
             out=buffer,
             **kwargs,
@@ -252,7 +220,7 @@ def _run_probe(monkeypatch, tmp_path, name: str, **kwargs) -> tuple[int, str]:
 
 
 def test_probe_model_degrades_to_error_line(monkeypatch, tmp_path) -> None:
-    """probe --model 非法值 → console 输出 [error] 行（binding 行后、turn 前）。"""
+    """Test that probe model degrades to error line."""
     (tmp_path / "work").mkdir()
     code, out = _run_probe(
         monkeypatch,
@@ -263,13 +231,13 @@ def test_probe_model_degrades_to_error_line(monkeypatch, tmp_path) -> None:
     )
     assert code == 0
     assert "[error] model_apply_failed:" in out
-    assert "acme/small, acme/big-one" in out  # 可用清单为逗号拼接的自然语言形态
+    assert "acme/small, acme/big-one" in out
     assert out.index("[session]") < out.index("[error]") < out.index("[turn] start")
     assert marker_text(tmp_path / "work") == ""
 
 
 def test_probe_model_success_records_marker(monkeypatch, tmp_path) -> None:
-    """probe --model 合法值 → marker 记录 set_config_option，无 error 行。"""
+    """Test that probe model success records marker."""
     (tmp_path / "work").mkdir()
     code, out = _run_probe(
         monkeypatch,

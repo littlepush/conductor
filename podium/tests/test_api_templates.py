@@ -23,7 +23,7 @@ VALID_BODY = {
     "steps": {
         "a": {
             "provider": "fake",
-            "config": "做第一件事",
+            "config": "do the first task",
             "routing": [{"when": True, "to": "end"}],
         }
     },
@@ -412,7 +412,7 @@ async def test_removed_template_write_endpoints_return_410(podium_config) -> Non
 async def test_template_crud_roundtrip(podium_config) -> None:
     async with running_podium(podium_config) as pod:
         base = f"{pod.base_url}/api/templates"
-        # create（服务端不再有版本号语义，请求体里的 version 按普通内容忽略，Issue #82）
+
         status, created = await request_json("POST", base, json=VALID_BODY)
         assert status == 201
         assert created["body"]["entry"] == "a"
@@ -432,13 +432,13 @@ async def test_template_crud_roundtrip(podium_config) -> None:
             "steps": {
                 "a": {
                     "provider": "fake",
-                    "config": "改过的指令",
+                    "config": "gold river brook fog",
                 }
             },
         }
         status, updated = await request_json("PUT", f"{base}/demo", json=updated_body)
         assert status == 200
-        assert updated["body"]["steps"]["a"]["config"] == "改过的指令"
+        assert updated["body"]["steps"]["a"]["config"] == "gold river brook fog"
         # updating a template that does not exist answers 404
         status, _ = await request_json("PUT", f"{base}/ghost", json=updated_body)
         assert status == 404
@@ -476,7 +476,7 @@ async def test_template_invalid_rejected(podium_config) -> None:
             "steps": {
                 "a": {
                     "provider": "fake",
-                    "config": "做第一件事",
+                    "config": "do the first task",
                     "routing": [
                         {"when": "otherwise", "to": "end"},
                         {"when": True, "to": "end"},
@@ -493,7 +493,7 @@ async def test_template_invalid_rejected(podium_config) -> None:
             "steps": {
                 "a": {
                     "provider": "fake",
-                    "config": "做第一件事",
+                    "config": "do the first task",
                     "routing": [{"when": True, "to": "ghost"}],
                 }
             },
@@ -520,9 +520,6 @@ async def test_template_invalid_rejected(podium_config) -> None:
         assert body["error"]["code"] == "template_invalid"
 
 
-# ---- agent 值保存校验（Issue #90）----
-
-
 def _body_with_agent(name: str, agent: str | None) -> dict:
     step = {**VALID_BODY["steps"]["a"], "agent": agent}
     return {**VALID_BODY, "name": name, "steps": {"a": step}}
@@ -532,7 +529,6 @@ def _body_with_agent(name: str, agent: str | None) -> dict:
 async def test_template_agent_value_checked_against_metadata_snapshot(podium_config) -> None:
     """Unknown agent IDs produce warnings while both unknown and known IDs can be saved."""
     async with running_podium(podium_config) as pod:
-        # 预置 fake provider 的 metadata 快照（保存路径只读缓存，不触发采集）
         await pod.store.upsert_metadata_snapshots(
             [
                 {
@@ -566,7 +562,7 @@ async def test_template_agent_value_checked_against_metadata_snapshot(podium_con
 
 @pytest.mark.asyncio
 async def test_template_agent_value_skipped_without_snapshot(podium_config) -> None:
-    """无 metadata 快照时保存放行（引用尚未采集的 agent 的原则保留）。"""
+    """Test that template agent value skipped without snapshot."""
     async with running_podium(podium_config) as pod:
         status, created = await request_json(
             "POST", f"{pod.base_url}/api/templates", json=_body_with_agent("legacy", "YOLO")
@@ -614,18 +610,18 @@ async def test_template_providers_candidate_agent_checked_and_roundtripped(podiu
         assert any(
             "agent 'YOLO' is not an available agent of provider fake" in w for w in err["warnings"]
         )
-        # kimi 无快照：其候选未声明 agent，不触发值校验（前向引用原则）
+
         candidates = [{"provider": "fake", "agent": "yolo"}, {"provider": "kimi"}]
         status, created = await request_json(
             "POST", base, json=_body_with_providers("good-candidates", candidates)
         )
         assert status == 201
-        # 读回原样：模板快照保留保存时的内容，无字段改写
+
         status, got = await request_json("GET", f"{base}/good-candidates")
         assert status == 200
         assert got["body"]["steps"]["a"]["providers"] == candidates
         assert "provider" not in got["body"]["steps"]["a"]
-        # 旧单 provider 格式不受影响：保存并原样读回
+
         status, legacy = await request_json("POST", base, json=_body_with_agent("legacy", None))
         assert status == 201
         status, legacy_got = await request_json("GET", f"{base}/legacy")
@@ -634,25 +630,22 @@ async def test_template_providers_candidate_agent_checked_and_roundtripped(podiu
         assert "providers" not in legacy_got["body"]["steps"]["a"]
 
 
-# ---- 校验接口 POST /api/templates/validate（模板校验单点化）----
-
-
 @pytest.mark.asyncio
 async def test_template_validate_endpoint_clean(podium_config) -> None:
-    """合法模板 → 200 且 errors 为空；接口只校验不保存。"""
+    """Test that template validate endpoint clean."""
     async with running_podium(podium_config) as pod:
         base = f"{pod.base_url}/api/templates"
         status, report = await request_json("POST", f"{base}/validate", json=VALID_BODY)
         assert status == 200
         assert report["errors"] == []
         assert report["issues"] == []
-        # VALID_BODY 的步骤 a 只有一条 when=true 分支（全取值域覆盖）→ 无警告
+
         assert report["warnings"] == []
-        # 校验接口不落库：模板列表仍为空
+
         status, listing = await request_json("GET", base)
         assert status == 200
         assert listing["total"] == 0
-        # name 缺失记入 errors（不走 HTTP 400）
+
         status, report = await request_json("POST", f"{base}/validate", json={"steps": {}})
         assert status == 200
         assert any("name" in e for e in report["errors"])
@@ -660,7 +653,7 @@ async def test_template_validate_endpoint_clean(podium_config) -> None:
 
 @pytest.mark.asyncio
 async def test_template_validate_matches_save_rejection(podium_config) -> None:
-    """同一非法内容：校验接口 errors 拼接 == 保存接口 400 message（同一套检查）。"""
+    """Test that template validate matches save rejection."""
     async with running_podium(podium_config) as pod:
         base = f"{pod.base_url}/api/templates"
         bad = {
@@ -678,36 +671,38 @@ async def test_template_validate_matches_save_rejection(podium_config) -> None:
 
 @pytest.mark.asyncio
 async def test_template_validate_reader_before_writer_issue92(podium_config) -> None:
-    """Issue #92 回归：读取方步骤在前、写入方在后，extra_inputs 引用合法不误报。"""
+    """Test that template validate reader before writer issue92."""
     body = {
         "name": "reader-first",
         "entry": "design",
         "steps": {
             "design": {
                 "provider": "fake",
-                "config": "做设计",
+                "config": "snow vale lake olive",
                 "outputs": [{"name": "design-result", "format": {"type": "string"}}],
                 "extra_inputs": ["review-opinion"],
                 "routing": [{"when": True, "to": "review"}],
             },
             "review": {
                 "provider": "fake",
-                "config": "做审查",
+                "config": "sun cliff linden fog",
                 "outputs": [
                     {
                         "name": "review-result",
-                        "format": {"type": "enum", "values": ["通过", "需修改"]},
+                        "format": {"type": "enum", "values": ["approve", "requires changes"]},
                     },
                     {"name": "review-opinion", "format": {"type": "string"}},
                 ],
                 "extra_inputs": ["design-result"],
                 "routing": [
                     {
-                        "when": [{"output": "review-result", "op": "match", "value": "需修改"}],
+                        "when": [
+                            {"output": "review-result", "op": "match", "value": "requires changes"}
+                        ],
                         "to": "design",
                     },
                     {
-                        "when": [{"output": "review-result", "op": "match", "value": "通过"}],
+                        "when": [{"output": "review-result", "op": "match", "value": "approve"}],
                         "to": "end",
                     },
                 ],
@@ -719,14 +714,14 @@ async def test_template_validate_reader_before_writer_issue92(podium_config) -> 
         status, report = await request_json("POST", f"{base}/validate", json=body)
         assert status == 200
         assert report["errors"] == []
-        # 保存同样放行
+
         status, created = await request_json("POST", base, json=body)
         assert status == 201
 
 
 @pytest.mark.asyncio
 async def test_template_validate_bad_request_body(podium_config) -> None:
-    """请求体不是 JSON 对象 → 400 bad_request（该校验接口唯一的 HTTP 错误形态）。"""
+    """Test that template validate bad request body."""
     async with running_podium(podium_config) as pod:
         url = f"{pod.base_url}/api/templates/validate"
         status, body = await request_json("POST", url, json=[1])
@@ -768,32 +763,39 @@ async def test_template_validate_agent_value_checked(podium_config) -> None:
         )
 
 
-# ---- 提示补齐（compute_warnings 扩展，GET 与 validate 同源）----
-
-
 @pytest.mark.asyncio
 async def test_template_warnings_unreachable_and_missing_otherwise(podium_config) -> None:
-    """补齐两条提示：entry 不可达步骤、有出向规则缺 otherwise/always；GET 与 validate 同源。"""
+    """Test that template warnings unreachable and missing otherwise."""
     body = {
         "name": "warn-demo",
         "entry": "a",
         "steps": {
             "a": {
                 "provider": "fake",
-                "config": "第一步",
+                "config": "marsh bay sage sun",
                 "outputs": [
                     {
                         "name": "v",
-                        "format": {"type": "enum", "values": ["通过", "需修改", "需人工"]},
+                        "format": {
+                            "type": "enum",
+                            "values": [
+                                "approve",
+                                "requires changes",
+                                "frost olive linden rain human",
+                            ],
+                        },
                     }
                 ],
                 "routing": [
-                    {"when": [{"output": "v", "op": "match", "value": "通过"}], "to": "b"},
-                    {"when": [{"output": "v", "op": "match", "value": "需修改"}], "to": "end"},
+                    {"when": [{"output": "v", "op": "match", "value": "approve"}], "to": "b"},
+                    {
+                        "when": [{"output": "v", "op": "match", "value": "requires changes"}],
+                        "to": "end",
+                    },
                 ],
             },
-            "b": {"provider": "fake", "config": "第二步"},
-            "lonely": {"provider": "fake", "config": "孤岛步骤"},
+            "b": {"provider": "fake", "config": "sun spring cloud oak"},
+            "lonely": {"provider": "fake", "config": "shore orchid flint fog step"},
         },
     }
     async with running_podium(podium_config) as pod:
@@ -803,15 +805,15 @@ async def test_template_warnings_unreachable_and_missing_otherwise(podium_config
         assert report["errors"] == []
         text = "\n".join(report["warnings"])
         assert "lonely" in text and "not reachable" in text
-        assert "step a" in text and "需人工" in text  # the uncovered enum value is named
-        # 存储后 GET 的 warnings 与校验接口同源
+        assert (
+            "step a" in text and "frost olive linden rain human" in text
+        )  # the uncovered enum value is named
+
         await request_json("POST", base, json=body)
         status, got = await request_json("GET", f"{base}/warn-demo")
         assert status == 200
         assert got["warnings"] == []
 
-
-# ---- 画布形态资源（api.md §11.5；与模板规则体分开存储） ----
 
 VALID_CANVAS = {
     "version": 2,
@@ -823,22 +825,22 @@ VALID_CANVAS = {
 
 @pytest.mark.asyncio
 async def test_template_canvas_crud_and_cascade(podium_config) -> None:
-    """画布读写往返、两种 404 区分、400 结构校验、删除模板级联删除画布记录。"""
+    """Test that template canvas crud and cascade."""
     async with running_podium(podium_config) as pod:
         base = f"{pod.base_url}/api/templates"
         await request_json("POST", base, json=VALID_BODY)
-        # 模板不存在：not_found
+
         status, err = await request_json("GET", f"{base}/ghost/canvas")
         assert status == 404
         assert err["error"]["code"] == "not_found"
-        # 模板存在但从未保存画布：canvas_not_found
+
         status, err = await request_json("GET", f"{base}/demo/canvas")
         assert status == 404
         assert err["error"]["code"] == "canvas_not_found"
         status, err = await request_json("PUT", f"{base}/ghost/canvas", json=VALID_CANVAS)
         assert status == 404
         assert err["error"]["code"] == "not_found"
-        # 写入与读取往返（请求体就是画布 JSON 本身）
+
         status, saved = await request_json("PUT", f"{base}/demo/canvas", json=VALID_CANVAS)
         assert status == 200
         assert saved["name"] == "demo"
@@ -847,12 +849,12 @@ async def test_template_canvas_crud_and_cascade(podium_config) -> None:
         status, got = await request_json("GET", f"{base}/demo/canvas")
         assert status == 200
         assert got["canvas"] == VALID_CANVAS
-        # 覆盖更新刷新 updated_at，created_at 不变
+
         status, again = await request_json("PUT", f"{base}/demo/canvas", json=VALID_CANVAS)
         assert status == 200
         assert again["created_at"] == saved["created_at"]
         assert again["updated_at"] >= saved["updated_at"]
-        # waypoints（Issue #116 段级拖拽）：可选扩展字段，offset 可省略，读取往返
+
         waypoint_canvas = {
             **VALID_CANVAS,
             "edges": {
@@ -868,7 +870,7 @@ async def test_template_canvas_crud_and_cascade(podium_config) -> None:
         status, got_wp = await request_json("GET", f"{base}/demo/canvas")
         assert status == 200
         assert got_wp["canvas"] == waypoint_canvas
-        # 结构违例统一 400 canvas_invalid
+
         for bad_canvas in (
             {**VALID_CANVAS, "version": 1},
             {**VALID_CANVAS, "version": 4},
@@ -889,7 +891,6 @@ async def test_template_canvas_crud_and_cascade(podium_config) -> None:
                     }
                 },
             },
-            # 连线必须正交（Issue #215）：相邻转折点既不共 x 也不共 y → 400
             {
                 **VALID_CANVAS,
                 "version": 3,
@@ -901,7 +902,6 @@ async def test_template_canvas_crud_and_cascade(podium_config) -> None:
                     }
                 },
             },
-            # version 2 的 waypoints 同规则
             {
                 **VALID_CANVAS,
                 "edges": {
@@ -951,10 +951,10 @@ async def test_template_canvas_crud_and_cascade(podium_config) -> None:
         )
         assert status == 400
         assert err["error"]["code"] == "canvas_invalid"
-        # 请求体不是对象
+
         status, err = await request_json("PUT", f"{base}/demo/canvas", data="not json")
         assert status == 400
-        # 删除模板级联删除画布记录：同名重建后画布回到「从未保存」
+
         await request_json("DELETE", f"{base}/demo")
         await request_json("POST", base, json=VALID_BODY)
         status, err = await request_json("GET", f"{base}/demo/canvas")
@@ -964,7 +964,7 @@ async def test_template_canvas_crud_and_cascade(podium_config) -> None:
 
 @pytest.mark.asyncio
 async def test_template_canvas_tolerates_extra_keys(podium_config) -> None:
-    """画布记录允许引用模板体之外的条目（结构与规则体交叉不校验，读取时忽略）。"""
+    """Test that template canvas tolerates extra keys."""
     async with running_podium(podium_config) as pod:
         base = f"{pod.base_url}/api/templates"
         await request_json("POST", base, json=VALID_BODY)
@@ -984,13 +984,9 @@ async def test_template_canvas_tolerates_extra_keys(podium_config) -> None:
         assert saved["canvas"]["nodes"]["ghost_step"] == {"x": 1, "y": 2}
 
 
-# ---- 启动迁移（v2 → v4，#134 + #151）：服务启动时把带顶层 transitions 的存量模板一次性改写 ----
-
-
 @pytest.mark.asyncio
 async def test_startup_migrates_v2_template_bodies(podium_config) -> None:
-    """带顶层 transitions 的存量 body 在启动时被迁移为 v4：条目表并入步骤 routing、
-    字面量改写为命名原子，to:null 变 "end"；status 条件与 max_loops 被丢弃且迁移后可正常读取。"""
+    """Test that startup migrates v2 template bodies."""
     async with running_podium(podium_config) as pod:
         v2_body = {
             "name": "legacy",
@@ -998,24 +994,29 @@ async def test_startup_migrates_v2_template_bodies(podium_config) -> None:
             "steps": {
                 "a": {
                     "provider": "fake",
-                    "config": "做 A",
+                    "config": "do A",
                     "outputs": [
                         {
                             "name": "verdict",
-                            "format": {"type": "enum", "values": ["通过", "需修改"]},
+                            "format": {"type": "enum", "values": ["approve", "requires changes"]},
                         }
                     ],
                 },
-                "b": {"provider": "fake", "config": "做 B"},
+                "b": {"provider": "fake", "config": "do B"},
             },
             "transitions": [
-                {"from": "a", "when": {"output.verdict": "通过"}, "to": None},
-                {"from": "a", "when": {"output.verdict": "需修改"}, "to": "b", "max_loops": 2},
+                {"from": "a", "when": {"output.verdict": "approve"}, "to": None},
+                {
+                    "from": "a",
+                    "when": {"output.verdict": "requires changes"},
+                    "to": "b",
+                    "max_loops": 2,
+                },
                 {"from": "b", "when": {"status": "completed"}, "to": None},
                 {"from": "b", "when": {"status": "failed"}, "to": None},
             ],
         }
-        # 绕过创建校验（v4 会拒收顶层 transitions），直接写库模拟存量数据
+
         import json as _json
 
         await pod.store.insert_template(
@@ -1024,19 +1025,22 @@ async def test_startup_migrates_v2_template_bodies(podium_config) -> None:
             created_at=now_ts(),
             updated_at=now_ts(),
         )
-    # 重启服务：启动迁移跑一遍
+
     async with running_podium(podium_config) as pod:
         status, got = await request_json("GET", f"{pod.base_url}/api/templates/legacy")
         assert status == 200
         body = got["body"]
         assert "transitions" not in body
         assert body["steps"]["a"]["routing"] == [
-            {"when": [{"output": "verdict", "op": "match", "value": "通过"}], "to": "end"},
-            {"when": [{"output": "verdict", "op": "match", "value": "需修改"}], "to": "b"},
+            {"when": [{"output": "verdict", "op": "match", "value": "approve"}], "to": "end"},
+            {
+                "when": [{"output": "verdict", "op": "match", "value": "requires changes"}],
+                "to": "b",
+            },
         ]
         assert "routing" not in body["steps"]["a"]["outputs"][0]
         assert body["steps"]["b"]["routing"] == [{"when": True, "to": "end"}]
-        # 同一服务实例内再次读取：内容稳定
+
         status, again = await request_json("GET", f"{pod.base_url}/api/templates/legacy")
         assert again == got
 

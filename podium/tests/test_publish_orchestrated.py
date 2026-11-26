@@ -42,10 +42,10 @@ TEMPLATE = {
     "steps": {
         "a": {
             "provider": "fake",
-            "config": "做 A",
+            "config": "do A",
             "routing": [{"when": True, "to": "b"}],
         },
-        "b": {"provider": "fake", "config": "做 B"},
+        "b": {"provider": "fake", "config": "do B"},
     },
 }
 
@@ -63,7 +63,7 @@ class ScriptedRunner:
         self.outputs = outputs
         self.status = status
         self.server_base_url = real_runner.server_base_url
-        # 输出提交模拟：formatter job 用 aiohttp 按提示词里的令牌 POST auto 值
+
         self._submit_tokens: dict[str, str] = {}
 
     async def _maybe_submit(self, ctx) -> None:
@@ -105,8 +105,8 @@ class ScriptedRunner:
         if ctx.job_id is not None:
             await store.update_job(ctx.job_id, status="running", started_at=ctx.created_at)
             await self.real._publish_job_frame(ctx)  # noqa: SLF001
-        scripted_text = self.outputs.get(ctx.conversation or "_main", "默认输出")
-        # dict 形态 = {"text": 消息文本, "submit": 该槽 formatter 的提交值}
+        scripted_text = self.outputs.get(ctx.conversation or "_main", "default output")
+
         text = scripted_text.get("text", "") if isinstance(scripted_text, dict) else scripted_text
         # The user-cancel flag (set by the cancel API) -> the current job wraps up as cancelled
         status = self.status
@@ -375,38 +375,36 @@ async def test_deep_template_snapshot_publishes_and_resumes(podium_config, tmp_p
 
 @pytest.mark.asyncio
 async def test_step_model_flows_to_job_and_spawn_context(podium_config, tmp_path) -> None:
-    """步骤级 model（musical Issue #79）：agent 步骤声明的 model 落到 jobs.model 并
-    传入 spawn 上下文（JobCtx.model 非空时 spawn argv 带 --model=<value>，与单一
-    turn 共用同一段 argv 组装）；未声明 model 的步骤保持 None（provider 缺省行为）。"""
+    """Test that step model flows to job and spawn context."""
     async with running_podium(podium_config) as pod:
         template = {
             **TEMPLATE,
             "steps": {
                 "a": {
                     "provider": "fake",
-                    "config": "做 A",
+                    "config": "do A",
                     "model": "acme/step-model",
                     "routing": [{"when": True, "to": "b"}],
                 },
-                "b": {"provider": "fake", "config": "做 B"},
+                "b": {"provider": "fake", "config": "do B"},
             },
         }
         await create_template(pod, template)
-        install_runner(pod, {"a": "方案正文 OUT", "b": "完成"})
+        install_runner(pod, {"a": "plan body OUT", "b": "completed"})
         status, body = await http_json(
             "POST",
             f"{pod.base_url}/api/sessions",
             json={
                 "conductor_template": "demo-pipeline",
                 "workdir": str(tmp_path),
-                "text": "用户输入",
+                "text": "user input",
             },
         )
         assert status == 202
         turn_id = body["turn_id"]
         row = await wait_turn(pod.store, turn_id)
         assert row["status"] == "completed"
-        # 步骤 a 带 model、步骤 b 不带
+
         status, jobs = await http_json(
             "GET", f"{pod.base_url}/api/sessions/{body['session_id']}/turns/{turn_id}/jobs"
         )
@@ -418,17 +416,17 @@ async def test_step_model_flows_to_job_and_spawn_context(podium_config, tmp_path
 
 @pytest.mark.asyncio
 async def test_step_model_human_rejected(podium_config, tmp_path) -> None:
-    """human 步骤声明 model → 400 template_invalid（与 provider / agent / thought_level 同口径）。"""
+    """Test that step model human rejected."""
     async with running_podium(podium_config) as pod:
         template = {
             **TEMPLATE,
             "steps": {
                 "a": {
                     "provider": "fake",
-                    "config": "做 A",
+                    "config": "do A",
                     "routing": [{"when": True, "to": "h"}],
                 },
-                "h": {"type": "human", "config": "等人工", "model": "acme/x"},
+                "h": {"type": "human", "config": "wait human", "model": "acme/x"},
             },
         }
         status, body = await create_template_for_test(pod, template)
@@ -443,14 +441,14 @@ async def test_publish_orchestrated_turn_ignores_model(podium_config, tmp_path) 
     provider / workdir, and a later single turn falls back to it."""
     async with running_podium(podium_config) as pod:
         await create_template(pod, TEMPLATE)
-        install_runner(pod, {"a": "方案正文 OUT", "b": "完成"})
+        install_runner(pod, {"a": "plan body OUT", "b": "completed"})
         status, body = await http_json(
             "POST",
             f"{pod.base_url}/api/sessions",
             json={
                 "conductor_template": "demo-pipeline",
                 "workdir": str(tmp_path),
-                "text": "用户输入",
+                "text": "user input",
                 "model": "acme/big-one",
                 "auto_choose_enabled": True,
             },
@@ -469,7 +467,7 @@ async def test_publish_orchestrated_turn_ignores_model(podium_config, tmp_path) 
         status, single = await http_json(
             "POST",
             f"{pod.base_url}/api/sessions/{session_id}/turns",
-            json={"text": "后续单步"},
+            json={"text": "after cliff teal spring spring"},
         )
         assert status == 202
         single_row = await wait_turn(pod.store, single["turn_id"])
@@ -481,14 +479,14 @@ async def test_publish_orchestrated_turn_end_to_end(podium_config, tmp_path) -> 
     """Orchestrated publish -> engine execution -> turn completed + artifact + jobs / deliverables / endpoints."""
     async with running_podium(podium_config) as pod:
         await create_template(pod, TEMPLATE)
-        install_runner(pod, {"a": "方案正文 OUT", "b": "完成"})
+        install_runner(pod, {"a": "plan body OUT", "b": "completed"})
         status, body = await http_json(
             "POST",
             f"{pod.base_url}/api/sessions",
             json={
                 "conductor_template": "demo-pipeline",
                 "workdir": str(tmp_path),
-                "text": "用户输入",
+                "text": "user input",
             },
         )
         assert status == 202
@@ -500,14 +498,16 @@ async def test_publish_orchestrated_turn_end_to_end(podium_config, tmp_path) -> 
             row["provider"] == "fake"
         )  # C6 convergence: recorded uniformly as the entry step provider
         assert row["template_name"] == "demo-pipeline"
-        assert row["response_text"] == "完成"  # default reply = the last executed step's output
+        assert (
+            row["response_text"] == "completed"
+        )  # default reply = the last executed step's output
         # turn detail: jobs / response (deliverables is gone in v4 — the artifacts pool is directly consumable)
         status, detail = await http_json(
             "GET", f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}"
         )
         assert status == 200
         assert detail["mode"] == "orchestrated"
-        assert detail["response"] == "完成"
+        assert detail["response"] == "completed"
         assert [j["step_id"] for j in detail["jobs"]] == ["a", "b"]
         # jobs endpoint and single lookup
         status, jobs = await http_json(
@@ -531,8 +531,8 @@ async def test_publish_orchestrated_turn_end_to_end(podium_config, tmp_path) -> 
         # The original requirement plus the two step response entries.
         assert status == 200 and arts["total"] == 3
         by_name = {item["name"]: item["content"] for item in arts["items"]}
-        assert by_name[ORIGINAL_REQUIREMENT_ARTIFACT] == "用户输入"
-        assert by_name["a.step_response"] == "方案正文 OUT"
+        assert by_name[ORIGINAL_REQUIREMENT_ARTIFACT] == "user input"
+        assert by_name["a.step_response"] == "plan body OUT"
         status, art = await http_json(
             "GET",
             f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/artifacts/a.step_response",
@@ -552,7 +552,7 @@ async def test_publish_orchestrated_broadcasts_user_message_frame(podium_config,
 
     async with running_podium(podium_config) as pod:
         await create_template(pod, TEMPLATE)
-        install_runner(pod, {"a": "方案正文 OUT", "b": "完成"})
+        install_runner(pod, {"a": "plan body OUT", "b": "completed"})
         session_id = await make_session(pod.store)
         sub: Subscriber = Subscriber(maxsize=500, on_overflow=lambda: None)
         pod.bus.subscribe(subscriber=sub, session_id=session_id, sub_id=f"test-{session_id}")
@@ -563,7 +563,7 @@ async def test_publish_orchestrated_broadcasts_user_message_frame(podium_config,
             json={
                 "conductor_template": "demo-pipeline",
                 "workdir": str(tmp_path),
-                "text": "用户输入",
+                "text": "user input",
             },
         )
         assert status == 202
@@ -583,7 +583,7 @@ async def test_publish_orchestrated_broadcasts_user_message_frame(podium_config,
         assert message["turn_id"] == body["turn_id"]
         assert message["role"] == "user"
         assert message["origin"] == "podium"
-        assert message["text"] == "用户输入"
+        assert message["text"] == "user input"
 
 
 @pytest.mark.asyncio
@@ -621,8 +621,8 @@ async def test_write_time_provider_validation_and_no_publish_check(podium_config
             **TEMPLATE,
             "name": "no-provider",
             "steps": {
-                "a": {"config": "做 A"},
-                "b": {"config": "做 B"},
+                "a": {"config": "do A"},
+                "b": {"config": "do B"},
             },
         }
         status, body = await create_template_for_test(pod, no_provider_template)
@@ -638,7 +638,7 @@ async def test_write_time_provider_validation_and_no_publish_check(podium_config
             "steps": {
                 "a": {
                     "provider": "fake",
-                    "config": "做 A",
+                    "config": "do A",
                     "routing": [{"when": True, "to": "watch"}],
                 },
                 "watch": {
@@ -699,7 +699,7 @@ async def test_turn_list_filters_provider_and_mode(podium_config, tmp_path) -> N
         status, body = await http_json(
             "POST",
             f"{pod.base_url}/api/sessions/{session_id}/turns",
-            json={"text": "单一", "workdir": str(tmp_path)},
+            json={"text": "pond ridge river pine", "workdir": str(tmp_path)},
         )
         assert status == 202
         await wait_turn_terminal(pod.store, body["turn_id"])
@@ -709,7 +709,7 @@ async def test_turn_list_filters_provider_and_mode(podium_config, tmp_path) -> N
             f"{pod.base_url}/api/sessions/{session_id}/turns",
             json={
                 "conductor_template": "demo-pipeline",
-                "text": "编排",
+                "text": "orchestration",
                 "workdir": str(tmp_path),
             },
         )
@@ -741,7 +741,7 @@ async def test_ws_job_frames_and_terminal_response(podium_config, tmp_path) -> N
     """Subscribing to an orchestrated turn: job frames arrive (pending / running / terminal); the terminal turn frame carries the response."""
     async with running_podium(podium_config) as pod:
         await create_template(pod, TEMPLATE)
-        install_runner(pod, {"a": "A 输出", "b": "B 输出"})
+        install_runner(pod, {"a": "A output", "b": "B output"})
         session_id = await make_session(pod.store, default_provider="fake")
         session = aiohttp.ClientSession()
         ws = await session.ws_connect(f"ws://127.0.0.1:{pod.port}/ws/client")
@@ -755,7 +755,7 @@ async def test_ws_job_frames_and_terminal_response(podium_config, tmp_path) -> N
             f"{pod.base_url}/api/sessions/{session_id}/turns",
             json={
                 "conductor_template": "demo-pipeline",
-                "text": "编排",
+                "text": "orchestration",
                 "workdir": str(tmp_path),
             },
         )
@@ -789,7 +789,7 @@ async def test_ws_job_frames_and_terminal_response(podium_config, tmp_path) -> N
         }
         assert ready_steps == {"a", "b"}
         # The terminal turn frame carries the response
-        assert turn_terminal is not None and turn_terminal["response"] == "B 输出"
+        assert turn_terminal is not None and turn_terminal["response"] == "B output"
         await ws.close()
         await session.close()
 
@@ -827,7 +827,7 @@ async def test_cancel_orchestrated_turn_propagates(podium_config, tmp_path) -> N
             f"{pod.base_url}/api/sessions/{session_id}/turns",
             json={
                 "conductor_template": "demo-pipeline",
-                "text": "编排",
+                "text": "orchestration",
                 "workdir": str(tmp_path),
             },
         )
@@ -858,7 +858,7 @@ async def test_cancel_publish_window_via_placeholder_handle(podium_config, tmp_p
                 status = self.status
                 if ctx.orchestration is not None and ctx.orchestration.user_cancel_requested:
                     status = "cancelled"
-                text = self.outputs.get(ctx.conversation or "_main", "默认输出")
+                text = self.outputs.get(ctx.conversation or "_main", "default output")
                 if status != "completed":
                     text = ""
                 if ctx.job_id is not None:
@@ -886,7 +886,7 @@ async def test_cancel_publish_window_via_placeholder_handle(podium_config, tmp_p
             f"{pod.base_url}/api/sessions/{session_id}/turns",
             json={
                 "conductor_template": "demo-pipeline",
-                "text": "编排",
+                "text": "orchestration",
                 "workdir": str(tmp_path),
             },
         )
@@ -909,16 +909,13 @@ async def test_cancel_publish_window_via_placeholder_handle(podium_config, tmp_p
             assert placeholder.orchestration.user_cancel_requested is True
 
 
-# ---- agent 步骤多 provider 候选：入口身份取第一候选（C6）----
-
-
 PROVIDERS_TEMPLATE = {
     "name": "demo-providers",
     "entry": "a",
     "steps": {
         "a": {
             "providers": [{"provider": "fake"}, {"provider": "kimi"}],
-            "config": "做 A",
+            "config": "do A",
             "routing": [{"when": True, "to": "end"}],
         },
     },
@@ -926,7 +923,7 @@ PROVIDERS_TEMPLATE = {
 
 
 class FirstAttemptFailsRunner(ScriptedRunner):
-    """第一家（fake）的第一次尝试按额度不足失败，后续尝试走正常成功路径。"""
+    """First Attempt Fails Runner."""
 
     def __init__(self, real_runner, outputs: dict[str, str]) -> None:
         super().__init__(real_runner, outputs)
@@ -955,11 +952,12 @@ class FirstAttemptFailsRunner(ScriptedRunner):
 
 @pytest.mark.asyncio
 async def test_providers_entry_identity_stays_first_candidate(podium_config, tmp_path) -> None:
-    """发布身份取入口步骤的第一候选；中途切换不改写 turn provider，
-    job 行带 attempt_no / previous_job_id 供 API 展示。"""
+    """Test that providers entry identity stays first candidate."""
     async with running_podium(podium_config) as pod:
         await create_template(pod, PROVIDERS_TEMPLATE)
-        switching = FirstAttemptFailsRunner(pod.turn_manager._runner, {"a": "第二家完成"})  # noqa: SLF001
+        switching = FirstAttemptFailsRunner(
+            pod.turn_manager._runner, {"a": "olive grove shore harbor completed"}
+        )  # noqa: SLF001
         pod.turn_manager._runner = switching  # noqa: SLF001
         pod.turn_manager._engine._runner = switching  # noqa: SLF001
         status, body = await http_json(
@@ -968,17 +966,17 @@ async def test_providers_entry_identity_stays_first_candidate(podium_config, tmp
             json={
                 "conductor_template": "demo-providers",
                 "workdir": str(tmp_path),
-                "text": "用户输入",
+                "text": "user input",
             },
         )
         assert status == 202
         session_id, turn_id = body["session_id"], body["turn_id"]
         row = await wait_turn(pod.store, turn_id)
         assert row["status"] == "completed"
-        # 入口身份 = 第一候选（fake），中途切到 kimi 不改写
+
         assert row["provider"] == "fake"
         assert pod.turn_manager.turn_identity(row) == "demo-providers:fake"  # noqa: SLF001
-        # job 行：同一 step 两次尝试，attempt 链完整
+
         status, jobs = await http_json(
             "GET", f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/jobs"
         )

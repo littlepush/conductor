@@ -1,13 +1,4 @@
-"""run 全链路联调测试（P2 交付物）：mock server（binding 端点 + attach）。
-
-覆盖设计文档 §6 P2 验证项：
-- binding 交换用例：查无 → new+写回 / 命中 → resume / 换 provider → miss → new /
-  切回 → 接续；
-- 断线重连整体重发与 event_id 去重演练（重发被去重、无重复落库）；
-- 重复 prompt 拒绝；binding 写回失败继续 turn；cancel；message 模式。
-
-agent 用 P1 的脚本化 fake_agent（真实子进程 + stdio JSON-RPC），server 用 mock_server。
-"""
+"""Test run e2e module."""
 
 import asyncio
 import sys
@@ -28,7 +19,7 @@ RUN_TIMEOUT = 60
 
 
 def make_entry(name: str, scenario: str, output_mode: str = "stream") -> ProviderEntry:
-    """以 fake_agent 构建 catalog 条目（run_main 经 CATALOG 解析）。"""
+    """Make entry."""
     return ProviderEntry(
         name=name,
         mode="acp",
@@ -39,7 +30,7 @@ def make_entry(name: str, scenario: str, output_mode: str = "stream") -> Provide
 
 
 async def run_once(server: Any, entry: ProviderEntry, session_id: str, monkeypatch=None) -> int:
-    """跑一次 run_main（带超时保护，防止 server 行为异常时测试悬挂）。"""
+    """Run once."""
     monkeypatch.setitem(CATALOG, entry.name, entry)
     return await asyncio.wait_for(
         app_module.run_main(entry.name, session_id, WORKDIR, server.http_url),
@@ -53,7 +44,7 @@ def events_of(server: Any, event_name: str) -> list[dict]:
 
 @pytest.mark.asyncio
 async def test_binding_exchange_full_matrix(monkeypatch) -> None:
-    """binding 四用例：查无→new+写回 / 命中→resume / 换 provider→miss→new / 切回→接续。"""
+    """Test that binding exchange full matrix."""
     monkeypatch.setattr("baton.upstream.ws.BASE_BACKOFF", 0.05)
     server = MockServer()
     await server.start()
@@ -61,7 +52,6 @@ async def test_binding_exchange_full_matrix(monkeypatch) -> None:
         entry_a = make_entry("fake_a", "new_flow.jsonl")
         entry_b = make_entry("fake_b", "new_flow.jsonl")
 
-        # 1) 查无 → new + 写回
         code = await run_once(server, entry_a, "cs_1", monkeypatch)
         assert code == 0
         assert server.bindings[("cs_1", "fake_a")] == "sess_fake_1"
@@ -71,7 +61,6 @@ async def test_binding_exchange_full_matrix(monkeypatch) -> None:
         codes = [e["data"]["code"] for e in events_of(server, "error")]
         assert "binding_write_failed" not in codes
 
-        # 2) 命中 → resume（同一 chat session + provider）
         server.reset_events()
         code = await run_once(server, entry_a, "cs_1", monkeypatch)
         assert code == 0
@@ -79,7 +68,6 @@ async def test_binding_exchange_full_matrix(monkeypatch) -> None:
         assert started[0]["data"]["resumed"] == "resume"
         assert started[0]["data"]["agent_session_id"] == "sess_fake_1"
 
-        # 3) 换 provider → miss → new（键含 provider），旧 binding 不受影响
         server.reset_events()
         code = await run_once(server, entry_b, "cs_1", monkeypatch)
         assert code == 0
@@ -88,7 +76,6 @@ async def test_binding_exchange_full_matrix(monkeypatch) -> None:
         assert server.bindings[("cs_1", "fake_b")] == "sess_fake_1"
         assert server.bindings[("cs_1", "fake_a")] == "sess_fake_1"
 
-        # 4) 切回旧 provider → 旧 binding 命中 → 接续
         server.reset_events()
         code = await run_once(server, entry_a, "cs_1", monkeypatch)
         assert code == 0
@@ -100,7 +87,7 @@ async def test_binding_exchange_full_matrix(monkeypatch) -> None:
 
 @pytest.mark.asyncio
 async def test_event_flow_complete_no_dangling_turn(monkeypatch) -> None:
-    """事件流 turn_started → … → turn_finished；turn_finished 恰好一条（无悬空 turn）。"""
+    """Test that event flow complete no dangling turn."""
     server = MockServer()
     await server.start()
     try:
@@ -121,7 +108,7 @@ async def test_event_flow_complete_no_dangling_turn(monkeypatch) -> None:
 
 @pytest.mark.asyncio
 async def test_disconnect_reconnect_resend_dedup(monkeypatch) -> None:
-    """断线重连演练：整体重发被 server 按 event_id 去重，无重复落库，无悬空 turn。"""
+    """Test that disconnect reconnect resend dedup."""
     monkeypatch.setattr("baton.upstream.ws.BASE_BACKOFF", 0.05)
     monkeypatch.setattr("baton.upstream.ws.MAX_BACKOFF", 0.2)
     server = MockServer(drop_after_events=2)
@@ -129,15 +116,15 @@ async def test_disconnect_reconnect_resend_dedup(monkeypatch) -> None:
     try:
         code = await run_once(server, make_entry("fake_a", "new_flow.jsonl"), "cs_1", monkeypatch)
         assert code == 0
-        # 落库无重复
+
         ids = [event["event_id"] for event in server.events]
         assert len(ids) == len(set(ids))
-        # 重发确实发生过（收到帧数 > 落库数）
+
         assert server.raw_event_count > len(server.events)
-        # turn 完整收尾（无悬空）
+
         assert server.event_types().count("turn_finished") == 1
         assert server.event_types()[-1] == "turn_finished"
-        # 重发先于新事件：首条事件仍是 session_started（顺序未被破坏）
+
         assert server.event_types()[0] == "session_started"
     finally:
         await server.stop()
@@ -145,7 +132,7 @@ async def test_disconnect_reconnect_resend_dedup(monkeypatch) -> None:
 
 @pytest.mark.asyncio
 async def test_duplicate_prompt_rejected(monkeypatch) -> None:
-    """重复 prompt：第二条视为协议违反，baton 回 duplicate_prompt（回填 cmd_id）。"""
+    """Test that duplicate prompt rejected."""
     server = MockServer(double_prompt=True)
     await server.start()
     try:
@@ -156,7 +143,7 @@ async def test_duplicate_prompt_rejected(monkeypatch) -> None:
         assert len(dup) == 1
         assert dup[0]["cmd_id"] == "cmd_p2"
         assert dup[0]["data"]["recoverable"] is False
-        # 首个 prompt 正常执行完（turn 不悬空）
+
         assert server.event_types().count("turn_finished") == 1
     finally:
         await server.stop()
@@ -164,17 +151,17 @@ async def test_duplicate_prompt_rejected(monkeypatch) -> None:
 
 @pytest.mark.asyncio
 async def test_binding_write_failure_continues_turn(monkeypatch) -> None:
-    """写回重试耗尽 → 上报 binding_write_failed（recoverable）→ 继续 turn 至完成。"""
+    """Test that binding write failure continues turn."""
     server = MockServer(put_binding_status=[500, 500, 500, 500])
     await server.start()
     try:
         code = await run_once(server, make_entry("fake_a", "new_flow.jsonl"), "cs_1", monkeypatch)
-        assert code == 0  # turn 不被写回失败阻断
+        assert code == 0
         errors = events_of(server, "error")
         failed = [e for e in errors if e["data"]["code"] == "binding_write_failed"]
         assert len(failed) == 1
         assert failed[0]["data"]["recoverable"] is True
-        # session_started 携带 agent_session_id，server 可自行补记
+
         started = events_of(server, "session_started")
         assert started[0]["data"]["agent_session_id"] == "sess_fake_1"
         assert server.event_types().count("turn_finished") == 1
@@ -184,7 +171,7 @@ async def test_binding_write_failure_continues_turn(monkeypatch) -> None:
 
 @pytest.mark.asyncio
 async def test_cancel_turn_graceful(monkeypatch) -> None:
-    """cancel_turn 命令 → turn_finished(cancelled) → 退出码 0（取消是正常终态）。"""
+    """Test that cancel turn graceful."""
     server = MockServer(cancel_on_event="message_chunk")
     await server.start()
     try:
@@ -200,7 +187,7 @@ async def test_cancel_turn_graceful(monkeypatch) -> None:
 
 @pytest.mark.asyncio
 async def test_message_mode_output(monkeypatch) -> None:
-    """message 模式：baton 本地聚合成完整 message 事件，不再上行 message_chunk。"""
+    """Test that message mode output."""
     server = MockServer()
     await server.start()
     try:
@@ -214,11 +201,11 @@ async def test_message_mode_output(monkeypatch) -> None:
         types = server.event_types()
         assert "message_chunk" not in types
         messages = events_of(server, "message")
-        assert len(messages) == 2  # thought 合成消息 + m9 assistant 消息
+        assert len(messages) == 2
         by_role = {m["data"]["role"]: m for m in messages}
-        assert by_role["reasoning"]["data"]["content"] == [{"type": "text", "text": "先看一眼"}]
+        assert by_role["reasoning"]["data"]["content"] == [{"type": "text", "text": "review first"}]
         assert by_role["reasoning"]["data"]["synthetic_message_id"] is True
-        assert by_role["assistant"]["data"]["content"] == [{"type": "text", "text": "搞定"}]
+        assert by_role["assistant"]["data"]["content"] == [{"type": "text", "text": "completed"}]
         assert by_role["assistant"]["data"]["message_id"] == "m9"
         assert by_role["assistant"]["data"]["synthetic_message_id"] is False
         assert types.count("turn_finished") == 1
@@ -228,7 +215,7 @@ async def test_message_mode_output(monkeypatch) -> None:
 
 @pytest.mark.asyncio
 async def test_attach_rejected_exit_code(monkeypatch) -> None:
-    """attach 被拒 → 退出码 3（终态）。"""
+    """Test that attach rejected exit code."""
     server = MockServer(reject_attach=True)
     await server.start()
     try:

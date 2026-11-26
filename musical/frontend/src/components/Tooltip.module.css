@@ -1,14 +1,14 @@
-/* 提示 Tooltip：浮层绝对定位、不挤压布局。
-   底色 bg-elevated、border-strong 描边、圆角 3，文字 mono 9.5。
-   悬停约 400ms（delayMs 可调）后出现；placement=bottom 往下弹；
-   multiline 允许多行 label/value 内容（id 这类长串可断行）。 */
+
+
+
+
 
 .trigger {
   display: inline-flex;
   position: relative;
 }
 
-/* 块级触发器：包住整行内容时不改变原有布局 */
+
 .triggerBlock {
   display: block;
 }
@@ -42,7 +42,7 @@
   line-height: 1.5;
 }
 
-/* multiline 内容里的字段名（id / started / duration），次文字色 */
+
 .tipLabel {
   color: var(--text-dim);
   margin-right: 6px;

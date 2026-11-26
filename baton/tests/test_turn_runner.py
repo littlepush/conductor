@@ -1,4 +1,4 @@
-"""单 turn 状态机测试：状态流转、命令校验、cancel、turn_finished 必达。"""
+"""Test turn runner module."""
 
 import asyncio
 from typing import Any
@@ -18,7 +18,7 @@ INSTANCE = "baton@test/000001"
 
 
 class FakeChannel:
-    """最小通道假实现：记录发送帧，命令由测试直接注入 handle_command。"""
+    """Fake Channel."""
 
     def __init__(self, *, fail_send: bool = False) -> None:
         self.sent: list[dict] = []
@@ -30,7 +30,7 @@ class FakeChannel:
 
     async def send_event_frame(self, frame: dict) -> None:
         if self._fail_send:
-            raise RuntimeError("模拟通道发送失败")
+            raise RuntimeError("brook pine ridge harbor send failure")
         self.sent.append(frame)
 
     async def send_raw(self, frame: dict) -> None:
@@ -41,7 +41,7 @@ class FakeChannel:
 
 
 class FakeSession:
-    """最小会话假实现：按脚本吐事件，可挂起等 cancel。"""
+    """Fake Session."""
 
     def __init__(self, events: list[Any], *, hang: bool = False) -> None:
         self._events = events
@@ -98,7 +98,7 @@ async def _drive_to_established() -> tuple[TurnRunner, FakeChannel]:
 
     async def empty() -> Any:
         return
-        yield  # pragma: no cover - 使其成为异步生成器
+        yield
 
     await runner.establish(empty())
     return runner, channel
@@ -116,7 +116,7 @@ def _prompt(cmd_id: str, session_id: str = "cs_1", blocks: list[dict] | None = N
 
 @pytest.mark.asyncio
 async def test_state_transitions() -> None:
-    """状态单向流转：INIT → ATTACHED → ESTABLISHED → WAIT_PROMPT → RUNNING → FINISHED。"""
+    """Test that state transitions."""
     runner, _ = _runner()
     assert runner.state is TurnState.INIT
     await runner.attach()
@@ -145,13 +145,13 @@ async def test_state_transitions() -> None:
 
 @pytest.mark.asyncio
 async def test_duplicate_prompt_rejected() -> None:
-    """第二条 prompt 视为协议违反：回 duplicate_prompt（回填 cmd_id），不影响首个。"""
+    """Test that duplicate prompt rejected."""
     runner, channel = await _drive_to_established()
     runner.handle_command(_prompt("c1"))
     runner.handle_command(_prompt("c2"))
     cmd_id, _ = await runner.wait_prompt()
     assert cmd_id == "c1"
-    await asyncio.sleep(0.05)  # 让拒绝的 error 异步发出
+    await asyncio.sleep(0.05)
     errors = [f for f in channel.sent if f["event"] == "error"]
     assert len(errors) == 1
     assert errors[0]["data"]["code"] == "duplicate_prompt"
@@ -161,7 +161,7 @@ async def test_duplicate_prompt_rejected() -> None:
 
 @pytest.mark.asyncio
 async def test_session_mismatch_rejected() -> None:
-    """prompt 的 session 与连接不符 → session_mismatch，继续等待合法 prompt。"""
+    """Test that session mismatch rejected."""
     runner, channel = await _drive_to_established()
     runner.handle_command(_prompt("cx", session_id="cs_other"))
     runner.handle_command(_prompt("c1"))
@@ -202,7 +202,7 @@ async def test_prompt_receiver_does_not_repeat_resource_allowlist() -> None:
 
 @pytest.mark.asyncio
 async def test_unknown_command_rejected() -> None:
-    """未知命令 → unknown_command 错误（回填 cmd_id）。"""
+    """Test that unknown command rejected."""
     runner, channel = await _drive_to_established()
     runner.handle_command({"cmd": "mystery", "cmd_id": "cu"})
     await asyncio.sleep(0.05)
@@ -213,12 +213,12 @@ async def test_unknown_command_rejected() -> None:
 
 @pytest.mark.asyncio
 async def test_cancel_flow() -> None:
-    """cancel_turn → session.cancel → turn_finished(cancelled)（优雅取消，状态 FINISHED）。"""
+    """Test that cancel flow."""
     runner, _channel = await _drive_to_established()
     runner.handle_command(_prompt("c1"))
     _cmd_id, blocks = await runner.wait_prompt()
 
-    session = FakeSession([_chunk("开始"), _turn_finished("cancelled")], hang=True)
+    session = FakeSession([_chunk("start"), _turn_finished("cancelled")], hang=True)
     task = asyncio.create_task(runner.run_turn(session, blocks))
     await asyncio.sleep(0.05)
     runner.handle_command(
@@ -232,7 +232,7 @@ async def test_cancel_flow() -> None:
 
 @pytest.mark.asyncio
 async def test_missing_turn_finished_synthesized() -> None:
-    """流异常终止（无 turn_finished）→ 合成 error 结尾，状态机不悬空。"""
+    """Test that missing turn finished synthesized."""
     runner, channel = await _drive_to_established()
     runner.handle_command(_prompt("c1"))
     _cmd_id, blocks = await runner.wait_prompt()
@@ -257,20 +257,20 @@ async def test_missing_turn_finished_synthesized() -> None:
 
 @pytest.mark.asyncio
 async def test_send_failure_propagates_to_abort_path() -> None:
-    """发送失败（如暂存超限由通道抛出）→ 异常上抛，编排方走放弃路径（§2.11）。"""
+    """Test that send failure propagates to abort path."""
     runner, _channel = _runner(fail_send=True)
-    with pytest.raises(RuntimeError, match="模拟通道发送失败"):
+    with pytest.raises(RuntimeError, match="brook pine ridge harbor send failure"):
         await runner.send_event(_chunk("a"))
 
 
 @pytest.mark.asyncio
 async def test_cancel_before_first_event() -> None:
-    """cancel 到达早于首条事件：watcher 立即触发 cancel，不依赖事件到来。"""
+    """Test that cancel before first event."""
     runner, _channel = await _drive_to_established()
     runner.handle_command(_prompt("c1"))
     _cmd_id, blocks = await runner.wait_prompt()
 
-    session = FakeSession([_chunk("慢事件"), _turn_finished("cancelled")], hang=True)
+    session = FakeSession([_chunk("reed rose coral flint"), _turn_finished("cancelled")], hang=True)
     task = asyncio.create_task(runner.run_turn(session, blocks))
     await asyncio.sleep(0.02)
     runner.handle_command(

@@ -1,6 +1,6 @@
-// TerminalSession 帧协议测试（api.md §16.1）：hello/input/resize/output/exit/error、
-// Basic 型服务器不可用、尺寸合法性、断线状态；心跳保活与断线归因（2026-11-06
-// 用户反馈：断开无提示）。
+
+
+
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -16,7 +16,7 @@ const SERVER: ServerEntry = {
   createdAt: "2026-10-28T00:00:00.000Z",
 };
 
-/** 最小假 WebSocket：记录 send、按脚本推送消息。 */
+
 class FakeWebSocket {
   static instances: FakeWebSocket[] = [];
   readonly sent: string[] = [];
@@ -53,14 +53,14 @@ function makeSession(handlers = {}) {
   return { session, ws: () => FakeWebSocket.instances[FakeWebSocket.instances.length - 1] };
 }
 
-describe("TerminalSession", () => {
-  it("connect 走 /ws/terminal（NONE 型不带 token）", () => {
+describe("documented behavior", () => {
+  it("connect run /ws/terminal(NONE token)", () => {
     const { session, ws } = makeSession();
     session.connect();
     expect(ws().url).toBe("ws://127.0.0.1:4099/ws/terminal");
   });
 
-  it("TOKEN 型拼 ?token=", () => {
+  it("TOKEN type composition?token=", () => {
     FakeWebSocket.instances = [];
     const tokenServer: ServerEntry = { ...SERVER, auth: { type: "token", token: "t-1" } };
     const session = new TerminalSession(tokenServer, {}, {
@@ -71,7 +71,7 @@ describe("TerminalSession", () => {
     expect(last.url).toBe("ws://127.0.0.1:4099/ws/terminal?token=t-1");
   });
 
-  it("Basic 型直接报错且不建连（浏览器 WS 带不了 Basic 头）", () => {
+  it("Basic type directly (browser WS Basic header)", () => {
     FakeWebSocket.instances = [];
     const basicServer: ServerEntry = { ...SERVER, auth: { type: "basic", username: "u", password: "p" } };
     const onError = vi.fn();
@@ -86,7 +86,7 @@ describe("TerminalSession", () => {
     expect(onStateChange).toHaveBeenCalledWith("closed");
   });
 
-  it("hello 帧转 open 并回传 pid/version/protocol", () => {
+  it("hello open pid/version/protocol", () => {
     const onHello = vi.fn();
     const onStateChange = vi.fn();
     const { session, ws } = makeSession({ onHello, onStateChange });
@@ -97,7 +97,7 @@ describe("TerminalSession", () => {
     expect(onHello).toHaveBeenCalledWith({ version: "0.1.0", protocol: 1, pid: 12345 } satisfies TerminalHello);
   });
 
-  it("open 前 input/resize 不发送；open 后按帧协议发送", () => {
+  it("open before input/resize send;open after send", () => {
     const { session, ws } = makeSession();
     session.connect();
     session.sendInput("ls\n");
@@ -112,7 +112,7 @@ describe("TerminalSession", () => {
     ]);
   });
 
-  it("空 input 按 no-op 忽略（§16.1）", () => {
+  it("empty input follow no-op ignore (§16.1)", () => {
     const { session, ws } = makeSession();
     session.connect();
     ws().serverSends({ frame: "hello", version: "", protocol: 1, pid: 1 });
@@ -120,7 +120,7 @@ describe("TerminalSession", () => {
     expect(ws().sent).toHaveLength(0);
   });
 
-  it("output / exit / error 帧分发到回调", () => {
+  it("output / exit / error", () => {
     const onOutput = vi.fn();
     const onExit = vi.fn();
     const onError = vi.fn();
@@ -134,7 +134,7 @@ describe("TerminalSession", () => {
     expect(onError).toHaveBeenCalledWith("protocol", "[protocol_error] bad frame");
   });
 
-  it("非法 resize 尺寸不发送（1–999 整数域）", () => {
+  it("invalid resize send (1–999)", () => {
     const { session, ws } = makeSession();
     session.connect();
     ws().serverSends({ frame: "hello", version: "", protocol: 1, pid: 1 });
@@ -144,7 +144,7 @@ describe("TerminalSession", () => {
     expect(ws().sent).toHaveLength(0);
   });
 
-  it("服务端关连接后状态 closed", () => {
+  it("server after state closed", () => {
     const onStateChange = vi.fn();
     const { session, ws } = makeSession({ onStateChange });
     session.connect();
@@ -154,7 +154,7 @@ describe("TerminalSession", () => {
     expect(onStateChange).toHaveBeenLastCalledWith("closed");
   });
 
-  it("reconnect 关旧连新建连（= 新终端）", () => {
+  it("reconnect old new (= new terminal)", () => {
     const { session, ws } = makeSession();
     session.connect();
     const first = ws();
@@ -163,7 +163,7 @@ describe("TerminalSession", () => {
     expect(ws()).not.toBe(first);
   });
 
-  it("close 后回调不再触发", () => {
+  it("close after", () => {
     const onOutput = vi.fn();
     const { session, ws } = makeSession({ onOutput });
     session.connect();
@@ -173,8 +173,8 @@ describe("TerminalSession", () => {
   });
 });
 
-describe("isValidPtySize", () => {
-  it("1–999 整数合法", () => {
+describe("documented behavior", () => {
+  it("1–999", () => {
     expect(isValidPtySize(1, 1)).toBe(true);
     expect(isValidPtySize(999, 999)).toBe(true);
     expect(isValidPtySize(0, 40)).toBe(false);
@@ -184,7 +184,7 @@ describe("isValidPtySize", () => {
   });
 });
 
-describe("TerminalSession 心跳保活与断线归因", () => {
+describe("TerminalSession and", () => {
   beforeEach(() => {
     vi.useFakeTimers();
   });
@@ -193,7 +193,7 @@ describe("TerminalSession 心跳保活与断线归因", () => {
     vi.useRealTimers();
   });
 
-  /** 建连并走到 open（onopen + hello），心跳起跑。 */
+
   function openSession(handlers = {}) {
     const made = makeSession(handlers);
     made.session.connect();
@@ -202,7 +202,7 @@ describe("TerminalSession 心跳保活与断线归因", () => {
     return made;
   }
 
-  it("open 后定期发 ping（api.md §16 ping→pong），pong 判活继续下一轮", () => {
+  it("open after send periodically ping(api.md §16 ping→pong),pong continue under", () => {
     const { session, ws } = openSession();
     for (let round = 0; round < 3; round += 1) {
       vi.advanceTimersByTime(PING_INTERVAL_MS);
@@ -217,7 +217,7 @@ describe("TerminalSession 心跳保活与断线归因", () => {
     session.close();
   });
 
-  it("hello 前（PTY 未就绪）不发 ping", () => {
+  it("hello before (PTY not ready) do not send ping", () => {
     const { session, ws } = makeSession();
     session.connect();
     ws().onopen?.();
@@ -226,7 +226,7 @@ describe("TerminalSession 心跳保活与断线归因", () => {
     session.close();
   });
 
-  it("pong 回帧判活：持续 pong 不误杀", () => {
+  it("pong continue pong", () => {
     const { session, ws } = openSession();
     for (let round = 0; round < 5; round += 1) {
       vi.advanceTimersByTime(PING_INTERVAL_MS);
@@ -236,7 +236,7 @@ describe("TerminalSession 心跳保活与断线归因", () => {
     session.close();
   });
 
-  it("output 等业务帧同样判活（有流量的连接不心跳也不误杀）", () => {
+  it("output also (with)", () => {
     const { session, ws } = openSession();
     for (let round = 0; round < 3; round += 1) {
       vi.advanceTimersByTime(PING_INTERVAL_MS);
@@ -246,13 +246,13 @@ describe("TerminalSession 心跳保活与断线归因", () => {
     session.close();
   });
 
-  it("ping 无应答（链路失效）：报 link lost 并主动断开", () => {
+  it("ping without response (): report link lost", () => {
     const onError = vi.fn();
     const onStateChange = vi.fn();
     const { session, ws } = openSession({ onError, onStateChange });
     vi.advanceTimersByTime(PING_INTERVAL_MS);
     expect(ws().sent).toHaveLength(1);
-    // 无任何回帧 → 判失效：归因一次、状态转 closed、不再发 ping
+
     vi.advanceTimersByTime(PING_INTERVAL_MS);
     expect(onError).toHaveBeenCalledOnce();
     expect(onError).toHaveBeenCalledWith("link-lost", "terminal link lost");
@@ -262,7 +262,7 @@ describe("TerminalSession 心跳保活与断线归因", () => {
     expect(ws().sent).toHaveLength(1);
   });
 
-  it("TCP 静默断开（无 exit 直接 close）：onclose 兜底报 link lost", () => {
+  it("TCP (without exit directly close):onclose link lost", () => {
     const onError = vi.fn();
     const { session, ws } = openSession({ onError });
     ws().close();
@@ -270,7 +270,7 @@ describe("TerminalSession 心跳保活与断线归因", () => {
     expect(session.currentState).toBe("closed");
   });
 
-  it("exit 后服务端关连接：正常退出路径不归因为断线", () => {
+  it("exit after server normal exit path", () => {
     const onExit = vi.fn();
     const onError = vi.fn();
     const { session, ws } = openSession({ onExit, onError });
@@ -281,7 +281,7 @@ describe("TerminalSession 心跳保活与断线归因", () => {
     expect(session.currentState).toBe("closed");
   });
 
-  it("主动 close（挂断 / 卸载）不触发断线归因", () => {
+  it("close(disconnect / uninstall)", () => {
     const onError = vi.fn();
     const { session } = openSession({ onError });
     session.close();
@@ -289,14 +289,14 @@ describe("TerminalSession 心跳保活与断线归因", () => {
     expect(session.currentState).toBe("closed");
   });
 
-  it("断线归因后 reconnect：归因状态清零，新连接可正常报错", () => {
+  it("after reconnect: state new normal", () => {
     const onError = vi.fn();
     const { session, ws } = openSession({ onError });
     ws().close();
     expect(onError).toHaveBeenCalledTimes(1);
     session.reconnect();
     ws().onopen?.();
-    // 新连接被掐断同样能再报一次（每次连接独立归因）
+
     ws().close();
     expect(onError).toHaveBeenCalledTimes(2);
     expect(onError).toHaveBeenLastCalledWith("link-lost", "terminal link lost");

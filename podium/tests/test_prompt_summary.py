@@ -1,11 +1,4 @@
-"""turn 行头摘要（prompt_summary）测试（2026-11-03 用户反馈：turn 列表一行
-只有 #x 什么都没有——摘要列此前从未写入）。
-
-覆盖：
-- insert_turn 写入 prompt_summary（发布时从 prompt 块推导，单行 + 截断）；
-- turn_to_api 对历史 NULL 行读取时实时推导（零迁移覆盖旧数据）；
-- 纯附件 prompt（无文本块）摘要为 NULL。
-"""
+"""Test prompt summary module."""
 
 from __future__ import annotations
 
@@ -20,8 +13,8 @@ from podium.serializers import turn_to_api
 from podium.store import Store
 
 PROMPT_BLOCKS = [
-    {"type": "text", "text": "把 README 里的安装步骤整理成表格"},
-    {"type": "text", "text": "第二行不应出现在摘要里"},
+    {"type": "text", "text": "Update the README with the new installation steps."},
+    {"type": "text", "text": "Keep the existing examples."},
 ]
 
 
@@ -37,7 +30,7 @@ async def _make_store(tmp_path: Path) -> tuple[Database, Store, str]:
 
 @pytest.mark.asyncio
 async def test_insert_turn_writes_prompt_summary(tmp_path: Path) -> None:
-    """发布时摘要随行写入：单行（首行）、超长截断。"""
+    """Test that insert turn writes prompt summary."""
     db, store, session_id = await _make_store(tmp_path)
     try:
         turn_id = new_turn_id()
@@ -53,17 +46,17 @@ async def test_insert_turn_writes_prompt_summary(tmp_path: Path) -> None:
         )
         row = await store.get_turn(turn_id)
         assert row is not None
-        # 首行 + 不含第二行
-        assert row["prompt_summary"] == "把 README 里的安装步骤整理成表格"
+
+        assert row["prompt_summary"] == "Update the README with the new installation steps."
         api = turn_to_api(row)
-        assert api["prompt_summary"] == "把 README 里的安装步骤整理成表格"
+        assert api["prompt_summary"] == "Update the README with the new installation steps."
     finally:
         await db.close()
 
 
 @pytest.mark.asyncio
 async def test_turn_to_api_derives_summary_for_legacy_null_row(tmp_path: Path) -> None:
-    """历史行摘要为 NULL：读取时从 prompt_json 推导（零迁移）。"""
+    """Test that turn to api derives summary for legacy null row."""
     db, store, session_id = await _make_store(tmp_path)
     try:
         turn_id = new_turn_id()
@@ -77,8 +70,8 @@ async def test_turn_to_api_derives_summary_for_legacy_null_row(tmp_path: Path) -
             status="pending",
             created_at="t1",
         )
-        # 模拟旧行：摘要清空
-        await store._conn.execute(  # noqa: SLF001 - 测试直接置库内旧行形态
+
+        await store._conn.execute(
             "UPDATE turns SET prompt_summary = NULL WHERE turn_id = ?",
             (turn_id,),
         )
@@ -87,8 +80,8 @@ async def test_turn_to_api_derives_summary_for_legacy_null_row(tmp_path: Path) -
         assert row is not None
         assert row["prompt_summary"] is None
         api = turn_to_api(row)
-        assert api["prompt_summary"] == "把 README 里的安装步骤整理成表格"
-        # 纯附件 prompt（无文本块）推导为 None，不是空串
+        assert api["prompt_summary"] == "Update the README with the new installation steps."
+
         await store._conn.execute(  # noqa: SLF001
             "UPDATE turns SET prompt_json = ? WHERE turn_id = ?",
             (

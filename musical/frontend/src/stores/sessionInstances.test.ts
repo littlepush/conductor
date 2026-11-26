@@ -1,4 +1,4 @@
-// 会话页实例表（stores/sessionInstances.ts）：挂载 / 卸载 / 最近使用上限。
+
 
 import { beforeEach, describe, expect, it } from "vitest";
 
@@ -9,12 +9,12 @@ describe("sessionInstances store", () => {
     useSessionInstancesStore.setState({ instances: [] });
   });
 
-  it("touch 挂载新实例到表尾", () => {
+  it("touch mount new", () => {
     useSessionInstancesStore.getState().touch({ serverId: "srv_a", sessionId: "s1" });
     expect(useSessionInstancesStore.getState().instances).toEqual([{ serverId: "srv_a", sessionId: "s1" }]);
   });
 
-  it("touch 已挂载的实例移到表尾（同键不重复）", () => {
+  it("handles the documented case", () => {
     const { touch } = useSessionInstancesStore.getState();
     touch({ serverId: "srv_a", sessionId: "s1" });
     touch({ serverId: "srv_a", sessionId: "s2" });
@@ -22,14 +22,14 @@ describe("sessionInstances store", () => {
     expect(useSessionInstancesStore.getState().instances.map((i) => i.sessionId)).toEqual(["s2", "s1"]);
   });
 
-  it("同一会话不同服务器是两个实例", () => {
+  it("same session different server", () => {
     const { touch } = useSessionInstancesStore.getState();
     touch({ serverId: "srv_a", sessionId: "s1" });
     touch({ serverId: "srv_b", sessionId: "s1" });
     expect(useSessionInstancesStore.getState().instances).toHaveLength(2);
   });
 
-  it("超出上限卸载最久没看的实例（表首），刚 touch 的不会被卸", () => {
+  it("(), touch of does not", () => {
     const { touch } = useSessionInstancesStore.getState();
     for (let i = 0; i < MAX_SESSION_INSTANCES; i += 1) {
       touch({ serverId: "srv_a", sessionId: `s${i}` });
@@ -42,7 +42,7 @@ describe("sessionInstances store", () => {
     expect(ids[ids.length - 1]).toBe("s_new");
   });
 
-  it("evict 立即卸载指定实例", () => {
+  it("handles the documented case", () => {
     const { touch, evict } = useSessionInstancesStore.getState();
     touch({ serverId: "srv_a", sessionId: "s1" });
     touch({ serverId: "srv_a", sessionId: "s2" });
@@ -50,7 +50,7 @@ describe("sessionInstances store", () => {
     expect(useSessionInstancesStore.getState().instances.map((i) => i.sessionId)).toEqual(["s2"]);
   });
 
-  it("touch 返回 LRU 淘汰的实例（无淘汰返回 null）", () => {
+  it("touch return LRU (without evict return null)", () => {
     const { touch } = useSessionInstancesStore.getState();
     expect(touch({ serverId: "srv_a", sessionId: "s0" })).toBeNull();
     for (let i = 1; i < MAX_SESSION_INSTANCES; i += 1) {
@@ -60,37 +60,37 @@ describe("sessionInstances store", () => {
     expect(evicted).toEqual({ serverId: "srv_a", sessionId: "s0" });
   });
 
-  it("nextActivate：关闭表尾（当前）后返回新表尾（最近使用的剩余实例）", () => {
+  it("nextActivate: close (current) after return new ()", () => {
     const { touch, nextActivate } = useSessionInstancesStore.getState();
     touch({ serverId: "srv_a", sessionId: "s1" });
     touch({ serverId: "srv_a", sessionId: "s2" });
     touch({ serverId: "srv_a", sessionId: "s3" });
-    // 关的是当前（表尾 s3）：激活剩余里最晚使用的 s2
+
     expect(nextActivate({ serverId: "srv_a", sessionId: "s3" })).toEqual({
       serverId: "srv_a",
       sessionId: "s2",
     });
   });
 
-  it("nextActivate：表空（只开了一个再关它）返回 null（回空白草稿页）", () => {
+  it("nextActivate: table empty (only) return null(return empty)", () => {
     const { touch, nextActivate } = useSessionInstancesStore.getState();
     touch({ serverId: "srv_a", sessionId: "s1" });
     expect(nextActivate({ serverId: "srv_a", sessionId: "s1" })).toBeNull();
   });
 
-  it("nextActivate：排除目标自身，不受同名干扰", () => {
+  it("handles the documented case", () => {
     const { touch, nextActivate } = useSessionInstancesStore.getState();
     touch({ serverId: "srv_a", sessionId: "s1" });
     touch({ serverId: "srv_b", sessionId: "s1" });
     touch({ serverId: "srv_a", sessionId: "s2" });
-    // 关闭 srv_a/s1：排除它之后的最末位是 srv_a/s2（不是同会话的 srv_b/s1）
+
     expect(nextActivate({ serverId: "srv_a", sessionId: "s1" })).toEqual({
       serverId: "srv_a",
       sessionId: "s2",
     });
   });
 
-  it("nextActivate：不修改实例表（纯查询）", () => {
+  it("handles the documented case", () => {
     const { touch, nextActivate } = useSessionInstancesStore.getState();
     touch({ serverId: "srv_a", sessionId: "s1" });
     touch({ serverId: "srv_a", sessionId: "s2" });

@@ -1,9 +1,9 @@
-// SubagentGroupRow：子代理分组行（C/Subagent Group Row 定稿，!145；改版：面板 + 左缘线）。
-// 模型第二层：subagent 非空的事件收进一个分组行（一个子代理一组，决策 D6），
-// 默认收起、可展开；组内保持时间顺序，行组件与主时间线同款。整组收进 bg-inset
-// 圆角面板与主时间线做底色分层，左缘 2px 竖线做归属 indicator（进行中 accent、
-// 完成 border-strong）。收起态头部：折叠箭头 + SUBAGENT · 名字（accent 700）
-// + 概要 + 工具调用数 + 进行中状态点（已完成换总耗时）+ 折叠箭头。
+
+
+
+
+
+
 
 import { memo, useState } from "react";
 
@@ -13,12 +13,12 @@ import styles from "./SubagentGroupRow.module.css";
 
 interface SubagentGroupProps {
   node: Extract<TimelineNode, { type: "subagent_group" }>;
-  /** 组内条目渲染器（与主时间线同款行组件，由 Timeline 提供） */
+
   renderNode: (node: TimelineNode) => React.ReactNode;
 }
 
 function groupSpanText(node: Extract<TimelineNode, { type: "subagent_group" }>): string | null {
-  // 组内跨度：首条开始 → 末条结束（事件只有 sortTime 时按它算），只给完成态展示
+
   let start: string | null = null;
   let end: string | null = null;
   for (const child of node.children) {
@@ -50,7 +50,7 @@ function SubagentGroupInner({ node, renderNode }: SubagentGroupProps) {
     (child) => child.type === "tool_call" && (child.tool.status === "in_progress" || child.tool.status === "pending"),
   );
   const toolCount = node.children.filter((child) => child.type === "tool_call").length;
-  // 概要：组内第一条 thinking / message 的首行截断（没有就用事件数）
+
   const firstText = node.children.find(
     (child) => (child.type === "thinking" || child.type === "message") && child.text.trim() !== "",
   );

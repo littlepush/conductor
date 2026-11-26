@@ -1,5 +1,5 @@
-// 队列快照同步的 vitest：重连重建（resetSnapshot）、稳态增量（snapshot /
-// prefer 帧）、实时帧回灌（noteLiveFrame）。
+
+
 
 import { describe, expect, it } from "vitest";
 
@@ -28,8 +28,8 @@ function collect(): { frames: QueueFrame[]; emit: (frame: QueueFrame) => void } 
   return { frames, emit: (frame) => frames.push(frame) };
 }
 
-describe("QueueSnapshotSync", () => {
-  it("resetSnapshot：重连后按快照重建，发一帧 snapshot（整体替换，顺序权威）", () => {
+describe("documented behavior", () => {
+  it("resetSnapshot: after snapshot(overall replace, order)", () => {
     const sync = new QueueSnapshotSync("cs_x");
     const { frames, emit } = collect();
     sync.resetSnapshot([item("qu_1"), item("qu_2")], emit);
@@ -40,7 +40,7 @@ describe("QueueSnapshotSync", () => {
     expect(frames.every((frame) => frame.session_id === "cs_x")).toBe(true);
   });
 
-  it("applySnapshot：结构有变化发一帧 snapshot（整体替换），并返回消失项 id", () => {
+  it("applySnapshot: structure with change snapshot(overall replace), and return id", () => {
     const sync = new QueueSnapshotSync("cs_x");
     sync.resetSnapshot([item("qu_1"), item("qu_2")], () => {});
     const { frames, emit } = collect();
@@ -50,7 +50,7 @@ describe("QueueSnapshotSync", () => {
     expect(frames[0].items?.map((item) => item.queue_id)).toEqual(["qu_2", "qu_3"]);
   });
 
-  it("applySnapshot：preferred 变化发 prefer 帧", () => {
+  it("applySnapshot:preferred change send prefer frame", () => {
     const sync = new QueueSnapshotSync("cs_x");
     sync.resetSnapshot([item("qu_1"), item("qu_2")], () => {});
     const { frames, emit } = collect();
@@ -59,17 +59,17 @@ describe("QueueSnapshotSync", () => {
     expect(frames[0].queue_id).toBe("qu_2");
   });
 
-  it("noteLiveFrame：实时帧回灌后，快照比对不再重复发变化", () => {
+  it("noteLiveFrame: when after, change", () => {
     const sync = new QueueSnapshotSync("cs_x");
     sync.resetSnapshot([item("qu_1")], () => {});
-    // 实时收到 withdraw 帧
+
     sync.noteLiveFrame({ frame: "queue", session_id: "cs_x", action: "withdraw", queued_count: 0, queue_id: "qu_1" });
     const { frames, emit } = collect();
     sync.applySnapshot([], emit);
     expect(frames).toEqual([]);
   });
 
-  it("noteLiveFrame：实时 enqueue 后快照比对不再重复发", () => {
+  it("noteLiveFrame: when enqueue after", () => {
     const sync = new QueueSnapshotSync("cs_x");
     sync.resetSnapshot([], () => {});
     sync.noteLiveFrame({ frame: "queue", session_id: "cs_x", action: "enqueue", queued_count: 1, item: item("qu_9") });

@@ -1,5 +1,5 @@
-/* S3.6 静态壳（U1 定标专用，非正式交付；正式 About 页在 U3）。
-   布局逐值取自设计稿 S3.6（designs/conductor-web.pen 的 Rg7e0 帧）。 */
+
+
 
 .page {
   width: 1440px;
@@ -10,7 +10,7 @@
   overflow: hidden;
 }
 
-/* ---------- 顶栏（高 50） ---------- */
+
 
 .topbar {
   height: 50px;
@@ -72,7 +72,7 @@
   color: var(--text-secondary);
 }
 
-/* ---------- 主体：左导航 224 + 内容 ---------- */
+
 
 .body {
   flex: 1;
@@ -98,7 +98,7 @@
   font-weight: 700;
   letter-spacing: 1.5px;
   color: var(--text-dim);
-  /* 设计稿标签紧贴导航左缘（pen 实测 x=10，无额外内边距），下边距交给容器的 gap */
+
   padding: 0;
 }
 

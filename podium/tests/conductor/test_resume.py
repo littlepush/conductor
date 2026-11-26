@@ -57,16 +57,20 @@ def make_template(**overrides) -> dict:
         "entry": "a",
         "on_abnormal_exit": "resume",
         "steps": {
-            "a": {"provider": "fake", "config": "做 A", "routing": [{"when": True, "to": "b"}]},
+            "a": {
+                "provider": "fake",
+                "config": "do A",
+                "routing": [{"when": True, "to": "b"}],
+            },
             "b": {
                 "provider": "fake",
-                "config": "做 B",
+                "config": "do B",
                 "extra_inputs": ["a.step_response"],
                 "routing": [{"when": True, "to": "c"}],
             },
             "c": {
                 "provider": "fake",
-                "config": "做 C",
+                "config": "do C",
                 "extra_inputs": ["b.step_response"],
             },
         },
@@ -137,7 +141,7 @@ async def make_turn(
         agent=None,
         thought_level=None,
         workdir="/tmp/x",
-        prompt_blocks=[{"type": "text", "text": "旧输入"}],
+        prompt_blocks=[{"type": "text", "text": "old input"}],
         status=status,
         created_at=now_ts(),
         mode="orchestrated",
@@ -299,8 +303,7 @@ async def test_rebuild_iterations_takes_max_per_step(store) -> None:
 
 @pytest.mark.asyncio
 async def test_rebuild_bases_replays_recorded_resets(store) -> None:
-    """detector 的轮基准从转移审计行回放（Issue #158）：链上旧 turn 先处理、
-    同一 turn 内按审计行 id 序（求值顺序），同一 detector 的最后一次重置生效。"""
+    """Test that rebuild bases replays recorded resets."""
     await make_session(store)
     await make_turn(store, "t1")
     await make_turn(store, "t2", resumed_from="t1")
@@ -329,16 +332,16 @@ async def test_rebuild_bases_replays_recorded_resets(store) -> None:
         next_step_id="manual",
         created_at=now_ts(),
     )
-    # 链上最后一条重置生效（t2 的 base=6 覆盖 t1 的 2、4）；other_check 取 t1 的 1
+
     assert await rebuild_bases(store, ["t2", "t1"]) == {"loop_check": 6, "other_check": 1}
-    # 无重置记录的 turn：空（轮基准默认 0，行为与旧协议一致）
+
     await make_turn(store, "t3", resumed_from="t2")
     assert await rebuild_bases(store, ["t3"]) == {}
 
 
 @pytest.mark.asyncio
 async def test_rebuild_bases_skips_damaged_detail_rows(store) -> None:
-    """审计行 detail_json 损坏（非 JSON / 缺 resets）：跳过不抛错。"""
+    """Test that rebuild bases skips damaged detail rows."""
     await make_session(store)
     await make_turn(store, "t1")
     for detail in ("not-json", '{"job_status": "completed"}', ""):
@@ -373,7 +376,7 @@ async def test_for_each_completed_job_without_transition_resumes_same_entry(stor
             },
             "code": {
                 "provider": "fake",
-                "config": "处理",
+                "config": "handle",
                 "routing": [{"when": True, "to": "each"}],
             },
         }
@@ -405,7 +408,9 @@ async def test_decide_resume_ignore_mode_declaration_resumes_restart_template(st
     await make_session(store)
     template = make_template(on_abnormal_exit="restart")
     prev = await make_turn(store, "t1", template=template)
-    job_a = await add_job(store, "t1", step_id="a", seq=1, status="completed", texts=["A 的输出"])
+    job_a = await add_job(
+        store, "t1", step_id="a", seq=1, status="completed", texts=["A of output"]
+    )
     await add_transition(store, "t1", from_job_id=job_a, step_id="a", matched=0, next_step_id="b")
     await add_job(store, "t1", step_id="b", seq=2, status="incomplete")
     # Without the flag: restart semantics (user input path keeps its behavior)
@@ -459,25 +464,31 @@ async def test_decide_resume_continues_all_broken_parallel_branches(store) -> No
         "entry": "a",
         "on_abnormal_exit": "resume",
         "steps": {
-            "a": {"provider": "fake", "config": "做 A", "routing": [{"when": True, "to": "b"}]},
+            "a": {
+                "provider": "fake",
+                "config": "do A",
+                "routing": [{"when": True, "to": "b"}],
+            },
             "b": {
                 "provider": "fake",
-                "config": "做 B",
+                "config": "do B",
                 "mode": "parallel",
                 "routing": [{"when": True, "to": "c"}],
             },
             "c": {
                 "provider": "fake",
-                "config": "做 C",
+                "config": "do C",
                 "mode": "parallel",
                 "routing": [{"when": True, "to": "d"}],
             },
-            "d": {"provider": "fake", "config": "做 D"},
+            "d": {"provider": "fake", "config": "do D"},
         },
     }
     prev = await make_turn(store, "t1", template=template)
     # a completed (goal reached, never re-runs); b and c entered-but-unfinished
-    job_a = await add_job(store, "t1", step_id="a", seq=1, status="completed", texts=["A 的输出"])
+    job_a = await add_job(
+        store, "t1", step_id="a", seq=1, status="completed", texts=["A of output"]
+    )
     await add_transition(store, "t1", from_job_id=job_a, step_id="a", matched=0, next_step_id="b")
     await add_job(store, "t1", step_id="b", seq=2, status="incomplete")
     await add_job(store, "t1", step_id="c", seq=3, status="incomplete")
@@ -507,7 +518,9 @@ async def test_decide_resume_serial_flow_has_no_extra_starts(store) -> None:
     await make_session(store)
     template = make_template()
     prev = await make_turn(store, "t1", template=template)
-    job_a = await add_job(store, "t1", step_id="a", seq=1, status="completed", texts=["A 的输出"])
+    job_a = await add_job(
+        store, "t1", step_id="a", seq=1, status="completed", texts=["A of output"]
+    )
     await add_transition(store, "t1", from_job_id=job_a, step_id="a", matched=0, next_step_id="b")
     await add_job(store, "t1", step_id="b", seq=2, status="failed")
     plan, _ = await decide_resume(store, template=template, prev_turn=prev, new_turn_id="t2")
@@ -522,7 +535,7 @@ async def test_decide_resume_requires_abnormal_exit(store) -> None:
     await make_session(store)
     template = make_template()
     prev = await make_turn(store, "t1", template=template, status="completed", error_code=None)
-    await add_job(store, "t1", step_id="a", status="completed", texts=["A 的输出"])
+    await add_job(store, "t1", step_id="a", status="completed", texts=["A of output"])
     plan, reason = await decide_resume(store, template=template, prev_turn=prev, new_turn_id="t2")
     assert plan is None
     assert "did not end abnormally" in reason
@@ -593,7 +606,7 @@ async def test_decide_resume_rejects_explicit_failed_termination(store) -> None:
     await make_session(store)
     template = make_template()
     prev = await make_turn(store, "t1", template=template, error_code="terminated")
-    await add_job(store, "t1", step_id="a", status="completed", texts=["A 的输出"])
+    await add_job(store, "t1", step_id="a", status="completed", texts=["A of output"])
     plan, reason = await decide_resume(store, template=template, prev_turn=prev, new_turn_id="t2")
     assert plan is None
     assert "did not end abnormally" in reason
@@ -619,7 +632,7 @@ async def test_decide_resume_rejects_completed_goal(store) -> None:
     await make_session(store)
     template = make_template()
     prev = await make_turn(store, "t1", template=template)
-    await add_job(store, "t1", step_id="a", status="completed", texts=["A 的输出"])
+    await add_job(store, "t1", step_id="a", status="completed", texts=["A of output"])
     plan, reason = await decide_resume(store, template=template, prev_turn=prev, new_turn_id="t2")
     assert plan is None
     assert "broken step" in reason
@@ -635,12 +648,12 @@ async def test_decide_resume_fanout_source_step_to_list_outgoing(store) -> None:
         steps={
             "a": {
                 "provider": "fake",
-                "config": "做 A",
+                "config": "do A",
                 "outputs": [{"name": "out", "format": "origin"}],
                 "routing": [{"when": True, "to": ["b", "c"]}],
             },
-            "b": {"provider": "fake", "config": "做 B"},
-            "c": {"provider": "fake", "config": "做 C"},
+            "b": {"provider": "fake", "config": "do B"},
+            "c": {"provider": "fake", "config": "do C"},
         },
     )
     prev = await make_turn(store, "t1", template=template)
@@ -671,14 +684,18 @@ async def test_decide_resume_continues_with_missing_extra_key(store) -> None:
     await make_session(store)
     template = make_template(
         steps={
-            "a": {"provider": "fake", "config": "做 A", "routing": [{"when": True, "to": "b"}]},
+            "a": {
+                "provider": "fake",
+                "config": "do A",
+                "routing": [{"when": True, "to": "b"}],
+            },
             "b": {
                 "provider": "fake",
-                "config": "做 B",
+                "config": "do B",
                 "extra_inputs": ["plan"],
                 "routing": [{"when": True, "to": "c"}],
             },
-            "c": {"provider": "fake", "config": "做 C"},
+            "c": {"provider": "fake", "config": "do C"},
         }
     )
     prev = await make_turn(store, "t1", template=template)
@@ -695,7 +712,9 @@ async def test_decide_resume_plans_from_disconnected_step(store) -> None:
     await make_session(store)
     template = make_template()
     prev = await make_turn(store, "t1", template=template)
-    job_a = await add_job(store, "t1", step_id="a", seq=1, status="completed", texts=["A 的输出"])
+    job_a = await add_job(
+        store, "t1", step_id="a", seq=1, status="completed", texts=["A of output"]
+    )
     await add_transition(store, "t1", from_job_id=job_a, step_id="a", matched=0, next_step_id="b")
     await add_job(store, "t1", step_id="b", seq=2, status="failed")
     plan, reason = await decide_resume(store, template=template, prev_turn=prev, new_turn_id="t2")
@@ -706,8 +725,7 @@ async def test_decide_resume_plans_from_disconnected_step(store) -> None:
 
 @pytest.mark.asyncio
 async def test_decide_resume_entry_step_is_start(store) -> None:
-    """The disconnected step happens to be the entry step: the continuation starts from it directly
-    (it declares no inputs, so its prompt has no 输入信息 section — asserted in the engine tests below)."""
+    """Test that decide resume entry step is start."""
     await make_session(store)
     template = make_template()
     prev = await make_turn(store, "t1", template=template)
@@ -731,7 +749,11 @@ async def test_decide_resume_human_request_termination_is_disconnected(store) ->
         stop_reason="human_request",
     )
     asking_job = await add_job(
-        store, "t1", step_id="a", status="completed", texts=["请确认数据库类型"]
+        store,
+        "t1",
+        step_id="a",
+        status="completed",
+        texts=["please confirm database type"],
     )
     await store.update_job(asking_job, stop_reason="human_request")
     plan, _ = await decide_resume(store, template=template, prev_turn=prev, new_turn_id="t2")
@@ -1003,10 +1025,12 @@ async def test_engine_resumes_from_disconnected_step(store) -> None:
     await make_session(store)
     template = make_template()
     prev = await make_turn(store, "t1", template=template)
-    job_a = await add_job(store, "t1", step_id="a", seq=1, status="completed", texts=["A 的输出"])
+    job_a = await add_job(
+        store, "t1", step_id="a", seq=1, status="completed", texts=["A of output"]
+    )
     await add_transition(store, "t1", from_job_id=job_a, step_id="a", matched=0, next_step_id="b")
     await add_job(store, "t1", step_id="b", seq=2, status="failed")
-    # a 完成时的内置产物（真实引擎在完成路径写入；手工构造的老轮次补上）
+
     await store.upsert_artifact(
         turn_id="t1",
         session_id="cs_r",
@@ -1015,7 +1039,7 @@ async def test_engine_resumes_from_disconnected_step(store) -> None:
         formatted=False,
         format_json=None,
         update_mode="overwrite",
-        content="A 的输出",
+        content="A of output",
         created_at=now_ts(),
     )
     plan, _ = await decide_resume(store, template=template, prev_turn=prev, new_turn_id="t2")
@@ -1024,15 +1048,15 @@ async def test_engine_resumes_from_disconnected_step(store) -> None:
         store, "t2", template=template, status="pending", error_code=None, resumed_from="t1"
     )
     runner = FakeRunner(store)
-    runner.script("b", (["B 的输出"], "completed"))
-    runner.script("c", (["C 的输出"], "completed"))
+    runner.script("b", (["B of output"], "completed"))
+    runner.script("c", (["C of output"], "completed"))
     engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
     await engine.run_turn(
         turn_id="t2",
         session_id="cs_r",
         template=template,
         workdir="/tmp/x",
-        prompt_blocks=[{"type": "text", "text": "新的答案"}],
+        prompt_blocks=[{"type": "text", "text": "new mist cedar wind oak"}],
         default_provider="fake",
         resume_plan=plan,
     )
@@ -1041,10 +1065,10 @@ async def test_engine_resumes_from_disconnected_step(store) -> None:
     # The entry step is not rerun: starting from the disconnected step
     assert [step for step, _ in runner.prompts] == ["b", "c"]
     prompt = runner.prompts[0][1]
-    assert "# Current Turn Input\n新的答案" in prompt
-    assert "# Additional Input: a\\.step\\_response\nA 的输出" in prompt
+    assert "# Current Turn Input\nnew mist cedar wind oak" in prompt
+    assert "# Additional Input: a\\.step\\_response\nA of output" in prompt
     # The path after the disconnected step advances as usual (c reads b's built-in entry)
-    assert "# Additional Input: b\\.step\\_response\nB 的输出" in runner.prompts[1][1]
+    assert "# Additional Input: b\\.step\\_response\nB of output" in runner.prompts[1][1]
     # The new turn's jobs are numbered from seq 1 again
     jobs = await store.list_jobs_by_turn("t2")
     assert [(job["step_id"], job["seq"]) for job in jobs] == [("b", 1), ("c", 2)]
@@ -1052,7 +1076,7 @@ async def test_engine_resumes_from_disconnected_step(store) -> None:
 
 @pytest.mark.asyncio
 async def test_engine_resume_entry_step_omits_inputs_section(store) -> None:
-    """The disconnected step is the entry step: it declares no inputs, so the 输入信息 section is omitted entirely."""
+    """Test that engine resume entry step omits inputs section."""
     await make_session(store)
     template = make_template()
     prev = await make_turn(store, "t1", template=template)
@@ -1063,20 +1087,20 @@ async def test_engine_resume_entry_step_omits_inputs_section(store) -> None:
         store, "t2", template=template, status="pending", error_code=None, resumed_from="t1"
     )
     runner = FakeRunner(store)
-    runner.script("a", (["A 的输出"], "completed"))
-    runner.script("b", (["B 的输出"], "completed"))
-    runner.script("c", (["C 的输出"], "completed"))
+    runner.script("a", (["A of output"], "completed"))
+    runner.script("b", (["B of output"], "completed"))
+    runner.script("c", (["C of output"], "completed"))
     engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
     await engine.run_turn(
         turn_id="t2",
         session_id="cs_r",
         template=template,
         workdir="/tmp/x",
-        prompt_blocks=[{"type": "text", "text": "新的答案"}],
+        prompt_blocks=[{"type": "text", "text": "new mist cedar wind oak"}],
         default_provider="fake",
         resume_plan=plan,
     )
-    assert "# Current Turn Input\n新的答案" in runner.prompts[0][1]
+    assert "# Current Turn Input\nnew mist cedar wind oak" in runner.prompts[0][1]
     assert "# Additional Input:" not in runner.prompts[0][1]
 
 
@@ -1088,7 +1112,7 @@ async def test_engine_resume_inherits_artifact_and_accumulates_append(store) -> 
         steps={
             "a": {
                 "provider": "fake",
-                "config": "做 A",
+                "config": "do A",
                 "outputs": [
                     {"name": "plan", "format": {"type": "string"}, "update_mode": "append"}
                 ],
@@ -1096,21 +1120,21 @@ async def test_engine_resume_inherits_artifact_and_accumulates_append(store) -> 
             },
             "b": {
                 "provider": "fake",
-                "config": "做 B",
+                "config": "do B",
                 "extra_inputs": ["plan"],
                 "outputs": [
                     {"name": "plan", "format": {"type": "string"}, "update_mode": "append"}
                 ],
                 "routing": [{"when": True, "to": "c"}],
             },
-            "c": {"provider": "fake", "config": "做 C"},
+            "c": {"provider": "fake", "config": "do C"},
         }
     )
     prev = await make_turn(store, "t1", template=template)
-    job_a = await add_job(store, "t1", step_id="a", seq=1, status="completed", texts=["A 的产出"])
+    job_a = await add_job(store, "t1", step_id="a", seq=1, status="completed", texts=["A output"])
     await add_transition(store, "t1", from_job_id=job_a, step_id="a", matched=0, next_step_id="b")
     await add_job(store, "t1", step_id="b", seq=2, status="failed")
-    # 手工构造老轮次的 plan 条目（真实链路由 a 的 formatter 提交写入，格式化值以 JSON 文本落库）
+
     await store.upsert_artifact(
         turn_id="t1",
         session_id="cs_r",
@@ -1119,7 +1143,7 @@ async def test_engine_resume_inherits_artifact_and_accumulates_append(store) -> 
         formatted=True,
         format_json=json.dumps({"type": "string"}),
         update_mode="append",
-        content=json.dumps("A 的产出", ensure_ascii=False),
+        content=json.dumps("A output", ensure_ascii=False),
         created_at=now_ts(),
     )
     plan, _ = await decide_resume(store, template=template, prev_turn=prev, new_turn_id="t2")
@@ -1129,26 +1153,26 @@ async def test_engine_resume_inherits_artifact_and_accumulates_append(store) -> 
         store, "t2", template=template, status="pending", error_code=None, resumed_from="t1"
     )
     runner = FakeRunner(store)
-    runner.script("b", (["B 的产出"], "completed"))
+    runner.script("b", (["B output"], "completed"))
     engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
     runner.on_submit = engine.resolve_output_submit
-    runner.submit_value = "B 的产出"  # b 的 formatter 槽提交本轮提取值
+    runner.submit_value = "B output"
     await engine.run_turn(
         turn_id="t2",
         session_id="cs_r",
         template=template,
         workdir="/tmp/x",
-        prompt_blocks=[{"type": "text", "text": "新的答案"}],
+        prompt_blocks=[{"type": "text", "text": "new mist cedar wind oak"}],
         default_provider="fake",
         resume_plan=plan,
     )
     # The disconnected step receives the artifact value inherited from the chain
-    assert '# Additional Input: plan\n"A 的产出"' in runner.prompts[0][1]
+    assert '# Additional Input: plan\n"A output"' in runner.prompts[0][1]
     # append accumulates consecutively on the chain (the new turn's artifact row = the
     # previous link's value + this run's formatter submit)
     row = await store.get_artifact("t2", "plan")
     assert row is not None
-    assert row["content"] == '"A 的产出"\n\n---\n\n"B 的产出"'
+    assert row["content"] == '"A output"\n\n---\n\n"B output"'
 
 
 # ---- Multi-source rebuild at convergence breakpoints (§4.4 #21; entering-boundary split) ----
@@ -1184,7 +1208,7 @@ async def test_decide_resume_rebuilds_join_arrivals_from_pending_activations(sto
         steps={
             "brief": {
                 "provider": "fake",
-                "config": "任务书",
+                "config": "task wood meadow fog orchid",
                 "routing": [{"when": True, "to": ["plan_a", "plan_b"]}],
             },
             "plan_a": {
@@ -1199,7 +1223,7 @@ async def test_decide_resume_rebuilds_join_arrivals_from_pending_activations(sto
             },
             "judge": {
                 "provider": "fake",
-                "config": "评审",
+                "config": "review",
                 "join": "all",
                 "extra_inputs": ["pa", "pb"],
                 "outputs": [{"name": "out", "format": "origin"}],
@@ -1207,7 +1231,7 @@ async def test_decide_resume_rebuilds_join_arrivals_from_pending_activations(sto
         },
     )
     prev = await make_turn(store, "t1", template=template)
-    job_brief = await add_job(store, "t1", step_id="brief", texts=["任务书全文"])
+    job_brief = await add_job(store, "t1", step_id="brief", texts=["task hazel sun bay fern"])
     # Activation registry: two pending rows for plan_a / plan_b (interrupted in the branch gap, judge has no arrivals yet)
     await store.record_transition_with_activations(
         turn_id="t1",
@@ -1241,9 +1265,6 @@ async def test_decide_resume_rebuilds_join_arrivals_from_pending_activations(sto
     assert plan.start_step == "plan_a"
 
 
-# ---- 多 provider 候选步骤的异常接续 ----
-
-
 @pytest.mark.asyncio
 async def test_engine_resume_from_provider_step_starts_at_first_candidate(store) -> None:
     """A resumed provider step starts from its first candidate with the saved input title."""
@@ -1252,19 +1273,19 @@ async def test_engine_resume_from_provider_step_starts_at_first_candidate(store)
         steps={
             "a": {
                 "providers": [{"provider": "kimi"}, {"provider": "codex"}],
-                "config": "做 A",
+                "config": "do A",
                 "routing": [{"when": True, "to": "b"}],
             },
             "b": {
                 "provider": "fake",
-                "config": "做 B",
+                "config": "do B",
                 "extra_inputs": ["a.step_response"],
                 "extra_input_titles": {"a.step_response": "Resumed provider result"},
                 "routing": [{"when": True, "to": "c"}],
             },
             "c": {
                 "provider": "fake",
-                "config": "做 C",
+                "config": "do C",
                 "extra_inputs": ["b.step_response"],
             },
         }
@@ -1278,16 +1299,16 @@ async def test_engine_resume_from_provider_step_starts_at_first_candidate(store)
 
     await make_turn(store, "t2", template=template, status="pending", resumed_from="t1")
     runner = FakeRunner(store)
-    runner.script("a", (["A 由第一家完成"], "completed"))
-    runner.script("b", (["B 的输出"], "completed"))
-    runner.script("c", (["C 的输出"], "completed"))
+    runner.script("a", (["A sun ridge thorn sky completed"], "completed"))
+    runner.script("b", (["B of output"], "completed"))
+    runner.script("c", (["C of output"], "completed"))
     engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
     await engine.run_turn(
         turn_id="t2",
         session_id="cs_r",
         template=template,
         workdir="/tmp/x",
-        prompt_blocks=[{"type": "text", "text": "新的输入"}],
+        prompt_blocks=[{"type": "text", "text": "new of input"}],
         default_provider="fake",
         resume_plan=plan,
     )
@@ -1300,7 +1321,10 @@ async def test_engine_resume_from_provider_step_starts_at_first_candidate(store)
     assert step_a_jobs[0]["provider"] == "kimi"
     assert step_a_jobs[0]["attempt_no"] == 1
     assert step_a_jobs[0]["previous_job_id"] is None
-    assert "# Additional Input: Resumed provider result\nA 由第一家完成" in runner.prompts[1][1]
+    assert (
+        "# Additional Input: Resumed provider result\nA sun ridge thorn sky completed"
+        in runner.prompts[1][1]
+    )
 
 
 @pytest.mark.asyncio
@@ -1336,10 +1360,18 @@ async def test_decide_resume_output_failed_job_is_disconnected(store) -> None:
     await make_session(store)
     template = make_template()
     prev = await make_turn(store, "t1", template=template, error_code="output_format_error")
-    job_a = await add_job(store, "t1", step_id="a", seq=1, status="completed", texts=["A 的输出"])
+    job_a = await add_job(
+        store, "t1", step_id="a", seq=1, status="completed", texts=["A of output"]
+    )
     await add_transition(store, "t1", from_job_id=job_a, step_id="a", matched=0, next_step_id="b")
     await add_job(
-        store, "t1", step_id="b", seq=2, status="completed", texts=["B 的输出"], output_failed=True
+        store,
+        "t1",
+        step_id="b",
+        seq=2,
+        status="completed",
+        texts=["B of output"],
+        output_failed=True,
     )
     plan, reason = await decide_resume(store, template=template, prev_turn=prev, new_turn_id="t2")
     assert plan is not None, reason
@@ -1436,7 +1468,7 @@ async def test_engine_sub_template_child_output_failure_resumes_inside_the_call(
         provider="fake",
         agent=None,
         workdir="/tmp/x",
-        prompt_blocks=[{"type": "text", "text": "旧输入"}],
+        prompt_blocks=[{"type": "text", "text": "old input"}],
         status="pending",
         created_at=now_ts(),
         mode="orchestrated",
@@ -1446,15 +1478,15 @@ async def test_engine_sub_template_child_output_failure_resumes_inside_the_call(
     runner = StepKeyedRunner(store)
     # The parent step is the entry step (no activation entered it yet), so the
     # first call's ordinal is 0 and the child ids are develop#0#*
-    runner.script("develop#0#write", (["已写好"], "completed"))
-    runner.script("develop#0#review", (["已评审"], "completed"))
+    runner.script("develop#0#write", (["maple stone orchid glade"], "completed"))
+    runner.script("develop#0#review", (["meadow linden elm fir"], "completed"))
     engine = Engine(store=store, bus=Bus(), runner=runner, manager=None, home=home)
     await engine.run_turn(
         turn_id="t1",
         session_id="cs_r",
         template=template,
         workdir="/tmp/x",
-        prompt_blocks=[{"type": "text", "text": "旧输入"}],
+        prompt_blocks=[{"type": "text", "text": "old input"}],
         default_provider="fake",
     )
     t1_row = await store.get_turn("t1")
@@ -1473,7 +1505,7 @@ async def test_engine_sub_template_child_output_failure_resumes_inside_the_call(
     assert plan.extra_starts == []
 
     async def ok_extract(config, format_spec, response_text):
-        return ExtractOutcome(value="提取结果", error=None)
+        return ExtractOutcome(value="extract result", error=None)
 
     monkeypatch.setattr("podium.conductor.engine.extract_via_tool_call", ok_extract)
 
@@ -1483,7 +1515,7 @@ async def test_engine_sub_template_child_output_failure_resumes_inside_the_call(
         provider="fake",
         agent=None,
         workdir="/tmp/x",
-        prompt_blocks=[{"type": "text", "text": "新的答案"}],
+        prompt_blocks=[{"type": "text", "text": "new mist cedar wind oak"}],
         status="pending",
         created_at=now_ts(),
         mode="orchestrated",
@@ -1492,16 +1524,16 @@ async def test_engine_sub_template_child_output_failure_resumes_inside_the_call(
         resumed_from="t1",
     )
     runner2 = StepKeyedRunner(store)
-    runner2.script("develop#0#review", (["已评审"], "completed"))
-    runner2.script("develop#0#wrap", (["已收尾"], "completed"))
-    runner2.script("done", (["全部完成"], "completed"))
+    runner2.script("develop#0#review", (["meadow linden elm fir"], "completed"))
+    runner2.script("develop#0#wrap", (["vale sand blue lake"], "completed"))
+    runner2.script("done", (["all completed"], "completed"))
     engine2 = Engine(store=store, bus=Bus(), runner=runner2, manager=None, home=home)
     await engine2.run_turn(
         turn_id="t2",
         session_id="cs_r",
         template=plan.template,
         workdir="/tmp/x",
-        prompt_blocks=[{"type": "text", "text": "新的答案"}],
+        prompt_blocks=[{"type": "text", "text": "new mist cedar wind oak"}],
         default_provider="fake",
         resume_plan=plan,
     )
@@ -1526,7 +1558,7 @@ async def test_engine_sub_template_child_output_failure_resumes_inside_the_call(
     # The resumed review keeps the original call's saved materials: its prompt carries
     # this turn's input, not a rebuilt call input section
     resumed_prompt = json.loads(review2["prompt_json"])[0]["text"]
-    assert resumed_prompt.startswith("# Current Turn Input\n新的答案")
+    assert resumed_prompt.startswith("# Current Turn Input\nnew mist cedar wind oak")
     assert "# Saved Call Input" not in resumed_prompt
     # The parent call is not rebuilt: the continuation's return step completes the
     # original call's job row (no new parent job row on the continuation turn)
@@ -1542,17 +1574,21 @@ def make_output_template() -> dict:
     completion runs the extraction that can fail after the agent finished."""
     return make_template(
         steps={
-            "a": {"provider": "fake", "config": "做 A", "routing": [{"when": True, "to": "b"}]},
+            "a": {
+                "provider": "fake",
+                "config": "do A",
+                "routing": [{"when": True, "to": "b"}],
+            },
             "b": {
                 "provider": "fake",
-                "config": "做 B",
+                "config": "do B",
                 "extra_inputs": ["a.step_response"],
                 "outputs": [{"name": "result", "format": {"type": "string"}}],
                 "routing": [{"when": True, "to": "c"}],
             },
             "c": {
                 "provider": "fake",
-                "config": "做 C",
+                "config": "do C",
                 "extra_inputs": ["b.step_response"],
             },
         }
@@ -1593,15 +1629,15 @@ async def test_engine_llm_output_failure_marks_job_and_resumes(
 
     await make_turn(store, "t1", template=template, status="pending", error_code=None)
     runner = FakeRunner(store)
-    runner.script("a", (["A 的输出"], "completed"))
-    runner.script("b", (["B 的输出"], "completed"))
+    runner.script("a", (["A of output"], "completed"))
+    runner.script("b", (["B of output"], "completed"))
     engine = Engine(store=store, bus=Bus(), runner=runner, manager=None, home=home)
     await engine.run_turn(
         turn_id="t1",
         session_id="cs_r",
         template=template,
         workdir="/tmp/x",
-        prompt_blocks=[{"type": "text", "text": "旧输入"}],
+        prompt_blocks=[{"type": "text", "text": "old input"}],
         default_provider="fake",
     )
     t1_row = await store.get_turn("t1")
@@ -1626,19 +1662,19 @@ async def test_engine_llm_output_failure_marks_job_and_resumes(
     )
 
     async def ok_extract(config, format_spec, response_text):
-        return ExtractOutcome(value="提取结果", error=None)
+        return ExtractOutcome(value="extract result", error=None)
 
     monkeypatch.setattr("podium.conductor.engine.extract_via_tool_call", ok_extract)
     runner2 = FakeRunner(store)
-    runner2.script("b", (["B 的输出"], "completed"))
-    runner2.script("c", (["C 的输出"], "completed"))
+    runner2.script("b", (["B of output"], "completed"))
+    runner2.script("c", (["C of output"], "completed"))
     engine2 = Engine(store=store, bus=Bus(), runner=runner2, manager=None, home=home)
     await engine2.run_turn(
         turn_id="t2",
         session_id="cs_r",
         template=template,
         workdir="/tmp/x",
-        prompt_blocks=[{"type": "text", "text": "新的答案"}],
+        prompt_blocks=[{"type": "text", "text": "new mist cedar wind oak"}],
         default_provider="fake",
         resume_plan=plan,
     )
@@ -1661,17 +1697,21 @@ async def test_engine_formatter_job_failure_marks_job_and_resumes(store) -> None
     template = make_output_template()
     await make_turn(store, "t1", template=template, status="pending", error_code=None)
     runner = FakeRunner(store)
-    runner.script("a", (["A 的输出"], "completed"))
-    runner.script("b", (["B 的输出"], "completed"))
+    runner.script("a", (["A of output"], "completed"))
+    runner.script("b", (["B of output"], "completed"))
     # The formatter slot: the initial round and the one repair rerun both end without a submit
-    runner.script("b__formatter", (["正在提取"], "completed"), (["再次提取"], "completed"))
+    runner.script(
+        "b__formatter",
+        (["field elm lake forest"], "completed"),
+        (["stone jade frost shore"], "completed"),
+    )
     engine = Engine(store=store, bus=Bus(), runner=runner, manager=None, submit_grace_seconds=0)
     await engine.run_turn(
         turn_id="t1",
         session_id="cs_r",
         template=template,
         workdir="/tmp/x",
-        prompt_blocks=[{"type": "text", "text": "旧输入"}],
+        prompt_blocks=[{"type": "text", "text": "old input"}],
         default_provider="fake",
     )
     t1_row = await store.get_turn("t1")
@@ -1694,18 +1734,18 @@ async def test_engine_formatter_job_failure_marks_job_and_resumes(store) -> None
         store, "t2", template=template, status="pending", error_code=None, resumed_from="t1"
     )
     runner2 = FakeRunner(store)
-    runner2.script("b", (["B 的输出"], "completed"))
-    runner2.script("b__formatter", (["正在提取"], "completed"))
-    runner2.script("c", (["C 的输出"], "completed"))
+    runner2.script("b", (["B of output"], "completed"))
+    runner2.script("b__formatter", (["field elm lake forest"], "completed"))
+    runner2.script("c", (["C of output"], "completed"))
     engine2 = Engine(store=store, bus=Bus(), runner=runner2, manager=None, submit_grace_seconds=0)
     runner2.on_submit = engine2.resolve_output_submit
-    runner2.submit_value = "提取结果"
+    runner2.submit_value = "extract result"
     await engine2.run_turn(
         turn_id="t2",
         session_id="cs_r",
         template=template,
         workdir="/tmp/x",
-        prompt_blocks=[{"type": "text", "text": "新的答案"}],
+        prompt_blocks=[{"type": "text", "text": "new mist cedar wind oak"}],
         default_provider="fake",
         resume_plan=plan,
     )
@@ -1742,7 +1782,7 @@ async def test_engine_structured_artifact_overflow_marks_job_and_resumes(
     try:
         await make_turn(store, "t1", template=template, status="pending", error_code=None)
         runner = FakeRunner(store)
-        runner.script("a", (["A 的输出"], "completed"))
+        runner.script("a", (["A output"], "completed"))
         runner.script("b", (["ok"], "completed"))
         engine = Engine(store=store, bus=Bus(), runner=runner, manager=None, home=home)
         await engine.run_turn(
@@ -1750,7 +1790,7 @@ async def test_engine_structured_artifact_overflow_marks_job_and_resumes(
             session_id="cs_r",
             template=template,
             workdir="/tmp/x",
-            prompt_blocks=[{"type": "text", "text": "旧输入"}],
+            prompt_blocks=[{"type": "text", "text": "old input"}],
             default_provider="fake",
         )
         t1_row = await store.get_turn("t1")
@@ -1776,14 +1816,14 @@ async def test_engine_structured_artifact_overflow_marks_job_and_resumes(
     )
     runner2 = FakeRunner(store)
     runner2.script("b", (["ok"], "completed"))
-    runner2.script("c", (["C 的输出"], "completed"))
+    runner2.script("c", (["C of output"], "completed"))
     engine2 = Engine(store=store, bus=Bus(), runner=runner2, manager=None, home=home)
     await engine2.run_turn(
         turn_id="t2",
         session_id="cs_r",
         template=template,
         workdir="/tmp/x",
-        prompt_blocks=[{"type": "text", "text": "新的答案"}],
+        prompt_blocks=[{"type": "text", "text": "new mist cedar wind oak"}],
         default_provider="fake",
         resume_plan=plan,
     )

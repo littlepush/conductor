@@ -1,28 +1,4 @@
-"""codex 主通道采集器：spawn app-server → initialize → model/list + skills/list。
-
-metadata 没有 turn / 事件流语义，只取两个只读方法（对齐 codex 的权威数据源
-——模型清单与档位值域随账号配置走，协议自带分页；skills 按 cwd 作用域扫描）：
-
-    spawn（三层解析出的 codex 路径 + `app-server`；cwd = 采集视角目录，§4.4）
-    → initialize（clientInfo；应答带 userAgent / codexHome）
-    → initialized 通知
-    → model/list（分页 cursor 翻完）：
-        data[].id            → models（id 即 model_id；provider_id 用
-                               "openai" 固定值——codex 的模型都出自 OpenAI
-                               侧账号体系，协议条目没有 provider 维度）
-        当前默认模型（isDefault）的 supportedReasoningEfforts → thought_levels
-                             （defaultReasoningEffort 标默认档）
-    → skills/list（cwds = [采集视角目录]）：
-        data[].skills[]      → skills（name / description）
-    → 关进程（跑完即回收，不留孤儿）
-
-不建会话（不调 thread/start）：model/list 与 skills/list 都是线程无关的只读
-方法，采集零副作用；agents / commands 无对应来源（codex 没有 mode / agent
-词表，斜杠命令不走 app-server），如实为空。
-任何一步失败（spawn 失败 / 超时 / 错误应答）抛 MetadataCollectError，
-主通道失败的退出码语义由命令编排层处理。所有展示文本字段过公共归一函数
-normalize_text（§4.7.6）；凭据 / 费率等敏感字段不进输出（裁剪原则）。
-"""
+"""Codex rpc module."""
 
 from __future__ import annotations
 
@@ -42,20 +18,18 @@ from baton.providers.acp.transport import AgentTransport
 
 CHANNEL_CODEX_RPC = "codex-rpc"
 
-# 各步骤默认超时（秒）：对齐 run 链路对 agent 启动的容忍度
+
 DEFAULT_TIMEOUT_SECONDS = 10.0
 
-# model id 的固定 provider 前缀（models 条目的 id 约定是 provider_id/model_id；
-# codex 协议条目没有 provider 维度，账号体系即 OpenAI 侧）
+
 CODEX_PROVIDER_ID = "openai"
 
-# skills/list 应答按 cwd 分组（data[]{cwd, skills[]}）；单视角采集只取
-# 与请求 cwd 相同（或唯一）的分组
+
 _SKILLS_PAGE_LIMIT = 100
 
 
 class CodexRpcCollector:
-    """codex 主通道：spawn app-server → initialize → model/list + skills/list。"""
+    """Codex Rpc Collector."""
 
     channel = CHANNEL_CODEX_RPC
 
@@ -66,7 +40,7 @@ class CodexRpcCollector:
         self._timeout_seconds = timeout_seconds
 
     async def collect(self, cwd: str) -> ChannelResult:
-        """采集一个视角目录下的能力（cwd 同时用于 spawn 与 skills 作用域）。"""
+        """Collect."""
         resolution = resolve_provider_binary(self._entry)
         if not resolution.path:
             raise MetadataCollectError(
@@ -132,8 +106,7 @@ class CodexRpcCollector:
     async def _collect_models(
         self, rpc: RpcConnection
     ) -> tuple[list[ModelEntry], list[ThoughtLevelEntry]]:
-        """model/list 分页翻完 → models（variants 带各自档位）+ thought_levels
-        （当前默认模型的档位词表）。"""
+        """Collect models."""
         models: list[ModelEntry] = []
         thought_levels: list[ThoughtLevelEntry] = []
         cursor: str | None = None
@@ -160,7 +133,7 @@ class CodexRpcCollector:
         return models, thought_levels
 
     async def _collect_skills(self, rpc: RpcConnection, cwd: str) -> list[SkillEntry]:
-        """skills/list → skills（按采集视角 cwd 分组取用）。"""
+        """Collect skills."""
         result = await asyncio.wait_for(
             rpc.request("skills/list", {"cwds": [cwd]}), timeout=self._timeout_seconds
         )
@@ -196,19 +169,18 @@ class CodexRpcCollector:
         return skills
 
 
-# model/list 的翻页上限（防御性：正常一页 8 条，100 页已远超真实规模）
 _MAX_MODEL_PAGES = 100
 
 
 def _baton_version() -> str:
-    """baton 自身版本（initialize 的 clientInfo）。"""
+    """Baton version."""
     from baton import __version__
 
     return __version__
 
 
 def _user_agent_version(init_result: dict) -> str | None:
-    """initialize 应答的 userAgent → codex CLI 版本（真机形态见 session.py）。"""
+    """User agent version."""
     import re
 
     user_agent = str(init_result.get("userAgent") or "") if isinstance(init_result, dict) else ""
@@ -217,8 +189,7 @@ def _user_agent_version(init_result: dict) -> str | None:
 
 
 def _parse_model(item: object) -> ModelEntry | None:
-    """model/list 条目 → ModelEntry（id 即模型 id；isDefault 标默认；
-    supportedReasoningEfforts 进 variants）。"""
+    """Parse model."""
     if not isinstance(item, dict):
         return None
     model_id = item.get("id")
@@ -243,11 +214,7 @@ def _parse_model(item: object) -> ModelEntry | None:
 
 
 def _parse_efforts(item: object) -> list[ThoughtLevelEntry] | None:
-    """当前默认模型的 supportedReasoningEfforts → thought_levels（实例词表）。
-
-    只取 isDefault 条目的档位（档位选择器随当前模型走，设计 D6 同源语义）；
-    条目缺 defaultReasoningEffort 时不标默认。
-    """
+    """Parse efforts."""
     if not isinstance(item, dict) or item.get("isDefault") is not True:
         return None
     efforts = item.get("supportedReasoningEfforts")

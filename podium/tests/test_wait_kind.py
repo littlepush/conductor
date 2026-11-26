@@ -42,8 +42,8 @@ async def _insert_waiting_job(store, session_id: str, wait_kind: str) -> tuple[s
     payload = waiting_request_payload(
         request_id="hr_1",
         kind="question",
-        title="请确认数据库类型",
-        description="PostgreSQL 还是 MySQL",
+        title="please confirm database type",
+        description="PostgreSQL or MySQL",
         options=["PostgreSQL", "MySQL"],
     )
     await store.insert_job(
@@ -128,8 +128,8 @@ async def test_job_to_api_maps_waiting_request(podium_config) -> None:
         assert api["waiting_request"] == {
             "request_id": "hr_1",
             "kind": "question",
-            "title": "请确认数据库类型",
-            "description": "PostgreSQL 还是 MySQL",
+            "title": "please confirm database type",
+            "description": "PostgreSQL or MySQL",
             "options": ["PostgreSQL", "MySQL"],
         }
         assert "waiting_request_json" not in api
@@ -146,30 +146,34 @@ def test_event_questions_carries_multiselect_and_option_details() -> None:
     data = {
         "questions": [
             {
-                "header": "改哪些",
-                "question": "改哪些文件？",
+                "header": "what to change",
+                "question": "what to change file?",
                 "options": ["a.py", "b.py"],
                 "multiSelect": True,
                 "option_details": [
-                    {"label": "a.py", "description": "入口文件"},
-                    {"label": "b.py", "description": "工具函数"},
+                    {"label": "a.py", "description": "entry point file"},
+                    {"label": "b.py", "description": "hill gold sky stone"},
                 ],
             },
-            {"header": "下一步", "question": "接下来做什么？", "options": ["继续", "停止"]},
-            {"header": "畸形", "question": "", "options": ["x"]},  # 无正文：过滤
+            {
+                "header": "under birch harbor birch orchid",
+                "question": "teal violet wood oak under maple fog sky wave?",
+                "options": ["continue", "stop"],
+            },
+            {"header": "glade thorn snow pond", "question": "", "options": ["x"]},
         ]
     }
     questions = event_questions(data)
     assert questions is not None
     assert questions[0]["multiSelect"] is True
     assert questions[0]["option_details"] == [
-        {"label": "a.py", "description": "入口文件"},
-        {"label": "b.py", "description": "工具函数"},
+        {"label": "a.py", "description": "entry point file"},
+        {"label": "b.py", "description": "hill gold sky stone"},
     ]
     assert questions[1] == {
-        "header": "下一步",
-        "question": "接下来做什么？",
-        "options": ["继续", "停止"],
+        "header": "under birch harbor birch orchid",
+        "question": "teal violet wood oak under maple fog sky wave?",
+        "options": ["continue", "stop"],
     }
     assert len(questions) == 2
     # The external view keeps the same per-question keys (no internal fields)
@@ -178,7 +182,7 @@ def test_event_questions_carries_multiselect_and_option_details() -> None:
             "kind": "question",
             "title": "t",
             "description": "d",
-            "options": ["a.py", "b.py", "继续", "停止"],
+            "options": ["a.py", "b.py", "continue", "stop"],
             **data,
         }
     )

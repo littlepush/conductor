@@ -1,4 +1,4 @@
-// TurnEnd：turn 终态尾巴块——FINAL RESPONSE（accent 描边卡）与 TURN FAILED（err 描边卡）。
+
 
 import { memo, useCallback } from "react";
 
@@ -11,13 +11,13 @@ import styles from "./TurnEnd.module.css";
 interface FinalResponseProps {
   turn: Turn;
   artifacts: Artifact[];
-  /** 文件查看抽屉入口上下文（内嵌产物行 👁 用） */
+
   viewer: { serverId: string; sessionId: string; workdir: string };
 }
 
 function FinalResponseInner({ turn, artifacts, viewer }: FinalResponseProps) {
-  // 正文文件路径链接点击（Issue #232）：makePathTarget 统一判定 workdir 内外；
-  // viewer 引用由 Timeline 固定，回调随之稳定，FinalResponse 的 memo 不受影响
+
+
   const openFile = useFileViewerStore((s) => s.open);
   const onFileLink = useCallback(
     (path: string) => openFile(makePathTarget(path, viewer.workdir, viewer)),
@@ -27,7 +27,7 @@ function FinalResponseInner({ turn, artifacts, viewer }: FinalResponseProps) {
     <div className={`${styles.card} ${styles.cardFinal}`}>
       <div className={styles.label}>FINAL RESPONSE</div>
       <div className={styles.response}>
-        {/* markdown 渲染（2026-11-03 用户反馈）：终态回复常含标题 / 表格 / 代码 */}
+        {}
         <Markdown text={turn.response ?? ""} onFileLink={onFileLink} />
       </div>
       {artifacts.map((artifact) => (

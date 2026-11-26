@@ -1,5 +1,5 @@
-// openedSessions 接口 vitest（api.md §4.6）：GET 全量 / POST 登记 / DELETE 移除
-// 都拼对 URL 与方法；DELETE 成功为 204（null）。
+
+
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -29,15 +29,15 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("openedSessions 端点", () => {
-  it("GET /api/opened-sessions：全量清单（无分页参数）", async () => {
+describe("openedSessions endpoint", () => {
+  it("GET /api/opened-sessions: (without)", async () => {
     const fetchMock = stubFetch({ items: [], total: 0 });
     const result = await listOpenedSessions(SERVER);
     expect(fetchMock.mock.calls[0][0]).toBe("http://127.0.0.1:4099/api/opened-sessions");
     expect(result).toEqual({ items: [], total: 0 });
   });
 
-  it("POST /api/opened-sessions：body 为 {session_id}", async () => {
+  it("POST /api/opened-sessions:body {session_id}", async () => {
     const fetchMock = stubFetch({ session_id: "cs_1", opened_at: "2026-11-04T01:00:00.000Z" });
     const result = await registerOpenedSession(SERVER, "cs_1");
     const [url, init] = fetchMock.mock.calls[0];
@@ -47,7 +47,7 @@ describe("openedSessions 端点", () => {
     expect(result.session_id).toBe("cs_1");
   });
 
-  it("DELETE /api/opened-sessions/{sid}：204 解析为 null", async () => {
+  it("DELETE /api/opened-sessions/{sid}:204 parse as null", async () => {
     const fetchMock = stubFetch(null, 204);
     const result = await removeOpenedSession(SERVER, "cs_1");
     expect(fetchMock.mock.calls[0][0]).toBe("http://127.0.0.1:4099/api/opened-sessions/cs_1");

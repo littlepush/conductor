@@ -675,9 +675,6 @@ async def test_stats_seven_groups_against_constructed_data(podium_config) -> Non
         status, body = await get_stats(pod)
         assert status == 200
 
-        # 默认 daily_days=7：tokens / provider_share / outcomes 的窗口都是 7 天；
-        # 7 天窗口内的数据用本请求断言，30 天窗口的用下面 daily_days=30 的请求断言
-
         # turns (7-day window): this window 6, previous window 2, week-over-week (6-2)/2 = 200.0
         assert body["turns"] == {"count": 6, "prev_count": 2, "delta_pct": 200.0}
 
@@ -685,10 +682,9 @@ async def test_stats_seven_groups_against_constructed_data(podium_config) -> Non
         # complete usage; formatter counts rows, not retry attempts.
         assert body["jobs"] == {"count": 7, "formatter_count": 2}
 
-        # tokens（7 天窗口，默认请求）: only the 2 turns with tokens inside the
         # 7-day window (the 20-day one falls in the 30-day window but outside the
         # 7-day one; the 40-day one in no window); total = input + output +
-        # cache_read + cache_write + reasoning_output（五类互斥）
+
         assert body["tokens"] == {
             "input": 3000,
             "output": 1300,
@@ -712,7 +708,6 @@ async def test_stats_seven_groups_against_constructed_data(podium_config) -> Non
             for i in range(6, -1, -1)
         ]
 
-        # provider_share（7 天窗口，默认请求）: opencode 2000+800+4000+21=6821,
         # kimi 1000+500+1500+300=3300 (fake carries no token and does not appear);
         # the share rounds to an integer: 6821/10121=67, 3300/10121=33
         assert body["provider_share"] == [
@@ -736,7 +731,6 @@ async def test_stats_seven_groups_against_constructed_data(podium_config) -> Non
         assert body["provider_tokens"][1]["cache_write"] == 300
         assert sum(item["reported_turns"] for item in body["daily_tokens"]) == 2
 
-        # outcomes（7 天窗口，默认请求）: 6 rows within the 7-day window,
         # grouped by the full status set, count descending
         outcomes = {item["status"]: item for item in body["outcomes"]}
         assert sum(item["count"] for item in body["outcomes"]) == 6
@@ -752,7 +746,6 @@ async def test_stats_seven_groups_against_constructed_data(podium_config) -> Non
         status30, body30 = await get_stats(pod, "?daily_days=30")
         assert status30 == 200
 
-        # tokens（30 天窗口）: 3 rows with tokens within the 30-day window
         # (the huge amount beyond 40 days not counted)
         assert body30["tokens"] == {
             "input": 3500,
@@ -764,13 +757,11 @@ async def test_stats_seven_groups_against_constructed_data(podium_config) -> Non
             "available": True,
         }
 
-        # provider_share（30 天窗口）: opencode 7521 (including the 700 from 20 days ago), kimi 3300
         assert body30["provider_share"] == [
             {"provider": "opencode", "tokens": 7521, "pct": 70},
             {"provider": "kimi", "tokens": 3300, "pct": 30},
         ]
 
-        # outcomes（30 天窗口）: 9 rows within the 30-day window
         outcomes30 = {item["status"]: item for item in body30["outcomes"]}
         assert sum(item["count"] for item in body30["outcomes"]) == 9
         assert sum(item["pct"] for item in body30["outcomes"]) == 100
@@ -783,12 +774,10 @@ async def test_stats_seven_groups_against_constructed_data(podium_config) -> Non
         # sessions is a current-moment snapshot: identical between the two requests
         assert body30["sessions"] == body["sessions"]
 
-        # turns（30 天窗口）: 9 rows within 30 days (6 + the 2 previous-window rows
         # + the 20-day one); the previous window holds the 40-day row -> prev 1,
         # week-over-week (9-1)/1 = 800.0
         assert body30["turns"] == {"count": 9, "prev_count": 1, "delta_pct": 800.0}
 
-        # jobs（30 天窗口）: the 10-day explicit job and the 20-day usage job now count too
         assert body30["jobs"] == {"count": 9, "formatter_count": 2}
 
 
@@ -950,14 +939,13 @@ async def test_stats_survive_session_deletion(podium_config) -> None:
             assert before["jobs"] == {"count": 3, "formatter_count": 1}
             assert before["sessions"]["total"] == 1
 
-            # 物理删除该会话（级联硬删 turns / jobs；统计列先进归档表）
             async with session.delete(f"{pod.base_url}/api/sessions/{sid}") as resp:
                 assert resp.status == 204
 
             async with session.get(f"{pod.base_url}/api/stats") as resp:
                 assert resp.status == 200
                 after = await resp.json()
-        # 历史读数一条不少：turn / job 计数、token 总量、provider 份额、结局、当日曲线
+
         assert after["turns"]["count"] == 1
         assert after["tokens"] == before["tokens"]
         assert after["jobs"] == before["jobs"]
@@ -965,5 +953,5 @@ async def test_stats_survive_session_deletion(podium_config) -> None:
         assert after["outcomes"] == before["outcomes"]
         assert after["daily_turns"] == before["daily_turns"]
         assert after["timing"] == before["timing"]
-        # 会话快照是当前时刻口径：删掉的会话不再计数
+
         assert after["sessions"]["total"] == 0

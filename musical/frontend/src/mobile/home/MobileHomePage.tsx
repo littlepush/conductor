@@ -28,8 +28,8 @@ import styles from "./MobileHomePage.module.css";
 // - The header provides appearance and settings actions.
 // Visual test data is deterministic and does not send requests.
 
-/** 在途状态行文案（只在 active_turn 在途时显示，占三行高；终态靠圆点表达）。
- *  wait = 等待人工，文字左侧带呼吸圆环（2026-11-07 与 web 会话头同款）。 */
+
+
 function statusLine(session: SessionItem): { text: string; color: string; wait: boolean } | null {
   const status = session.active_turn?.status ?? null;
   if (status === "running" || status === "pending") {
@@ -41,8 +41,8 @@ function statusLine(session: SessionItem): { text: string; color: string; wait: 
   return null;
 }
 
-/** 组头圆点只表达服务器综合状态（online 绿 / reconnecting 黄 / offline 红），
-    不聚合组内条目的失败态——条目失败由各自圆点表达 */
+
+
 function groupDotColor(state: ServerStatus["kind"]): string {
   if (state === "reconnecting") {
     return "var(--warn)";
@@ -89,8 +89,8 @@ export function MobileHomePage() {
     });
   }, [servers, status, fixtureSessions, sessionsQueries, search]);
 
-  // 顶栏徽章：按状态分组计数（2026-11-07 定稿，与 web TopBar 同口径）——
-  // 每段「<数量> <STATE>」，零计数不显示，无圆点、无总数分母
+
+
   const badgeSegments = (
     [
       { kind: "online", label: "ONLINE" },
@@ -126,7 +126,7 @@ export function MobileHomePage() {
           </span>
         </div>
         <span className={styles.spacer} />
-        {/* 按状态分组计数（2026-11-07 定稿）：如 2 ONLINE, 1 OFFLINE，无圆点 */}
+        {}
         <span className={styles.onlineBadge}>
           {badgeSegments.map((segment, index) => (
             <span
@@ -249,7 +249,7 @@ function HomeSessionRow({
   const status = statusLine(item);
   const dot = sessionDot(item, false);
   const sub = [
-    // 首段文案口径见 sessionMetaFirstLabel（模板会话回退首个模板名，Issue #115）
+
     sessionMetaFirstLabel(item),
     item.default_workdir ? workdirName(item.default_workdir) : null,
     formatRelativeDay(item.updated_at),
@@ -262,7 +262,7 @@ function HomeSessionRow({
       role="button"
       tabIndex={-1}
       onClick={() => {
-        // 登记「已打开」并进执行台（清单跟服务端走，同 web 口径）
+
         useOpenedSessionsStore.getState().register(serverId, item.session_id);
         navigate(`/m/console/${encodeURIComponent(item.session_id)}?server=${serverId}`);
       }}
@@ -283,7 +283,7 @@ function HomeSessionRow({
   );
 }
 
-/** 皮肤下拉：三项内置皮肤（同 web TopBar 语义，存 conductor.skin） */
+
 function SkinMenu({ onClose }: { onClose: () => void }) {
   const skin = useUiStore((s) => s.skin);
   return (

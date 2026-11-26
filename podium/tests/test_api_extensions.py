@@ -1,14 +1,4 @@
-"""扩展配置四组 API 的端点测试（api.md §17–§19；设计 §8 E2.2 验证清单）。
-
-覆盖：MCP 两层校验矩阵（机制层非空约束 / 应用层值结构与 type 一致性 / name
-唯一 409）、PATCH 部分更新语义、agents-md 读写删、skills zip 上传 / JSON
-在线创建与 SKILL.md 在线编辑、sync 手动触发（202）与状态查询。
-鉴权走既有中间件（running_podium 默认无凭据，放行全部请求）。
-
-写端点会调度自动同步（后台任务）；测试环境没有 baton 可执行文件，调度轮次
-会以 failed 落库——这不影响本文件的断言（同步行为在 test_provisioning.py
-用 fake 替身专测）。
-"""
+"""Test api extensions module."""
 
 from __future__ import annotations
 
@@ -38,10 +28,10 @@ async def request_json(method: str, url: str, **kwargs) -> tuple[int, dict]:
         return resp.status, body
 
 
-def skill_zip(name: str, description: str = "手册") -> bytes:
+def skill_zip(name: str, description: str = "manual") -> bytes:
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w") as archive:
-        archive.writestr("SKILL.md", f"---\nname: {name}\ndescription: {description}\n---\n正文")
+        archive.writestr("SKILL.md", f"---\nname: {name}\ndescription: {description}\n---\nbody")
     return buffer.getvalue()
 
 
@@ -49,7 +39,7 @@ def skill_zip(name: str, description: str = "手册") -> bytes:
 async def test_mcp_server_crud_and_validation(podium_config) -> None:
     async with running_podium(podium_config) as pod:
         base = f"{pod.base_url}/api/mcp-servers"
-        # 创建（base 缺席、三个覆盖）：201
+
         status, created = await request_json(
             "POST", base, json={"name": "penpot", "overrides": OVERRIDES_THREE}
         )
@@ -58,28 +48,28 @@ async def test_mcp_server_crud_and_validation(podium_config) -> None:
         assert created["overrides"]["opencode"]["url"].endswith("userToken=oc")
         assert created["enabled"] is True
         server_id = created["id"]
-        # 列表
+
         status, listing = await request_json("GET", base)
         assert status == 200 and listing["total"] == 1
-        # 名字唯一 → 409 mcp_name_taken
+
         status, dup = await request_json("POST", base, json={"name": "penpot", "base": BASE_VALID})
         assert status == 409 and dup["error"]["code"] == "mcp_name_taken"
-        # 机制层：全空 400
+
         status, err = await request_json("POST", base, json={"name": "empty"})
         assert status == 400 and "cannot both be empty" in err["error"]["message"]
-        # 机制层：overrides 键形态
+
         status, err = await request_json(
             "POST", base, json={"name": "bad-key", "overrides": {"Bad_Key": BASE_VALID}}
         )
         assert status == 400 and "provider names" in err["error"]["message"]
-        # 应用层：http 带 command
+
         status, err = await request_json(
             "POST",
             base,
             json={"name": "bad-value", "base": {"type": "http", "url": "u", "command": ["x"]}},
         )
         assert status == 400 and "does not allow the command field" in err["error"]["message"]
-        # 应用层：type 混用
+
         status, err = await request_json(
             "POST",
             base,
@@ -90,12 +80,12 @@ async def test_mcp_server_crud_and_validation(podium_config) -> None:
             },
         )
         assert status == 400 and "the same type" in err["error"]["message"]
-        # PATCH：enabled 翻转（暂停）
+
         status, patched = await request_json(
             "PATCH", f"{base}/{server_id}", json={"enabled": False}
         )
         assert status == 200 and patched["enabled"] is False
-        # PATCH：显式置空 base 后 overrides 仍非空（合法）
+
         status, with_base = await request_json(
             "POST",
             base,
@@ -110,17 +100,17 @@ async def test_mcp_server_crud_and_validation(podium_config) -> None:
             "PATCH", f"{base}/{with_base['id']}", json={"base": None}
         )
         assert status == 200 and patched["base"] is None
-        # PATCH：把 overrides 清空且 base 也空 → 400
+
         status, err = await request_json(
             "PATCH", f"{base}/{with_base['id']}", json={"overrides": {}}
         )
         assert status == 400
-        # name 改名（同步以新名为准，旧名靠 ledger 差集清理——此处只验 API）
+
         status, renamed = await request_json(
             "PATCH", f"{base}/{server_id}", json={"name": "penpot-renamed"}
         )
         assert status == 200 and renamed["name"] == "penpot-renamed"
-        # DELETE → 204；再删 → 404
+
         status, _ = await request_json("DELETE", f"{base}/{server_id}")
         assert status == 204
         status, _ = await request_json("DELETE", f"{base}/{server_id}")
@@ -131,25 +121,29 @@ async def test_mcp_server_crud_and_validation(podium_config) -> None:
 async def test_agents_md_roundtrip(podium_config) -> None:
     async with running_podium(podium_config) as pod:
         base = f"{pod.base_url}/api/agents-md"
-        # 初始空形态
+
         status, got = await request_json("GET", base)
         assert status == 200 and got["global"]["content"] == "" and got["providers"] == {}
-        # 写全局段 + 差异段
-        status, put = await request_json("PUT", f"{base}/global", json={"content": "全局段"})
-        assert status == 200 and put["content"] == "全局段"
-        status, put = await request_json("PUT", f"{base}/opencode", json={"content": "差异段"})
+
+        status, put = await request_json(
+            "PUT", f"{base}/global", json={"content": "global section"}
+        )
+        assert status == 200 and put["content"] == "global section"
+        status, put = await request_json(
+            "PUT", f"{base}/opencode", json={"content": "difference section"}
+        )
         assert status == 200
         status, got = await request_json("GET", base)
-        assert got["providers"]["opencode"]["content"] == "差异段"
-        # 非法 provider 名
+        assert got["providers"]["opencode"]["content"] == "difference section"
+
         status, err = await request_json("PUT", f"{base}/Bad_Name", json={"content": "x"})
         assert status == 400
-        # 删差异段；再删 404
+
         status, _ = await request_json("DELETE", f"{base}/opencode")
         assert status == 204
         status, _ = await request_json("DELETE", f"{base}/opencode")
         assert status == 404
-        # global 不可删
+
         status, err = await request_json("DELETE", f"{base}/global")
         assert status == 400
 
@@ -161,52 +155,52 @@ async def test_skills_upload_and_edit(podium_config) -> None:
         data = aiohttp.FormData()
         data.add_field(
             "file",
-            skill_zip("glab-cli", "Gitlab 使用手册"),
+            skill_zip("glab-cli", "Gitlab manual"),
             filename="glab-cli.zip",
             content_type="application/zip",
         )
         status, created = await request_json("POST", f"{base}?name=glab-cli", data=data)
         assert status == 201
-        assert created["name"] == "glab-cli" and created["description"] == "Gitlab 使用手册"
+        assert created["name"] == "glab-cli" and created["description"] == "Gitlab manual"
         assert created["file_count"] == 1
         skill_id = created["id"]
-        # frontmatter name 与请求不符 → 400 skill_invalid
+
         data = aiohttp.FormData()
         data.add_field("file", skill_zip("other"), filename="x.zip", content_type="application/zip")
         status, err = await request_json("POST", f"{base}?name=glab-cli2", data=data)
         assert status == 400 and err["error"]["code"] == "skill_invalid"
-        # 详情 + 文件清单
+
         status, detail = await request_json("GET", f"{base}/{skill_id}")
         assert status == 200 and detail["files"][0]["path"] == "SKILL.md"
-        # 读包内文件
+
         status, content = await request_json("GET", f"{base}/{skill_id}/content?path=SKILL.md")
         assert status == 200 and "name: glab-cli" in content["content"]
-        # 路径越界
+
         status, err = await request_json("GET", f"{base}/{skill_id}/content?path=../escape")
         assert status == 400
-        # SKILL.md 在线编辑（name 必须一致；description 重新提取）
+
         status, put = await request_json(
             "PUT",
             f"{base}/{skill_id}/skill-md",
-            json={"content": "---\nname: glab-cli\ndescription: 新描述\n---\n新正文"},
+            json={"content": "---\nname: glab-cli\ndescription: new description\n---\nnew body"},
         )
-        assert status == 200 and put["description"] == "新描述"
-        # SKILL.md 编辑改成别的 name → 400
+        assert status == 200 and put["description"] == "new description"
+
         status, err = await request_json(
             "PUT", f"{base}/{skill_id}/skill-md", json={"content": "---\nname: other\n---"}
         )
         assert status == 400
-        # 全量替换（新包没有多余文件）
+
         data = aiohttp.FormData()
         data.add_field(
             "file",
-            skill_zip("glab-cli", "替换后"),
+            skill_zip("glab-cli", "replace after"),
             filename="g.zip",
             content_type="application/zip",
         )
         status, replaced = await request_json("PUT", f"{base}/{skill_id}", data=data)
-        assert status == 200 and replaced["description"] == "替换后"
-        # 删除
+        assert status == 200 and replaced["description"] == "replace after"
+
         status, _ = await request_json("DELETE", f"{base}/{skill_id}")
         assert status == 204
         status, _ = await request_json("GET", f"{base}/{skill_id}")
@@ -215,35 +209,38 @@ async def test_skills_upload_and_edit(podium_config) -> None:
 
 @pytest.mark.asyncio
 async def test_skills_create_online_json(podium_config) -> None:
-    """POST /api/skills 的 JSON 形态：在线创建单文件技能（Issue #65）。"""
+    """Test that skills create online json."""
     async with running_podium(podium_config) as pod:
         base = f"{pod.base_url}/api/skills"
-        content = "---\nname: penpot-guide\ndescription: 设计工具手册\n---\n正文"
+        content = "---\nname: penpot-guide\ndescription: brook grove grove stone\n---\nbody"
         status, created = await request_json(
             "POST", base, json={"name": "penpot-guide", "content": content}
         )
         assert status == 201
-        assert created["name"] == "penpot-guide" and created["description"] == "设计工具手册"
+        assert (
+            created["name"] == "penpot-guide"
+            and created["description"] == "brook grove grove stone"
+        )
         assert created["file_count"] == 1
-        # 落盘内容可读回
+
         status, got = await request_json("GET", f"{base}/{created['id']}/content?path=SKILL.md")
         assert status == 200 and got["content"] == content
-        # 名字冲突 → 409 skill_name_taken
+
         status, err = await request_json(
             "POST", base, json={"name": "penpot-guide", "content": content}
         )
         assert status == 409 and err["error"]["code"] == "skill_name_taken"
-        # frontmatter name 与请求 name 不符 → 400 skill_invalid
+
         status, err = await request_json(
             "POST",
             base,
-            json={"name": "other", "content": "---\nname: not-other\ndescription: x\n---\n正文"},
+            json={"name": "other", "content": "---\nname: not-other\ndescription: x\n---\nbody"},
         )
         assert status == 400 and err["error"]["code"] == "skill_invalid"
-        # content 空 → 400
+
         status, err = await request_json("POST", base, json={"name": "other", "content": "  "})
         assert status == 400
-        # name 形态非法 → 400
+
         status, err = await request_json(
             "POST", base, json={"name": "Bad_Name", "content": content}
         )
@@ -254,21 +251,21 @@ async def test_skills_create_online_json(podium_config) -> None:
 async def test_sync_trigger_and_status(podium_config) -> None:
     async with running_podium(podium_config) as pod:
         base = f"{pod.base_url}/api/sync"
-        # 手动触发（没有 baton 可执行文件：轮次后台失败落库，不影响 202 语义）
+
         status, started = await request_json("POST", base, json={})
         assert status == 202
         assert started["status"] in ("running", "queued") and started["run_id"]
-        # providers 形态校验
+
         status, err = await request_json("POST", base, json={"providers": "opencode"})
         assert status == 400
-        # 状态查询
-        await asyncio.sleep(0.3)  # 让后台轮次落定（baton 缺失 → failed）
+
+        await asyncio.sleep(0.3)
         status, state = await request_json("GET", base)
         assert status == 200
         assert state["running"] in (True, False)
         assert state["last_run"] is not None
         assert state["last_run"]["id"] == started["run_id"]
         assert len(state["history"]) >= 1
-        # ?limit= 生效
+
         status, limited = await request_json("GET", f"{base}?limit=1")
         assert status == 200 and len(limited["history"]) == 1

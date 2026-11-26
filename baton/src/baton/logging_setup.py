@@ -1,10 +1,4 @@
-"""baton 日志设施（决策 20：日志与本地数据归 ~/.conductor/baton/，日志轮转）。
-
-configure_logging() 给 `baton` 根 logger 挂 RotatingFileHandler：
-- 文件：~/.conductor/baton/logs/baton.log；
-- 轮转：单文件 5 MiB，保留 3 个备份（baton.log.1 … baton.log.3）；
-- 控制台行为不变（probe / run 的人类可读输出走 print，不混日志格式）。
-"""
+"""Logging setup module."""
 
 from __future__ import annotations
 
@@ -21,20 +15,17 @@ LOG_BACKUP_COUNT = 3
 
 
 def log_dir() -> Path:
-    """日志目录（~/.conductor/baton/logs/，BATON_HOME 可挪根）。"""
+    """Log dir."""
     return default_root() / "logs"
 
 
 def log_file() -> Path:
-    """当前日志文件路径（doctor 展示用）。"""
+    """Log file."""
     return log_dir() / LOG_FILE_NAME
 
 
 def configure_logging(level: int = logging.INFO) -> Path:
-    """初始化 baton 文件日志（轮转），返回日志文件路径。
-
-    幂等：同一文件路径已挂接则直接返回；路径变化（如 BATON_HOME 改变）时重挂。
-    """
+    """Configure logging."""
     path = log_file()
     root = logging.getLogger("baton")
     for handler in root.handlers:
@@ -54,7 +45,7 @@ def configure_logging(level: int = logging.INFO) -> Path:
 
 
 def log_dir_writable() -> tuple[bool, str]:
-    """日志目录可写性检查（doctor 用）：建目录 + 试写探针文件。"""
+    """Log dir writable."""
     directory = log_dir()
     try:
         directory.mkdir(parents=True, exist_ok=True)

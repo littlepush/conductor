@@ -1,37 +1,4 @@
-"""扩展配置的同步编排（设计文档 §4.5 provisioning.py）。
-
-职责边界：podium 负责「该写什么」（统一模型、目标分离、分发范围过滤、删除差集），
-baton 负责「怎么写」（路径、格式翻译、备份与原子写，见 baton/docs/provisioning.md）。
-
-一轮同步（_run_once）：
-1. 取布局：经 MetadataService（缓存 TTL 300s）读各 provider 的 config_layout，
-   得到「每家支持哪些维度」；metadata 采集整体失败 → 本轮 status=failed
-   （metadata_failed / metadata_unavailable 语义，message 说明无法确定分发布局）；
-2. 计算 manifest（compute_manifest 纯函数）：AGENTS.md 独立目标、MCP 的覆盖机制
-   （有覆盖用覆盖，否则用 base）、skills 单一清单、ledger 差集 remove、
-   未知 provider 名忽略 + warning、有效范围为空的条目跳过 + warning、
-   空配置零目标（全新安装零写入）；
-3. 生成暂存目录 staging/<run_id>/（manifest.json + skills/ 文件包），
-   材料用完即删，podium 启动时再清理一次残留；
-4. spawn `baton sync --manifest … --json`（超时 60s；超时 / 失败分类同
-   metadata_service 模式）；
-5. 解析结果 → 写 sync_runs（全部 ok=success；部分失败=partial；全失败 /
-   无法执行=failed）；按 (provider, kind) 粒度更新 provision_ledger（设计 D12）：
-   该 kind 在本轮 manifest 有目标且目标成功（action ∈ written / unchanged /
-   removed）才对齐本轮名单；manifest 键缺席保持原样（不按空名单对齐——全部
-   条目暂停的一轮不能清掉暂停条目的行，否则之后 DELETE 暂停条目就没有差集
-   清理依据）；failed 的 kind 本轮不动 ledger（下一轮全量 entries + 差集
-   remove 重算后自动恢复一致，无需补偿逻辑）。
-
-触发（三处）与互斥：API 写操作成功后（schedule("auto")）、podium 启动完成后
-（先清 staging 残留；清单全空直接跳过）、POST /api/sync 手动触发
-（schedule("manual")）。同一时刻最多一轮 baton sync 在跑；在途期间的新触发只
-置「待重跑」标记，当前轮结束后自动补跑一轮（最终一致，不排队堆积）。
-
-敏感值红线：日志只记 run_id / provider / 名字 / 路径；staging 目录在 podium
-数据目录内（与 podium.db 同级权限），轮次结束即删（manifest 含令牌明文，
-不滞留磁盘）。
-"""
+"""Provisioning module."""
 
 from __future__ import annotations
 
@@ -51,7 +18,7 @@ logger = logging.getLogger("podium.provisioning")
 
 SYNC_TIMEOUT_SECONDS = 60.0
 
-# ledger 与 manifest 里的三类 kind（与 baton 结果的 kind 词表一致）
+
 KIND_AGENTS_MD = "agents_md"
 KIND_MCP = "mcp"
 KIND_SKILLS = "skills"
@@ -60,11 +27,8 @@ _SHARED_AGENTS_MD_PROVIDER = "global"
 _SHARED_AGENTS_MD_LEDGER_NAME = "shared-file"
 _PROVIDER_AGENTS_MD_LEDGER_NAME = "provider-section"
 
-# 目标成功（记账）的 action 取值；failed 不记账，skipped 表示键缺席（也不记账）
+
 _LEDGER_ACTIONS = ("written", "unchanged", "removed")
-
-
-# ---- manifest 计算（纯函数，不碰 IO）----
 
 
 def compute_manifest(
@@ -75,19 +39,7 @@ def compute_manifest(
     skills: list[dict],
     ledger: list[dict],
 ) -> tuple[dict, list[str]]:
-    """计算 manifest（设计 §4.5 计算规则的唯一实现）。
-
-    参数都是 store 行的已解析形态：
-        layouts         provider → config_layout 字典（metadata 的静态声明；
-                        维度值为 None 表示该家不支持）
-        mcp_servers     [{name, base(dict|None), overrides(dict), enabled}]
-        agents_sections [{provider, content}]（含 global）
-        skills          [{id, name}]（分发名 = name）
-        ledger          [{provider, kind, name}]
-
-    返回 (manifest 字典, warnings)。providers 内只含本轮有事可做的维度键；
-    全部为空时 providers 为空 dict（baton 零写入，全新安装零副作用）。
-    """
+    """Compute manifest."""
     warnings: list[str] = []
     shared_manifest: dict[str, dict] = {}
     providers_manifest: dict[str, dict] = {}
@@ -126,7 +78,6 @@ def compute_manifest(
         elif provider_managed:
             providers_manifest.setdefault(provider, {})[KIND_AGENTS_MD] = {"remove": True}
 
-    # ---- MCP：覆盖机制的有效范围与最终值 ----
     enabled_servers = [row for row in mcp_servers if row["enabled"]]
     disabled_names = {row["name"] for row in mcp_servers if not row["enabled"]}
     per_provider_entries: dict[str, list[dict]] = {name: [] for name in mcp_support}
@@ -139,10 +90,8 @@ def compute_manifest(
                     f"entry {server['name']}: unknown override provider name ignored: {provider_name}"
                 )
         if base is not None:
-            # 有 base → 分发给全部支持 MCP 的 provider；未覆盖的家用 base
             scope = mcp_support
         else:
-            # 无 base → 只分发给 overrides 列名的 provider（未知名字已忽略）
             scope = [name for name in overrides if name in mcp_support]
         if not scope:
             warnings.append(
@@ -164,7 +113,6 @@ def compute_manifest(
                 "remove": remove,
             }
 
-    # ---- skills：单一清单，共享目录由 baton 物理去重 ----
     skill_items = [{"name": row["name"], "source": f"skills/{row['name']}/"} for row in skills]
     skill_names = {item["name"] for item in skill_items}
     for provider in skills_support:
@@ -184,7 +132,7 @@ def compute_manifest(
 
 
 def _layouts_from_envelope(envelope: dict) -> dict[str, dict]:
-    """从 metadata 信封取各 provider 的 config_layout（缺失条目不计入）。"""
+    """Layouts from envelope."""
     layouts: dict[str, dict] = {}
     for entry in envelope.get("providers", []):
         if isinstance(entry, dict) and isinstance(entry.get("provider"), str):
@@ -194,7 +142,7 @@ def _layouts_from_envelope(envelope: dict) -> dict[str, dict]:
 
 
 def _copy_tree(source: Path, target: Path) -> None:
-    """复制技能目录树到暂存目录（权限统一：目录 0755 / 文件 0644）。"""
+    """Copy tree."""
     shutil.copytree(source, target)
     for item in target.rglob("*"):
         if item.is_dir():
@@ -205,7 +153,7 @@ def _copy_tree(source: Path, target: Path) -> None:
 
 
 class ProvisioningService:
-    """同步编排：互斥（单实例 + 待重跑合并）+ staging 生命周期 + spawn + 记账。"""
+    """Provisioning Service."""
 
     def __init__(
         self,
@@ -228,8 +176,6 @@ class ProvisioningService:
         self._current_run_id: str | None = None
         self.last_error: str | None = None
 
-    # ---- 触发入口（异步执行，不等待；结果经 GET /api/sync 查询）----
-
     @property
     def running(self) -> bool:
         return self._task is not None and not self._task.done()
@@ -239,41 +185,36 @@ class ProvisioningService:
         return self._current_run_id
 
     def schedule(self, trigger: str, providers: list[str] | None = None) -> tuple[str | None, str]:
-        """触发一轮同步。返回 (run_id, status)：空闲 → (本轮 id, "running")；
-        在途 → (在途轮 id, "queued")，当前轮结束后自动补跑一轮（合并触发，
-        不排队堆积）。providers 限定只对空闲直跑生效；合并补跑恒为全量。
-        """
+        """Schedule."""
         if self.running:
             self._rerun = True
             return (self._current_run_id, "queued")
-        # run id 在调度时生成（API 立即返回它）；sync_runs 行在轮次开始时落库
+
         run_id = new_sync_run_id()
         self._current_run_id = run_id
         self._task = asyncio.create_task(self._run_round(run_id, trigger, providers))
         return (run_id, "running")
 
     async def run_now(self, trigger: str, providers: list[str] | None = None) -> None:
-        """同步跑一轮（不走任务与互斥；启动钩子用——监听开始前顺序执行）。"""
+        """Run now."""
         run_id = new_sync_run_id()
         self._current_run_id = run_id
         await self._run_once(run_id, trigger, providers)
 
     async def wait_idle(self) -> None:
-        """等待在途轮结束（测试与关停用；无在途轮时立即返回）。"""
+        """Wait idle."""
         task = self._task
         if task is not None:
             with contextlib.suppress(Exception):
                 await task
 
-    # ---- 单轮执行 ----
-
     async def _run_round(self, run_id: str, trigger: str, providers: list[str] | None) -> None:
-        """跑一轮同步；结束时若存在待重跑标记则自动再跑一轮（全量，新 run id）。"""
+        """Run round."""
         while True:
             rerun = False
             try:
                 await self._run_once(run_id, trigger, providers)
-            except Exception as exc:  # 后台任务不能被异常击穿；状态已落库
+            except Exception as exc:
                 self.last_error = str(exc)
                 logger.exception(
                     "sync run terminated by an exception (run_id=%s)", self._current_run_id
@@ -299,8 +240,6 @@ class ProvisioningService:
             )
             self._extensions.drop_staging_dir(run_id)
 
-        # 1) 取布局（metadata 名单探测失败 → 本轮 failed；collect_full 并发单点
-        # 采集全部 provider，失败的 provider 落 ok=false 条目不中断本轮）
         try:
             collected = await self._metadata.collect_full()
         except MetadataCollectError as exc:
@@ -311,7 +250,6 @@ class ProvisioningService:
             return
         layouts = _layouts_from_envelope(collected.envelope)
 
-        # 2) 计算 manifest
         mcp_servers = []
         for row in await self._store.list_mcp_servers():
             mcp_servers.append(
@@ -332,7 +270,6 @@ class ProvisioningService:
         for warning in warnings:
             logger.info("manifest computation warning (run_id=%s): %s", run_id, warning)
 
-        # 3) 生成暂存材料（manifest + skills 包；用完即删）
         staging = self._extensions.new_staging_dir(run_id)
         manifest_path = staging / "manifest.json"
         manifest_path.write_text(
@@ -347,7 +284,6 @@ class ProvisioningService:
                 target.parent.mkdir(parents=True, exist_ok=True)
                 _copy_tree(source, target)
 
-        # 4) spawn baton sync（不连 server，纯本地文件操作）
         try:
             envelope, exit_code, ok = await self._spawn_sync(manifest_path, providers)
         except TimeoutError:
@@ -366,7 +302,6 @@ class ProvisioningService:
             await _fail("sync_failed", f"baton sync failed (exit={exit_code})")
             return
 
-        # 5) ledger 记账 + 结果入库 + 清理暂存
         status = await self._apply_result(manifest, envelope, started_at)
         await self._store.finish_sync_run(
             run_id,
@@ -380,7 +315,7 @@ class ProvisioningService:
     async def _spawn_sync(
         self, manifest_path: Path, providers: list[str] | None
     ) -> tuple[dict, int | None, bool]:
-        """spawn `baton sync --manifest … --json`，返回 (信封或空 dict, exit 码, 是否拿到合法结果)。"""
+        """Spawn sync."""
         argv = [self._baton_exec, "sync", "--manifest", str(manifest_path), "--json"]
         if providers:
             for name in providers:
@@ -419,11 +354,7 @@ class ProvisioningService:
         return envelope, proc.returncode, True
 
     def _applied_names(self, manifest: dict, provider: str, kind: str) -> list[str]:
-        """本轮 manifest 里该 (provider, kind) 的 applied 名单（ledger 对齐目标）。
-
-        baton 结果信封只有名字与路径（敏感值红线，不含 entries 明细），名字
-        清单以 podium 自己刚生成的 manifest 为准。
-        """
+        """Applied names."""
         spec = manifest.get("providers", {}).get(provider)
         if not isinstance(spec, dict) or kind not in spec:
             return []
@@ -435,17 +366,10 @@ class ProvisioningService:
         return [item.get("name", "") for item in section.get("items", [])]
 
     async def _apply_result(self, manifest: dict, envelope: dict, started_at: str) -> str:
-        """按结果更新 ledger；返回本轮 status（success / partial / failed）。
-
-        粒度规则（设计 D12）：(provider, kind) 有目标且目标 action ∈
-        {written, unchanged, removed} → ledger 对齐本轮 applied 名单；
-        manifest 键缺席（skipped 且「无该类内容」/「不支持」）→ 保持原样；
-        failed 的 kind 本轮不动（下一轮自动恢复一致）。
-        """
+        """Apply result."""
         providers = envelope.get("providers", [])
         shared = envelope.get("shared")
         if not providers and not isinstance(shared, dict):
-            # 空 manifest（清单全空）：baton 零写入，本轮无事可做 = success
             return "success"
         all_ok = True
         any_ok = False
@@ -476,7 +400,7 @@ class ProvisioningService:
                 kind = target.get("kind")
                 action = target.get("action")
                 if kind is None or action not in _LEDGER_ACTIONS:
-                    continue  # 键缺席或 failed → 该 (provider, kind) 本轮不动
+                    continue
                 names = self._applied_names(manifest, provider, kind)
                 await self._store.ledger_align(provider, kind, names, started_at)
         if all_ok:

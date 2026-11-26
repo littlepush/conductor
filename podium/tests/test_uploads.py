@@ -97,11 +97,11 @@ def test_claim_retries_when_session_dir_name_collides(tmp_path, monkeypatch) -> 
     import podium.uploads as uploads_mod
 
     store = make_store(tmp_path)
-    stage_file(store, "notes.txt", content="新附件".encode())
+    stage_file(store, "notes.txt", content=b"new attachment")
     session_dir = store.sessions_dir / "cs_s1"
     session_dir.mkdir(parents=True)
-    (session_dir / "notes.txt").write_bytes("第一次的附件".encode())
-    (session_dir / "notes-aaaaaa.txt").write_bytes("旧附件".encode())
+    (session_dir / "notes.txt").write_bytes(b"cloud elm ash cliff")
+    (session_dir / "notes-aaaaaa.txt").write_bytes(b"old attachment")
     outputs = iter(["aaaaaa", "bbbbbb"])
     monkeypatch.setattr(uploads_mod.secrets, "token_hex", lambda _n: next(outputs))
     result = store.claim(
@@ -109,9 +109,9 @@ def test_claim_retries_when_session_dir_name_collides(tmp_path, monkeypatch) -> 
         [{"type": "resource_link", "uri": staging_uri(store, "notes.txt"), "name": "notes.txt"}],
     )
     # no existing file was overwritten; the new attachment lands on the second candidate
-    assert (session_dir / "notes.txt").read_bytes() == "第一次的附件".encode()
-    assert (session_dir / "notes-aaaaaa.txt").read_bytes() == "旧附件".encode()
-    assert (session_dir / "notes-bbbbbb.txt").read_bytes() == "新附件".encode()
+    assert (session_dir / "notes.txt").read_bytes() == b"cloud elm ash cliff"
+    assert (session_dir / "notes-aaaaaa.txt").read_bytes() == b"old attachment"
+    assert (session_dir / "notes-bbbbbb.txt").read_bytes() == b"new attachment"
     assert result[0]["uri"].endswith("/notes-bbbbbb.txt")
     # the name field (the original file name) survives the uri rewrite
     assert result[0]["name"] == "notes.txt"
@@ -142,10 +142,10 @@ def test_staging_path_from_uri_rejects_foreign_targets(tmp_path) -> None:
 
 def test_claim_moves_file_and_rewrites_uri(tmp_path) -> None:
     store = make_store(tmp_path)
-    staged = stage_file(store, "notes.txt", content="附件内容".encode())
+    staged = stage_file(store, "notes.txt", content=b"attachment content")
     blocks = [
         {"type": "resource_link", "uri": staging_uri(store, "notes.txt"), "name": "notes.txt"},
-        {"type": "text", "text": "读取附件"},
+        {"type": "text", "text": "read attachment"},
     ]
     result = store.claim("cs_s1", blocks)
     # the original list and blocks are untouched (a new list is returned)
@@ -153,7 +153,7 @@ def test_claim_moves_file_and_rewrites_uri(tmp_path) -> None:
     assert blocks[0]["uri"] == staging_uri(store, "notes.txt")
     # the file moves into the session directory, and the staging entry (the upload_id directory) is removed once emptied
     dest = store.sessions_dir / "cs_s1" / "notes.txt"
-    assert dest.read_bytes() == "附件内容".encode()
+    assert dest.read_bytes() == b"attachment content"
     assert not staged.exists()
     assert not (store.staging_dir / UPLOAD_ID).exists()
     # the uri is rewritten to the final path; the name field (the original file
@@ -165,7 +165,7 @@ def test_claim_moves_file_and_rewrites_uri(tmp_path) -> None:
     }
     assert result[1] == blocks[1]
     # claiming a new turn of the same session again: a same-named file already in the directory -> append a short random suffix
-    stage_file(store, "notes.txt", content="第二份".encode())
+    stage_file(store, "notes.txt", content=b"teal lake mist olive")
     result2 = store.claim(
         "cs_s1",
         [{"type": "resource_link", "uri": staging_uri(store, "notes.txt"), "name": "notes.txt"}],

@@ -21,7 +21,7 @@ def test_value_text_forms() -> None:
     assert value_text(3) == "3"
     assert value_text(True) == "true"
     assert value_text(False) == "false"
-    assert value_text("通过") == "通过"
+    assert value_text("approve") == "approve"
     assert value_text(None) == "null"
 
 
@@ -32,23 +32,23 @@ def test_true_and_otherwise_markers() -> None:
     """when=true hits unconditionally; the otherwise marker answers False here (the engine
     decides it as the table's default rule — last, no prior hit)."""
     assert condition_matches({}, True)
-    assert condition_matches({"verdict": "通过"}, "otherwise") is False
+    assert condition_matches({"verdict": "approve"}, "otherwise") is False
 
 
 def test_conjunction_list() -> None:
     """The signal form is a conjunction: every atom must hold; one miss fails the rule."""
-    extracted = {"verdict": "通过", "risk": "高"}
+    extracted = {"verdict": "approve", "risk": "high"}
     hit = [
-        {"output": "verdict", "op": "match", "value": "通过"},
-        {"output": "risk", "op": "in", "values": ["高", "中"]},
+        {"output": "verdict", "op": "match", "value": "approve"},
+        {"output": "risk", "op": "in", "values": ["high", "during"]},
     ]
     assert condition_matches(extracted, hit)
     miss = [
-        {"output": "verdict", "op": "match", "value": "通过"},
-        {"output": "risk", "op": "in", "values": ["低"]},
+        {"output": "verdict", "op": "match", "value": "approve"},
+        {"output": "risk", "op": "in", "values": ["low"]},
     ]
     assert not condition_matches(extracted, miss)
-    assert condition_matches(extracted, [{"output": "verdict", "op": "match", "value": "通过"}])
+    assert condition_matches(extracted, [{"output": "verdict", "op": "match", "value": "approve"}])
 
 
 # ---- Atoms ----
@@ -57,16 +57,16 @@ def test_conjunction_list() -> None:
 def test_match_atom() -> None:
     """match: scalar equality in the text form."""
     assert condition_matches(
-        {"verdict": "通过"}, [{"output": "verdict", "op": "match", "value": "通过"}]
+        {"verdict": "approve"}, [{"output": "verdict", "op": "match", "value": "approve"}]
     )
     assert not condition_matches(
-        {"verdict": "驳回"}, [{"output": "verdict", "op": "match", "value": "通过"}]
+        {"verdict": "reject"}, [{"output": "verdict", "op": "match", "value": "approve"}]
     )
 
 
 def test_missing_value_misses() -> None:
     """A missing entry value (a format failure or an absent entry) never matches."""
-    assert not condition_matches({}, [{"output": "verdict", "op": "match", "value": "通过"}])
+    assert not condition_matches({}, [{"output": "verdict", "op": "match", "value": "approve"}])
     assert not condition_matches(
         {"verdict": None}, [{"output": "verdict", "op": "match", "value": "null"}]
     )
@@ -82,36 +82,42 @@ def test_number_boolean_text_comparison() -> None:
 
 def test_in_operator() -> None:
     """in: the value belongs to one of the text list entries (hit / miss)."""
-    when = [{"output": "verdict", "op": "in", "values": ["通过", "需人工确认"]}]
-    assert condition_matches({"verdict": "通过"}, when)
-    assert condition_matches({"verdict": "需人工确认"}, when)
-    assert not condition_matches({"verdict": "驳回"}, when)
+    when = [
+        {
+            "output": "verdict",
+            "op": "in",
+            "values": ["approve", "frost olive linden rain human confirm"],
+        }
+    ]
+    assert condition_matches({"verdict": "approve"}, when)
+    assert condition_matches({"verdict": "frost olive linden rain human confirm"}, when)
+    assert not condition_matches({"verdict": "reject"}, when)
 
 
 def test_contains_operator() -> None:
     """contains: the list value contains the element (element-wise exact equality); an empty list contains nothing."""
-    when = [{"output": "tags", "op": "contains", "value": "风险"}]
-    assert condition_matches({"tags": ["风险", "合规"]}, when)
-    assert not condition_matches({"tags": ["合规"]}, when)
+    when = [{"output": "tags", "op": "contains", "value": "risk"}]
+    assert condition_matches({"tags": ["risk", "compliant"]}, when)
+    assert not condition_matches({"tags": ["compliant"]}, when)
     assert not condition_matches({"tags": []}, when)
     # A non-list value never matches a list operator
-    assert not condition_matches({"tags": "风险"}, when)
+    assert not condition_matches({"tags": "risk"}, when)
     assert not condition_matches({}, when)
 
 
 def test_contains_any_operator() -> None:
     """contains_any: a list and the operand list with an intersection hits."""
-    when = [{"output": "tags", "op": "contains_any", "values": ["风险", "安全"]}]
-    assert condition_matches({"tags": ["合规", "安全"]}, when)
-    assert condition_matches({"tags": ["风险"]}, when)
-    assert not condition_matches({"tags": ["合规"]}, when)
+    when = [{"output": "tags", "op": "contains_any", "values": ["risk", "safe"]}]
+    assert condition_matches({"tags": ["compliant", "safe"]}, when)
+    assert condition_matches({"tags": ["risk"]}, when)
+    assert not condition_matches({"tags": ["compliant"]}, when)
     assert not condition_matches({"tags": []}, when)
 
 
 def test_list_element_text_forms() -> None:
     """List elements compare in their text forms too."""
     assert condition_matches(
-        {"tags": [3, "风险"]}, [{"output": "tags", "op": "contains", "value": 3}]
+        {"tags": [3, "risk"]}, [{"output": "tags", "op": "contains", "value": 3}]
     )
     assert condition_matches(
         {"tags": [True]}, [{"output": "tags", "op": "contains_any", "values": [True]}]

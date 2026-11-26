@@ -1,28 +1,4 @@
-"""Session title generation through the self-hosted LLM endpoint (the creation-time refinement of the derived title).
-
-At session creation podium keeps the truncated derived title (first 50
-characters of the first prompt). When ``<home>/llm.json`` is present, a
-background task additionally asks the self-hosted LLM endpoint for a short
-title; the result only replaces the truncated one, and the ``title_source``
-conditions decide who wins:
-
-- a provider title that already arrived (``title_source='provider'``) is kept
-  (this result is discarded);
-- a manual rename (``title_source='user'``) is kept;
-- when this result lands first, a later provider title still overwrites it
-  through ``apply_provider_title``.
-
-Config lives in ``<home>/llm.json`` and is read again on every session
-creation — saving the stand settings window takes effect for the next
-created session without restarting podium; on Linux the same file can be
-written by hand. An absent or incomplete file simply means "off": the
-truncated derived title stays.
-
-Usage example:
-    config = load_llm_config(Path.home() / ".conductor" / "podium")
-    if config is not None:
-        title = await generate_session_title(config, "帮我修复登录超时")
-"""
+"""Llm title module."""
 
 from __future__ import annotations
 
@@ -40,18 +16,17 @@ from podium.appkeys import KEY_BUS, KEY_CONFIG, KEY_STORE, KEY_TITLE_TASKS
 
 logger = logging.getLogger("podium.llm_title")
 
-# content 里内联的思考块（部分服务器把 think 标签直接混进 content）
+
 _THINK_BLOCK = re.compile(r"<think>.*?</think>", re.DOTALL)
 
 CONFIG_FILE_NAME = "llm.json"
-# 超长 prompt 只送前面一段给模型起标题足够了；标题长度与服务端截断派生保持一致
+
 PROMPT_TEXT_MAX_CHARS = 2000
 TITLE_MAX_CHARS = 50
-# 响应 token 预算：标题本身只要十几个 token，但思考型模型（如 Qwen3）会先在
-# reasoning / <think> 块里花掉大量 token 才写答案——预算给太小会把整段输出
-# 截断在思考阶段，content 拿不到任何内容（2026-11-06 实测回归）。
+
+
 RESPONSE_MAX_TOKENS = 512
-# 思考型模型先思考再作答，整体耗时明显更长（实测约 4–5 秒），10 秒余量太紧
+
 REQUEST_TIMEOUT_SECONDS = 30
 
 # The quotes stripped from both ends of a generated title: straight and curly
@@ -60,9 +35,7 @@ REQUEST_TIMEOUT_SECONDS = 30
 # source keeps zero CJK characters while the strip set stays byte-identical.
 _TITLE_QUOTE_CHARS = "\"'“”‘’" + "".join(chr(cp) for cp in range(0x300C, 0x3010))
 
-# 提示词用结构化标签表达：系统段写任务与要求，用户段把消息原文用标签包起来。
-# 标签明确圈出「这段只是起标题的素材」——实测教训（2026-11-06）：无格式的一大段
-# 提示词会让思考型模型把首条消息当成对话来回答（标题变成了回答的开头）。
+
 _SYSTEM_PROMPT = """You are a session naming assistant. Your only task is to give one session message a short title.
 
 <requirements>
@@ -152,11 +125,10 @@ def extract_title(payload: Any) -> str | None:
         return None
     text = _THINK_BLOCK.sub("", content).strip()
     if "<think>" in text:
-        return None  # 思考块没闭合（答案没写出来），内容不可用
-    # 标题是单行文本：模型偶尔不听指令输出多行时只取第一行（截断标题的语义）
+        return None
+
     text = next((line.strip() for line in text.splitlines() if line.strip()), "")
-    # 两端的引号剥掉：ASCII / 弯引号直写在字面量里；CJK 直角引号按码点拼进来
-    # （运行时文本一律英文的守护测试按字符串的值扫描，源码里不能出现 CJK 字符）
+
     text = text.strip(_TITLE_QUOTE_CHARS).strip()
     if not text:
         return None
@@ -166,11 +138,7 @@ def extract_title(payload: Any) -> str | None:
 async def _post_chat_completions(
     config: LlmTitleConfig, body: dict
 ) -> tuple[Any | None, int | None]:
-    """POST 一次 chat/completions，返回 (响应 JSON, 失败时的 HTTP 状态码)。
-
-    成功时 payload 非 None、status 为 None；失败时 payload 为 None，status 是
-    非 200 的状态码（网络层异常 / 响应不可解析时 status 也是 None）。
-    """
+    """Post chat completions."""
     headers = {}
     if config.api_key:
         headers["Authorization"] = f"Bearer {config.api_key}"
@@ -218,8 +186,6 @@ async def generate_session_title(config: LlmTitleConfig, prompt_text: str) -> st
     }
     payload, status = await _post_chat_completions(config, body)
     if payload is None and status == 400:
-        # 严格校验字段的服务器不认识 chat_template_kwargs 会把整个请求拒掉
-        # （400）：去掉这个字段重试一次，宁可慢一点也不能没有标题
         logger.info(
             "the endpoint rejected the chat_template_kwargs field (HTTP 400); retrying once without it"
         )
@@ -253,9 +219,7 @@ async def _generate_and_apply(home: Path, store, bus, session_id: str, prompt_te
     title = await generate_session_title(config, prompt_text)
     if not title:
         return
-    # 只覆盖截断派生标题（title_source='derived'）：provider 标题或用户改名先到，
-    # 条件不满足，这里的结果直接丢弃；我们先到，provider 后到仍会经
-    # apply_provider_title 覆盖（该语句允许覆盖 'llm'）。
+
     if await store.apply_llm_title(session_id, title):
         bus.publish(
             session_id=session_id,

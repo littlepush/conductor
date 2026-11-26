@@ -2,8 +2,8 @@ import { Icon } from "./icons";
 import { useToastStore, type ToastItem } from "./toastStore";
 import styles from "./Toast.module.css";
 
-// 复制轻提示视口（右下角浮层组）。pinned 项供 fixture 态静态复刻设计稿
-// （S2.2 的 "✓ copied"），不参与自动消退；运行态提示走 showToast()。
+
+
 
 function ToastView({ item }: { item: ToastItem }) {
   const phaseClass = item.phase === "enter" ? styles.toastEnter : item.phase === "leave" ? styles.toastLeave : "";
@@ -21,7 +21,7 @@ function ToastView({ item }: { item: ToastItem }) {
   );
 }
 
-/** 右下角复制轻提示浮层组；pinned 为固定提示文案（fixture 静态复刻用，可空）。 */
+
 export function ToastViewport({ pinned = null }: { pinned?: string | null }) {
   const items = useToastStore((s) => s.items);
   return (

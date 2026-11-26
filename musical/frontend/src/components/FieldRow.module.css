@@ -1,6 +1,6 @@
-/* 表单项行（C / Field Row，components.md）：上方字段标签 + 下方值盒。
-   标签 text-field-label（mono 9.5 dim 字距 1），
-   盒 bg-inset 底、圆角 4、border-subtle 描边、内边距 7/9，值 mono 11，右侧下拉箭头。 */
+
+
+
 
 .row {
   display: flex;

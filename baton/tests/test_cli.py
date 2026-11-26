@@ -1,4 +1,4 @@
-"""CLI 骨架测试：命令注册、占位命令、probe 参数契约、providers list。"""
+"""Test cli module."""
 
 import json
 from pathlib import Path
@@ -9,7 +9,7 @@ from baton.cli import COMMANDS, main
 
 
 def test_help_exits_zero(capsys: pytest.CaptureFixture[str]) -> None:
-    """--help 必须能正常退出，且列出全部四个命令。"""
+    """Test that help exits zero."""
     with pytest.raises(SystemExit) as excinfo:
         main(["--help"])
     assert excinfo.value.code == 0
@@ -19,32 +19,32 @@ def test_help_exits_zero(capsys: pytest.CaptureFixture[str]) -> None:
 
 
 def test_version_exits_zero() -> None:
-    """--version 必须能正常退出。"""
+    """Test that version exits zero."""
     with pytest.raises(SystemExit) as excinfo:
         main(["--version"])
     assert excinfo.value.code == 0
 
 
 def test_unimplemented_commands_are_placeholder() -> None:
-    """四个命令均已实现（P5）：doctor 可运行（退出码 0 / 1 取决于检查结果）。"""
+    """Test that unimplemented commands are placeholder."""
     assert main(["doctor"]) in (0, 1)
 
 
 def test_run_arg_contract_registered() -> None:
-    """run 的启动参数契约：--provider / --session / --workdir 必传，--server-url 可选。"""
+    """Test that run arg contract registered."""
     with pytest.raises(SystemExit):
         main(["run", "--provider", "opencode"])
 
 
 def test_unknown_command_rejected() -> None:
-    """未知命令必须报错退出。"""
+    """Test that unknown command rejected."""
     with pytest.raises(SystemExit) as excinfo:
         main(["nope"])
     assert excinfo.value.code != 0
 
 
 def test_probe_requires_session_and_workdir() -> None:
-    """probe 参数契约：--session 与 --workdir 必传（决策 18 / §3.4）。"""
+    """Test that probe requires session and workdir."""
     with pytest.raises(SystemExit) as excinfo:
         main(["probe", "--provider", "opencode", "--prompt", "x"])
     assert excinfo.value.code != 0
@@ -53,7 +53,7 @@ def test_probe_requires_session_and_workdir() -> None:
 
 
 def test_probe_unknown_provider_exits_two(capsys: pytest.CaptureFixture[str]) -> None:
-    """catalog 未命中 → 退出码 2（不连 server）。"""
+    """Test that probe unknown provider exits two."""
     code = main(
         [
             "probe",
@@ -72,7 +72,7 @@ def test_probe_unknown_provider_exits_two(capsys: pytest.CaptureFixture[str]) ->
 
 
 def test_probe_fresh_flag_accepted() -> None:
-    """--fresh 被接受并走到 catalog 校验（此处只验参数解析不炸）。"""
+    """Test that probe fresh flag accepted."""
     code = main(
         [
             "probe",
@@ -91,7 +91,7 @@ def test_probe_fresh_flag_accepted() -> None:
 
 
 def test_model_flag_parsed_on_run_and_probe() -> None:
-    """--model 在 run / probe 两个入口都注册且解析到同名属性（Issue #21）。"""
+    """Test that model flag parsed on run and probe."""
     from baton.cli import build_parser
 
     parser = build_parser()
@@ -130,8 +130,8 @@ def test_model_flag_parsed_on_run_and_probe() -> None:
 def test_metadata_unknown_provider_exits_two(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """metadata 单 provider 形态：catalog 未命中 → 人类可读错误 + 退出码 2。"""
-    monkeypatch.setenv("BATON_HOME", str(tmp_path))  # 测试卫生：sandbox 建到临时目录
+    """Test that metadata unknown provider exits two."""
+    monkeypatch.setenv("BATON_HOME", str(tmp_path))
     code = main(["metadata", "no-such-agent"])
     assert code == 2
     assert "startup check failed" in capsys.readouterr().out
@@ -142,8 +142,8 @@ def test_metadata_unknown_provider_json_envelope(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """metadata 单 provider 形态配 --json：退出码 2 + 完整信封（单个 ok=false 条目）。"""
-    monkeypatch.setenv("BATON_HOME", str(tmp_path))  # 测试卫生：sandbox 建到临时目录
+    """Test that metadata unknown provider json envelope."""
+    monkeypatch.setenv("BATON_HOME", str(tmp_path))
     code = main(["metadata", "no-such-agent", "--json"])
     assert code == 2
     envelope = json.loads(capsys.readouterr().out)
@@ -154,7 +154,7 @@ def test_metadata_unknown_provider_json_envelope(
 
 
 def test_metadata_command_registered() -> None:
-    """metadata 命令已注册且 --json / --workdir / 位置参数可解析（不触发真实采集）。"""
+    """Test that metadata command registered."""
     from baton.cli import build_parser
 
     args = build_parser().parse_args(["metadata", "opencode", "--workdir", ".", "--json"])
@@ -162,16 +162,16 @@ def test_metadata_command_registered() -> None:
     assert args.workdir == "."
     assert args.json is True
     args_default = build_parser().parse_args(["metadata"])
-    assert args_default.provider is None  # 缺省 = 全量形态
+    assert args_default.provider is None
     assert args_default.workdir is None
     assert args_default.json is False
 
 
 def test_providers_list(capsys: pytest.CaptureFixture[str]) -> None:
-    """providers list：catalog 与安装状态可用（P1 交付物）。"""
+    """Test that providers list."""
     assert main(["providers", "list"]) == 0
     output = capsys.readouterr().out
     assert "opencode" in output
     assert "acp" in output
-    # 裸调 providers 默认等价 list
+
     assert main(["providers"]) == 0

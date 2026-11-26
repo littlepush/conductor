@@ -37,7 +37,7 @@ from podium.uploads import UploadStore
 ORCH_UPLOAD = {
     "name": "orch-upload",
     "entry": "a",
-    "steps": {"a": {"provider": "fake", "config": "做 A"}},
+    "steps": {"a": {"provider": "fake", "config": "do A"}},
 }
 
 
@@ -70,7 +70,7 @@ async def get_user_message(pod, session_id: str, turn_id: str) -> dict:
     )
     assert status == 200
     users = [m for m in msgs["items"] if m["role"] == "user" and m["origin"] == "podium"]
-    assert users, "缺少 user 消息"
+    assert users, "missing user message"
     return users[-1]
 
 
@@ -91,7 +91,7 @@ async def find_turn_by_blocks_async(store, session_id: str, blocks: list[dict]):
 async def test_simple_turn_upload_claims_and_rewrites(podium_config, tmp_path) -> None:
     prompt_dir = tmp_path / "prompts"
     podium_config = orch_config(podium_config)
-    write_scripts_local(prompt_dir, {"main": [{"texts": ["已读取附件"]}]})
+    write_scripts_local(prompt_dir, {"main": [{"texts": ["fog moss elm pine read attachment"]}]})
     async with running_podium(
         podium_config,
         spawn_env={"ORCH_SCRIPT_DIR": str(prompt_dir), "ORCH_PROMPT_DIR": str(prompt_dir)},
@@ -100,14 +100,14 @@ async def test_simple_turn_upload_claims_and_rewrites(podium_config, tmp_path) -
         # Upload two files in one request (one staging entry per request)
         uploaded = await upload_files(
             pod,
-            [("f1", "附件一".encode(), "notes.txt"), ("f2", b"PDF", "spec.pdf")],
+            [("f1", b"dawn harbor ocean cliff", "notes.txt"), ("f2", b"PDF", "spec.pdf")],
         )
         notes_uri, spec_uri = (item["uri"] for item in uploaded["items"])
         staging_entry = Path(notes_uri.removeprefix("file://")).parent
         blocks = [
             {"type": "resource_link", "uri": notes_uri},
             {"type": "resource_link", "uri": spec_uri},
-            {"type": "text", "text": "读取附件"},
+            {"type": "text", "text": "read attachment"},
         ]
         status, body = await publish_blocks(
             pod, session_id, tmp_path, {"provider": "fake", "prompt": blocks}
@@ -122,7 +122,7 @@ async def test_simple_turn_upload_claims_and_rewrites(podium_config, tmp_path) -
         session_dir = store.sessions_dir / session_id
         final_notes = (session_dir / "notes.txt").resolve().as_uri()
         final_spec = (session_dir / "spec.pdf").resolve().as_uri()
-        assert (session_dir / "notes.txt").read_bytes() == "附件一".encode()
+        assert (session_dir / "notes.txt").read_bytes() == b"dawn harbor ocean cliff"
         assert (session_dir / "spec.pdf").read_bytes() == b"PDF"
         assert not staging_entry.exists()
 
@@ -130,7 +130,7 @@ async def test_simple_turn_upload_claims_and_rewrites(podium_config, tmp_path) -
         rewritten = [
             {"type": "resource_link", "uri": final_notes},
             {"type": "resource_link", "uri": final_spec},
-            {"type": "text", "text": "读取附件"},
+            {"type": "text", "text": "read attachment"},
         ]
         row = await pod.store.get_turn(turn_id)
         assert json.loads(row["prompt_json"]) == rewritten
@@ -163,18 +163,18 @@ async def test_simple_turn_upload_claims_and_rewrites(podium_config, tmp_path) -
 async def test_orchestrated_turn_upload_claims(podium_config, tmp_path) -> None:
     prompt_dir = tmp_path / "prompts"
     podium_config = orch_config(podium_config)
-    write_scripts_local(prompt_dir, {"a": [{"texts": ["编排完成"]}]})
+    write_scripts_local(prompt_dir, {"a": [{"texts": ["orchestration completed"]}]})
     async with running_podium(
         podium_config,
         spawn_env={"ORCH_SCRIPT_DIR": str(prompt_dir), "ORCH_PROMPT_DIR": str(prompt_dir)},
     ) as pod:
         await create_template(pod, ORCH_UPLOAD)
         session_id = await make_session(pod.store, default_provider="fake")
-        uploaded = await upload_files(pod, [("f", "编排附件".encode(), "orch.txt")])
+        uploaded = await upload_files(pod, [("f", b"fog river glade stone", "orch.txt")])
         staging_uri = uploaded["items"][0]["uri"]
         blocks = [
             {"type": "resource_link", "uri": staging_uri},
-            {"type": "text", "text": "按模板推进"},
+            {"type": "text", "text": "follow template spring pine cloud cliff"},
         ]
         status, body = await publish_blocks(
             pod, session_id, tmp_path, {"conductor_template": "orch-upload", "prompt": blocks}
@@ -186,11 +186,13 @@ async def test_orchestrated_turn_upload_claims(podium_config, tmp_path) -> None:
 
         store = uploads_store(podium_config)
         final_uri = (store.sessions_dir / session_id / "orch.txt").resolve().as_uri()
-        assert (store.sessions_dir / session_id / "orch.txt").read_bytes() == "编排附件".encode()
+        assert (
+            store.sessions_dir / session_id / "orch.txt"
+        ).read_bytes() == b"fog river glade stone"
         # Three-place consistency
         rewritten = [
             {"type": "resource_link", "uri": final_uri},
-            {"type": "text", "text": "按模板推进"},
+            {"type": "text", "text": "follow template spring pine cloud cliff"},
         ]
         row = await pod.store.get_turn(turn_id)
         assert json.loads(row["prompt_json"]) == rewritten
@@ -200,7 +202,9 @@ async def test_orchestrated_turn_upload_claims(podium_config, tmp_path) -> None:
         # + the environment hint (step line); the user-input section is rendered with the rewritten uri
         dispatched = read_prompt(prompt_dir, "a")
         assert len(dispatched) == 4
-        assert dispatched[0]["text"].startswith(f"# Current Turn Input\n{final_uri}\n按模板推进")
+        assert dispatched[0]["text"].startswith(
+            f"# Current Turn Input\n{final_uri}\nfollow template spring pine cloud cliff"
+        )
         assert dispatched[1] == {
             "type": "text",
             "text": f"{ATTACHMENT_HINT_HEADER}\n{ATTACHMENT_HINT_LEAD}\n- {final_uri}",
@@ -221,13 +225,13 @@ async def test_orchestrated_turn_upload_claims(podium_config, tmp_path) -> None:
 async def test_publish_missing_staging_file_400(podium_config, tmp_path) -> None:
     prompt_dir = tmp_path / "prompts"
     podium_config = orch_config(podium_config)
-    write_scripts_local(prompt_dir, {"main": [{"texts": ["不会被读到"]}]})
+    write_scripts_local(prompt_dir, {"main": [{"texts": ["does not pine ash olive reed"]}]})
     async with running_podium(
         podium_config,
         spawn_env={"ORCH_SCRIPT_DIR": str(prompt_dir), "ORCH_PROMPT_DIR": str(prompt_dir)},
     ) as pod:
         session_id = await make_session(pod.store, default_provider="fake")
-        uploaded = await upload_files(pod, [("f", "内容".encode(), "ghost.txt")])
+        uploaded = await upload_files(pod, [("f", b"content", "ghost.txt")])
         staging_path = Path(uploaded["items"][0]["uri"].removeprefix("file://"))
         # Simulate a timeout cleanup / being taken by another session: the staged file disappears
         staging_path.unlink()
@@ -239,7 +243,7 @@ async def test_publish_missing_staging_file_400(podium_config, tmp_path) -> None
                 "provider": "fake",
                 "prompt": [
                     {"type": "resource_link", "uri": uploaded["items"][0]["uri"]},
-                    {"type": "text", "text": "读取附件"},
+                    {"type": "text", "text": "read attachment"},
                 ],
             },
         )
@@ -266,8 +270,8 @@ async def test_queue_dequeue_claims_staging_attachment(podium_config, tmp_path) 
         prompt_dir,
         {
             "main": [
-                {"sleep": 3, "texts": ["A 的工作结果"], "message_id_prefix": "msga-"},
-                {"texts": ["B 已读附件"], "message_id_prefix": "msgb-"},
+                {"sleep": 3, "texts": ["A work result"], "message_id_prefix": "msga-"},
+                {"texts": ["B read attachment"], "message_id_prefix": "msgb-"},
             ]
         },
     )
@@ -277,15 +281,15 @@ async def test_queue_dequeue_claims_staging_attachment(podium_config, tmp_path) 
     ) as pod:
         session_id = await make_session(pod.store, default_provider="fake")
         status, a = await publish_blocks(
-            pod, session_id, tmp_path, {"provider": "fake", "text": "任务A"}
+            pod, session_id, tmp_path, {"provider": "fake", "text": "taskA"}
         )
         assert status == 202 and a["status"] == "pending"
 
-        uploaded = await upload_files(pod, [("f", "排队附件".encode(), "queued.txt")])
+        uploaded = await upload_files(pod, [("f", b"reed leaf elm dune", "queued.txt")])
         staging_uri = uploaded["items"][0]["uri"]
         blocks_b = [
             {"type": "resource_link", "uri": staging_uri},
-            {"type": "text", "text": "任务B"},
+            {"type": "text", "text": "taskB"},
         ]
         status, b = await publish_blocks(
             pod, session_id, tmp_path, {"provider": "fake2", "prompt": blocks_b}
@@ -303,7 +307,7 @@ async def test_queue_dequeue_claims_staging_attachment(podium_config, tmp_path) 
         final_uri = (store.sessions_dir / session_id / "queued.txt").resolve().as_uri()
         rewritten_b = [
             {"type": "resource_link", "uri": final_uri},
-            {"type": "text", "text": "任务B"},
+            {"type": "text", "text": "taskB"},
         ]
         turn_b = await wait_for(
             lambda: find_turn_by_blocks_async(pod.store, session_id, rewritten_b)
@@ -312,14 +316,16 @@ async def test_queue_dequeue_claims_staging_attachment(podium_config, tmp_path) 
         assert row_b["status"] == "completed"
 
         # The dequeued publish: the ownership rewrite takes effect (the files have moved into the session directory)
-        assert (store.sessions_dir / session_id / "queued.txt").read_bytes() == "排队附件".encode()
+        assert (
+            store.sessions_dir / session_id / "queued.txt"
+        ).read_bytes() == b"reed leaf elm dune"
         assert not Path(staging_uri.removeprefix("file://")).exists()
         # Delivery: B is bridged (fake->fake2) = the bridged text block + the appended section
         # (referencing the final path) + the environment hint
         dispatched = read_prompt(prompt_dir, "main")
         assert len(dispatched) == 4
-        assert dispatched[0]["text"].startswith("# User Input\n任务B")
-        assert "# Result Of The Previous Turn\nA 的工作结果" in dispatched[0]["text"]
+        assert dispatched[0]["text"].startswith("# User Input\ntaskB")
+        assert "# Result Of The Previous Turn\nA work result" in dispatched[0]["text"]
         assert dispatched[1] == {
             "type": "text",
             "text": f"{ATTACHMENT_HINT_HEADER}\n{ATTACHMENT_HINT_LEAD}\n- {final_uri}",

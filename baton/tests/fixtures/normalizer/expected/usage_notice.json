@@ -14,8 +14,8 @@
   "event": "notice",
   "data": {
    "severity": "info",
-   "title": "提示",
-   "description": "这是一条 notice"
+   "title": "Notice",
+   "description": "This is a notice"
   }
  }
 ]

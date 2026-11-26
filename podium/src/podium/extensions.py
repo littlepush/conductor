@@ -1,18 +1,4 @@
-"""扩展配置的文件存储（skills 包 + 每轮同步的暂存目录）。
-
-目录布局（$PODIUM_HOME/extensions/）：
-    skills/<skill_id>/   技能包的权威文件存储（SQLite 存元数据，文件存这里）
-    staging/<run_id>/    每轮同步的临时材料（manifest.json + skills/），
-                         同步完成即删除；崩溃 / 被杀留下的孤儿目录在 podium
-                         启动时清理（manifest 含令牌明文，不能长期滞留磁盘）
-
-zip 解包校验（POST / PUT /api/skills 的边界）：
-- zip 根级必须存在 SKILL.md；
-- SKILL.md frontmatter 的 name 必须等于请求的 name（分发名 = 注册名）；
-- 路径安全：拒绝绝对路径、`..`、Windows 盘符、符号链接条目（zip 内记录的
-  权限位一律忽略，解包统一 0644 / 0755）；
-- 单文件 ≤ 5 MiB、包内条目 ≤ 200、解压总大小 ≤ 20 MiB。
-"""
+"""Extensions module."""
 
 from __future__ import annotations
 
@@ -32,7 +18,7 @@ MODE_DIR = 0o755
 
 
 class SkillPackageError(Exception):
-    """技能包校验失败（API 层转为 400 skill_invalid）。"""
+    """Skill Package Error."""
 
     def __init__(self, message: str) -> None:
         super().__init__(message)
@@ -40,7 +26,7 @@ class SkillPackageError(Exception):
 
 
 class SkillFileError(Exception):
-    """包内文件读取失败（API 层转为 400；文本文件以外的字节不外发）。"""
+    """Skill File Error."""
 
     def __init__(self, message: str) -> None:
         super().__init__(message)
@@ -48,12 +34,7 @@ class SkillFileError(Exception):
 
 
 def parse_frontmatter(text: str) -> tuple[dict[str, str], str]:
-    """解析 markdown 的 YAML frontmatter（name / description 等 key: value 行）。
-
-    只取简单的 `key: value` 标量行（够 SKILL.md 的 name / description
-    提取用；复杂 YAML 交给「原样透传」——podium 不解析也不改写其余键）。
-    返回 (frontmatter 字典, 去掉 frontmatter 后的正文)。
-    """
+    """Parse frontmatter."""
     lines = text.splitlines()
     if not lines or lines[0].strip() != "---":
         return {}, text
@@ -77,18 +58,18 @@ def parse_frontmatter(text: str) -> tuple[dict[str, str], str]:
 
 
 def extract_name(meta: dict[str, str]) -> str | None:
-    """frontmatter 的 name 值（缺失或空返回 None）。"""
+    """Extract name."""
     value = (meta.get("name") or "").strip()
     return value or None
 
 
 def extract_description(meta: dict[str, str]) -> str:
-    """frontmatter 的 description 值（缺省空串）。"""
+    """Extract description."""
     return (meta.get("description") or "").strip()
 
 
 class ExtensionStore:
-    """extensions 目录的生命周期：技能包解包 / 替换 / 读取 / 删除 + staging 管理。"""
+    """Extension Store."""
 
     def __init__(self, home: Path) -> None:
         self._root = home / "extensions"
@@ -105,20 +86,14 @@ class ExtensionStore:
         return self.skills_root / skill_id
 
     def ensure_dirs(self) -> None:
-        """建目录（幂等；存储目录 0700，与 podium.db 同级安全）。"""
+        """Ensure dirs."""
         self._root.mkdir(parents=True, exist_ok=True)
         self.skills_root.mkdir(parents=True, exist_ok=True)
         self.staging_root.mkdir(parents=True, exist_ok=True)
         self._root.chmod(0o700)
 
-    # ---- 技能包 ----
-
     def unpack_skill_zip(self, skill_id: str, data: bytes, expected_name: str) -> str:
-        """解包 zip 到 skills/<skill_id>/（全量替换语义：先解到临时目录再换名）。
-
-        校验失败抛 SkillPackageError（目标目录不受影响）。返回包内 SKILL.md
-        frontmatter 的 description（提取存列，单一来源，不允许手工改写）。
-        """
+        """Unpack skill zip."""
         self._validate_zip(data, expected_name)
         staging = self.skills_root / f"{skill_id}.unpacking-{now_ts().replace(':', '')}"
         try:
@@ -129,7 +104,7 @@ class ExtensionStore:
             skill_md = staging / SKILL_MD
             meta, _ = parse_frontmatter(skill_md.read_text(encoding="utf-8"))
             description = extract_description(meta)
-            # 统一权限：忽略 zip 内记录的权限位
+
             for item in sorted(staging.rglob("*")):
                 if item.is_dir():
                     item.chmod(MODE_DIR)
@@ -147,7 +122,7 @@ class ExtensionStore:
                 shutil.rmtree(staging, ignore_errors=True)
 
     def _validate_zip(self, data: bytes, expected_name: str) -> None:
-        """zip 的全部边界校验（解包前的快失败，不动目标目录）。"""
+        """Validate zip."""
         try:
             archive = zipfile.ZipFile(io.BytesIO(data))
         except zipfile.BadZipFile as exc:
@@ -181,7 +156,7 @@ class ExtensionStore:
                 )
 
     def _check_entry(self, info: zipfile.ZipInfo) -> None:
-        """单条目的路径安全检查（绝对路径 / 越界 / 盘符 / 符号链接）。"""
+        """Check entry."""
         name = info.filename
         parts = Path(name).parts
         if not name or name.startswith("/") or "\\" in name or Path(name).is_absolute():
@@ -194,11 +169,7 @@ class ExtensionStore:
             raise SkillPackageError(f"symlink entry in the package: {name!r}")
 
     def create_skill_from_md(self, skill_id: str, content: str, expected_name: str) -> str:
-        """用 SKILL.md 全文直接创建单文件技能（在线创建，校验口径与 zip 解包一致）。
-
-        校验失败抛 SkillPackageError（目标目录不受影响）。返回 frontmatter 的
-        description（提取存列，与 zip 路径同一规则）。
-        """
+        """Create skill from md."""
         if len(content.encode("utf-8")) > MAX_FILE_BYTES:
             raise SkillPackageError(
                 f"SKILL.md exceeds the single-file limit (> {MAX_FILE_BYTES // (1024 * 1024)} MiB)"
@@ -216,7 +187,7 @@ class ExtensionStore:
         return extract_description(meta)
 
     def list_skill_files(self, skill_id: str) -> list[dict]:
-        """包内文件清单（相对路径 + 大小；目录不列）。"""
+        """List skill files."""
         root = self.skill_dir(skill_id)
         if not root.is_dir():
             return []
@@ -232,7 +203,7 @@ class ExtensionStore:
         return items
 
     def read_skill_file(self, skill_id: str, rel_path: str) -> str:
-        """读包内文本文件（路径包含校验同 workdir 文件接口；二进制文件抛 SkillFileError）。"""
+        """Read skill file."""
         root = self.skill_dir(skill_id).resolve()
         target = (root / rel_path).resolve()
         if not target.is_relative_to(root):
@@ -245,44 +216,39 @@ class ExtensionStore:
             raise SkillFileError("binary file cannot be read online (400)") from exc
 
     def skill_md_text(self, skill_id: str) -> str | None:
-        """读包内 SKILL.md 全文（包不存在返回 None）。"""
+        """Skill md text."""
         path = self.skill_dir(skill_id) / SKILL_MD
         if not path.is_file():
             return None
         return path.read_text(encoding="utf-8")
 
     def write_skill_md(self, skill_id: str, content: str) -> None:
-        """改写包内 SKILL.md（先经 API 层校验 frontmatter name 一致）。"""
+        """Write skill md."""
         path = self.skill_dir(skill_id) / SKILL_MD
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(content, encoding="utf-8")
         path.chmod(MODE_FILE)
 
     def delete_skill_dir(self, skill_id: str) -> None:
-        """删除技能包目录（连同元数据行的删除由 API 层一起做）。"""
+        """Delete skill dir."""
         target = self.skill_dir(skill_id)
         if target.exists():
             shutil.rmtree(target, ignore_errors=True)
 
-    # ---- staging（每轮同步的临时材料）----
-
     def new_staging_dir(self, run_id: str) -> Path:
-        """建本轮同步的暂存目录（podium 数据目录内，与 podium.db 同级权限）。"""
+        """New staging dir."""
         staging = self.staging_root / run_id
         staging.mkdir(parents=True, exist_ok=True)
         return staging
 
     def drop_staging_dir(self, run_id: str) -> None:
-        """删除本轮的暂存目录（无论同步成败都调用；manifest 含令牌明文，不滞留）。"""
+        """Drop staging dir."""
         staging = self.staging_root / run_id
         if staging.exists():
             shutil.rmtree(staging, ignore_errors=True)
 
     def cleanup_staging(self) -> int:
-        """启动时清理 staging 残留目录（启动时无在途同步，全量安全删除）。
-
-        返回清理的目录数。
-        """
+        """Cleanup staging."""
         if not self.staging_root.is_dir():
             return 0
         removed = 0

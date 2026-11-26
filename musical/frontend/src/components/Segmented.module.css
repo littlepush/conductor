@@ -1,6 +1,6 @@
-/* 分段选择器（走查批 G12 定稿，S0.3 控件规范）：容器 bg-inset、圆角 ctl(10)、
-   内边距 2、段间隙 2；段默认透明、选中段 accent-soft 高亮圆角 3。
-   尺寸口径取 S3-settings DENSITY 定稿图（段高 30、水平内边距 14）。 */
+
+
+
 
 .segmented {
   display: inline-flex;
@@ -34,13 +34,13 @@
   font-weight: 600;
 }
 
-/* 禁用段（#143：多分支时 Always 禁止切换）：半透明置灰，指针禁用形态 */
+
 .segmentDisabled {
   opacity: 0.38;
   cursor: not-allowed;
 }
 
-/* 禁用段（#143：多分支时 Always 禁止切换）：半透明置灰，指针禁用形态 */
+
 .segmentDisabled {
   opacity: 0.38;
   cursor: not-allowed;

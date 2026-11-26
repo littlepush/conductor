@@ -7,9 +7,9 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-// Issue #122：右栏三面板统一外壳（标题 / 副头 / 滚动内容 / footer）。
-describe("PanelShell（右栏面板统一骨架）", () => {
-  it("渲染标题与内容；footer 未传则不渲染", () => {
+
+describe("PanelShell(panel)", () => {
+  it("render title and content;footer", () => {
     render(
       <PanelShell title="Step Info">
         <div>content</div>
@@ -20,7 +20,7 @@ describe("PanelShell（右栏面板统一骨架）", () => {
     expect(screen.queryByText("Delete step")).toBeNull();
   });
 
-  it("副头与 footer 按传入渲染（页签行 / 删除操作固定在滚动区之外）", () => {
+  it("and footer (/ delete scroll)", () => {
     render(
       <PanelShell
         title="Transition"

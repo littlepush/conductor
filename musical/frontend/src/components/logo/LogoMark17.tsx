@@ -1,11 +1,11 @@
-// Logo Mark 17（顶栏图标，17 × 17）。图形从 designs/conductor-web.pen 设计稿源文件经 pencil 导出后转换而来，
-// 颜色一律 currentColor，跟随调用处的 accent 变量（designs/web/components.md：Logo 图标颜色取 accent，随皮肤变化）。
-// 内部定位为图形结构的一部分（源文件即绝对定位），不取设计变量，禁止手改坐标。
+
+
+
 
 export function LogoMark17({ className }: { className?: string }) {
   return (
     <div className={className}
-     
+
       style={{"boxSizing": "border-box", "height": "17px", "overflow": "hidden", "position": "relative", "width": "17px"}}
     >
       <div
@@ -29,7 +29,7 @@ export function LogoMark17({ className }: { className?: string }) {
       <svg
         viewBox="0 0 17.199979782104492 27.299989700317383"
         preserveAspectRatio="none"
-       
+
         style={{"boxSizing": "border-box", "height": "1.2px", "left": "10.58px", "overflow": "visible", "position": "absolute", "top": "6.06px", "width": "1.2px", "zIndex": "6"}}
       >
         <path
@@ -44,7 +44,7 @@ export function LogoMark17({ className }: { className?: string }) {
       <svg
         viewBox="-0.0000050067901611328125 0 111.02655529975891 62.393898010253906"
         preserveAspectRatio="none"
-       
+
         style={{"boxSizing": "border-box", "height": "2.65px", "left": "6.61px", "overflow": "visible", "position": "absolute", "top": "3.26px", "width": "4.72px", "zIndex": "7"}}
       >
         <path
@@ -55,7 +55,7 @@ export function LogoMark17({ className }: { className?: string }) {
       <svg
         viewBox="0 0 1 71.74996948242188"
         preserveAspectRatio="none"
-       
+
         style={{"boxSizing": "border-box", "height": "3.05px", "left": "8.49px", "overflow": "visible", "position": "absolute", "top": "10.85px", "width": "1.2px", "zIndex": "8"}}
       >
         <path
@@ -70,7 +70,7 @@ export function LogoMark17({ className }: { className?: string }) {
       <svg
         viewBox="0.0000035762786865234375 0.000012516975402832031 108.36982369422913 172.76111114025116"
         preserveAspectRatio="none"
-       
+
         style={{"boxSizing": "border-box", "height": "7.34px", "left": "6.04px", "overflow": "visible", "position": "absolute", "top": "7.22px", "width": "4.61px", "zIndex": "9"}}
       >
         <path
@@ -86,7 +86,7 @@ export function LogoMark17({ className }: { className?: string }) {
       <svg
         viewBox="0 0 12.35000991821289 12.549989700317383"
         preserveAspectRatio="none"
-       
+
         style={{"boxSizing": "border-box", "height": "1.2px", "left": "7.91px", "opacity": "0.12", "overflow": "visible", "position": "absolute", "top": "8.9px", "width": "1.2px", "zIndex": "10"}}
       >
         <path
@@ -101,7 +101,7 @@ export function LogoMark17({ className }: { className?: string }) {
       <svg
         viewBox="0 0 13.199999809265137 7.949999809265137"
         preserveAspectRatio="none"
-       
+
         style={{"boxSizing": "border-box", "height": "1.2px", "left": "8.13px", "opacity": "0.12", "overflow": "visible", "position": "absolute", "top": "10.05px", "width": "1.2px", "zIndex": "11"}}
       >
         <path

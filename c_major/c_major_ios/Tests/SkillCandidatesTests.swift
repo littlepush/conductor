@@ -175,13 +175,13 @@ final class SkillCandidatesTests: XCTestCase {
         // Text around the token survives; only the token at the cursor goes
         // (the space after the token belongs to the surrounding text, so it
         // stays — the same result the web composer produces).
-        let surrounded = SkillCandidates.insert(name: "review", text: "请先 /rev 再继续", cursor: 7)
-        XCTAssertEqual(surrounded?.text, "请先 /review  再继续")
-        // CJK characters are single UTF-16 units; a token after one is still
-        // addressed correctly (the caret sits after "/rev").
-        let afterCJK = SkillCandidates.insert(name: "ship", text: "说明 /rev", cursor: 7)
-        XCTAssertEqual(afterCJK?.text, "说明 /ship ")
-        XCTAssertEqual(afterCJK?.cursor, 9)
+        let surrounded = SkillCandidates.insert(name: "review", text: "go /rev next", cursor: 7)
+        XCTAssertEqual(surrounded?.text, "go /review  next")
+        // A token after a short prefix is addressed correctly (the caret sits
+        // after "/rev").
+        let afterPrefix = SkillCandidates.insert(name: "ship", text: "go /rev", cursor: 7)
+        XCTAssertEqual(afterPrefix?.text, "go /ship ")
+        XCTAssertEqual(afterPrefix?.cursor, 9)
         // An emoji before the token: the two-unit character must not shift
         // the replacement span.
         let afterEmoji = SkillCandidates.insert(name: "ship", text: "🦉 /rev", cursor: 6)

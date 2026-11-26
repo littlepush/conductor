@@ -2,11 +2,11 @@ import Foundation
 import StandKit
 import XCTest
 
-/// conductor 账号接口（api.md 账号状态本机接口）的客户端行为：
-/// 快照 JSON 解析、变更请求的路径 / 方法 / 载荷、错误分类（denied 带回 podium 的说明）。
+
+
 final class ConductorAccountClientTests: XCTestCase {
 
-    // MARK: - GET /api/conductor/account 解析
+
 
     func testParseAccountSnapshot() throws {
         let json = """

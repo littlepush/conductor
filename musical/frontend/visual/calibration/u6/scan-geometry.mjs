@@ -1,7 +1,7 @@
-// S2 系列基准图的几何扫描：提取时间线条目卡矩形（顶/底/高，逻辑 px）。
-// 判定：行内 x 740..3000 物理区间「非页面底色」像素占比 >80% 视为卡行；
-// 页面底色 bg-base=(10,14,10)，卡底色 bg-panel=(14,20,14)，文字/描边也计入卡区。
-// 用法：node visual/calibration/u6/scan-geometry.mjs <png路径> [x0] [x1]
+
+
+
+
 
 import { readFileSync } from "node:fs";
 

@@ -1,4 +1,4 @@
-/* Human Banner（C-Human_Banner 760×131）：人工请求 = warn 描边（design-tokens §五）。 */
+
 
 .banner {
   background: var(--bg-panel);
@@ -45,8 +45,8 @@
   word-break: break-word;
 }
 
-/* 选项行：同一行的选项等高（stretch 按行生效——带说明的两行选项撑高该行，
-   无说明的单行选项拉伸同高、文字垂直居中），不做一高一低的参差底边 */
+
+
 .options {
   display: flex;
   flex-wrap: wrap;
@@ -55,7 +55,7 @@
   margin-top: 10px;
 }
 
-/* 选项按钮：带说明时两行呈现（optionStack），无说明保持单行（Issue #102） */
+
 .option {
   display: inline-flex;
   align-items: center;
@@ -98,9 +98,9 @@
   background: color-mix(in srgb, var(--warn) 12%, transparent);
 }
 
-/* 拒绝按钮：与 agent 给的选项同行、贴右分组（err 语义色，design-tokens §一）。
-   min-height + 弹性布局：在选项行里随该行等高拉伸（说明行撑高时底边不参差），
-   在多问题的操作行里维持 27px 行高 */
+
+
+
 .decline {
   margin-left: auto;
   display: inline-flex;
@@ -128,8 +128,8 @@
   cursor: default;
 }
 
-/* INTERRUPT（Issue #102）：提问跑偏、终止当前 turn——与 DECLINE 同一 err
-   语义色（危险操作），动作更大（取消整轮，含服务端取消升级流程） */
+
+
 .interrupt {
   display: inline-flex;
   align-items: center;
@@ -204,8 +204,8 @@
   cursor: default;
 }
 
-/* 多问题分组（2026-11-05）：小标题用 dim 等宽注记（对齐头部 meta 的层级），
-   正文与单问题的 description 同层级，选项按钮复用 .option / .optionActive。 */
+
+
 .questionGroup {
   margin-top: 12px;
 }
@@ -228,7 +228,7 @@
   word-break: break-word;
 }
 
-/* 每问的输入框（Issue #102）：直接输入即该问的自由回答，或作所选选项的补充 */
+
 .questionInput {
   width: 100%;
   margin-top: 8px;
@@ -247,7 +247,7 @@
   border-color: var(--border-strong);
 }
 
-/* 声明等待的输入快照块（进入等待时读到的 key 与值） */
+
 .inputBlock {
   border: 1px solid rgb(255 255 255 / 8%);
   border-radius: 8px;
@@ -264,8 +264,8 @@
   margin-bottom: 4px;
 }
 
-/* 内容超 180px 时由 TSX 里包裹的 ScrollViewport（maxHeight=180）承接滚动：
-   原生滚动条隐藏、浮动拇指，design-spec §三（Issue #222） */
+
+
 .inputContent {
   font-size: 12.5px;
   line-height: 1.55;
@@ -273,11 +273,11 @@
   word-break: break-word;
 }
 
-/* declared · input 形态的只读提示行（C-Human_Banner-Declared_Input 定稿：
-   Inter Tight 11 / text-secondary；提交入口在主输入区，Issue #204） */
+
+
 .hintRow {
   margin-top: 10px;
   font-family: var(--font-body), var(--font);
-  font-size: 11px; /* 定稿图 C-Human_Banner-Declared_Input：hint 行 11px */
+  font-size: 11px;
   color: var(--text-secondary);
 }

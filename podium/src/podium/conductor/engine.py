@@ -835,8 +835,7 @@ class Engine:
         existing_jobs = await self._store.list_jobs_by_turn(turn_id)
         job_position = _JobPosition.from_jobs(existing_jobs)
         iterations: dict[str, int] = {}
-        # detector 的轮基准（Issue #158）：求值 = 本轮执行次数（累计数 − 轮基准）≥
-        # limit；重置 = 把当前累计数写入基准。接续 turn 从 transition 审计行重建。
+
         bases: dict[str, int] = {}
         # Activation registration counters: wave_seq is the wave number (T2
         # semantics: waves are only created by fan-out evaluations; a
@@ -1598,8 +1597,7 @@ class Engine:
                     iterations[current_step] = iterations.get(current_step, 0) + 1
                     watch = str(step.get("watch"))
                     limit = int(step.get("limit", 1))
-                    # 本轮执行次数 = 累计数 − 轮基准（轮基准由重置事件推进，见
-                    # _evaluate_transition；未重置时为 0，行为与旧协议一致）
+
                     round_count = iterations.get(watch, 0) - bases.get(current_step, 0)
                     reached = round_count >= limit
                     value = "true" if reached else "false"
@@ -2425,11 +2423,7 @@ class Engine:
                             token=secrets.token_urlsafe(32),
                             created_at=now,
                             thought_level=thought_value,
-                            # 步骤级模型（Issue #79）：非 None 时 spawn argv 带 --model=<value>
                             model=model_value,
-                            # 无响应双计时（Issue #278）：首 token 超时按剩余候选
-                            # 算值（步骤声明 > 180 秒短值 / 600 秒长值），事件间隔
-                            # 超时统一 600 秒；随 spawn argv 下发给 baton 执行
                             first_token_timeout_seconds=resolve_first_token_timeout_seconds(
                                 step, candidates, attempt_no
                             ),
@@ -2525,9 +2519,6 @@ class Engine:
                                 )
                                 is not None
                             ),
-                            # baton 采集的 stdout 失败原因：报告确认的两类恢复
-                            # 失败形态按稳定标记识别（quota / 登录等显式建立
-                            # 失败不带标记，不触发备用尝试）
                             failure_message=(job_row or {}).get("error_message"),
                         ):
                             fresh_fallback_used = True
@@ -2862,8 +2853,7 @@ class Engine:
                 # Iteration counts are rebuilt along the continuation chain
                 # (accumulated over every link; the loop-check steps read them)
                 iterations.update(await resume_rebuild_iterations(self._store, chain))
-                # detector 的轮基准沿接续链重建（读取转移审计行里记录的重置事件，
-                # Issue #158；判 true 跳出后中断再接续时，新一轮计数不丢失）
+
                 bases.update(await resume_rebuild_bases(self._store, chain))
                 # The activation registration counter is rebuilt from this turn's
                 # existing rows (subsequent transition hits of the continuation keep
@@ -3574,8 +3564,6 @@ class Engine:
             prompt_blocks=job_prompt_blocks,
             token=secrets.token_urlsafe(32),
             created_at=now_ts(),
-            # 无响应双计时（Issue #278）：格式化执行是单次执行（无候选可切换），
-            # 取单 provider 长值
             first_token_timeout_seconds=FIRST_TOKEN_TIMEOUT_LAST_CANDIDATE,
             event_gap_timeout_seconds=EVENT_GAP_TIMEOUT_SECONDS,
             job_id=job_id,
@@ -3989,13 +3977,8 @@ class Engine:
             if not rule.get("continue", False):
                 break  # a hit ends the evaluation (the default semantics)
 
-        # ---- 计数重置（Issue #158）：轮基准推进。重置事件随转移审计行落库
-        # （detail_json.resets：detector / watch / base / kind），接续重建
-        # （resume.rebuild_bases）按审计行 id 序读取、后者覆盖前者，不从 job
-        # 行推算——并行交错下「当时累计数」以引擎落库值为准。
         resets: list[dict] = []
-        # 显式重置：命中规则声明 reset:true（静态校验保证单目标且目标是某
-        # detector 的 watch）——走这条边进入即宣告新一轮开始
+
         for detail_rule in detail_rules:
             if not detail_rule["matched"]:
                 continue
@@ -4021,9 +4004,7 @@ class Engine:
                             "kind": "explicit",
                         }
                     )
-        # 自动重置：来源步骤是 detector、本轮判 true（达到上限）、全部转移目标
-        # 都不是 watch（跳出循环体，to:"end" 无目标视同跳出）——循环结束即
-        # 计数清零，下一轮重新计数；判 false 或目标含 watch 不清零
+
         from_def = steps.get(from_step)
         loop_value = (extracted or {}).get(DETECTOR_LOOP_ENTRY)
         if (
@@ -4201,20 +4182,14 @@ class Engine:
         if duration:
             fields["duration_ms"] = duration
         else:
-            # 终态时长补算（Issue #136）：job 全部被杀、没有一个上报 duration 时聚合
-            # 结果为 0、上面不会写。这里读一次 turn 行：行里缺 duration_ms 且
-            # started_at 存在时按 finished_at - started_at 补算；job 聚合已有值不进
-            # 本分支（不覆盖聚合结果）。
             turn_row = await self._store.get_turn(turn_id)
             if turn_row is not None and turn_row["duration_ms"] is None and turn_row["started_at"]:
                 fields["duration_ms"] = duration_ms(turn_row["started_at"], fields["finished_at"])
         await self._store.update_turn(turn_id, **fields)
-        # 工具调用的收尾结算随 tool_calls 表移除（2026-11-03 事件模型定稿）：
-        # 未闭合快照的结算由客户端在收到 turn 终态帧时完成（musical 侧）
+
         # The second refresh point of the "most recent task activity" semantics: the turn terminal state write
         await self._store.touch_session_activity(session_id, fields["finished_at"])
-        # final_response 一等事件：turn 的回复进入事件流（completed 且回复非空
-        # 才有；失败 / 中断终态按 §4.2 回复为空，不产生事件）
+
         response = fields.get("response_text")
         if status == "completed" and response:
             envelope = await self._store.insert_podium_event(

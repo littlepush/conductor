@@ -12,20 +12,20 @@ import { SKINS, useUiStore, type Skin } from "../../stores/ui";
 import { selectActiveServer, useServersStore } from "../../stores/servers";
 import styles from "./AppearancePage.module.css";
 
-// zustand v5 的选择器按 Object.is 判定变化：缺键时每次返回新的 [] 会引发
-// 无限重渲染（React #185），缺省值必须用模块级常量保持引用稳定。
+
+
 const EMPTY_SKINS: CustomSkin[] = [];
 
-// S3 设置 - 外观（designs/web/screens/S3-settings.png；musical Issue #123）：
-// 八套内置皮肤卡（实时预览各自配色）+ 本服务器自定义皮肤卡（预览经运行时
-// 变量注入，悬浮出现编辑铅笔）+ 两张虚线功能卡（New custom skin 进编辑器
-// 新建；Import skin file 选 .skin.json 解析，成功后暂存草稿进编辑器预填，
-// SAVE 才真正落库——导入是给新建表单填值的方式，不是静默创建）。
-// 皮肤选中值 = 内置名或自定义 id（stores/ui.ts），切换即时生效；自定义皮肤
-// 本体跟服务端走（stores/customSkins，api.md §4.8）。密度切换已于 2026-11-11
-// 移除。
 
-/** 导入识别失败的提示文案（可读，指到下一步动作）。 */
+
+
+
+
+
+
+
+
+
 function importErrorText(kind: "parse_error" | "not_a_skin" | "version_too_new"): string {
   switch (kind) {
     case "parse_error":
@@ -49,7 +49,7 @@ export function AppearancePage() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [importError, setImportError] = useState<string | null>(null);
 
-  /** Import 卡的文件选择回调：解析 → 暂存草稿 → 编辑器新建模式预填。 */
+
   const handleImportFile = async (file: File) => {
     setImportError(null);
     const result = parseSkinFile(await file.text());

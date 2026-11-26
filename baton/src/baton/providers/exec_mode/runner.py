@@ -1,13 +1,4 @@
-"""exec 模式执行器：子进程 + 超时 + 退出码映射（设计文档 §3.5）。
-
-无状态兜底 provider：每 turn 一次子进程执行（与 ACP 的 turn 级进程模型一致），
-无会话语义——binding 恒 miss、不写回、resumed=new、agent_session_id 恒空、
-每次全新上下文，保真度如实标注 degraded。
-
-退出码映射（§2.12）：0 → end_turn；超时被杀 → cancelled；非 0 → error
-（附 error 事件，携带退出码与 stderr 尾巴）。
-安全同红线：命令必须来自内置 catalog（resolve 闸门保证）。
-"""
+"""Runner module."""
 
 from __future__ import annotations
 
@@ -46,7 +37,7 @@ _STDERR_TAIL_LINES = 8
 
 
 class ExecProvider:
-    """exec 模式 provider：每 turn 一次子进程执行。"""
+    """Exec Provider."""
 
     def __init__(self, entry: ProviderEntry) -> None:
         self._entry = entry
@@ -54,11 +45,7 @@ class ExecProvider:
         self.mode = entry.mode
 
     async def start(self) -> None:
-        """启动自检：安装校验 + exec 字段合法性。不 spawn 进程。
-
-        校验通过后把 command 换成解析出的绝对路径——PATH 里没有该命令时
-        照样能拉起 agent（设计决定 D-7 的三层解析）。
-        """
+        """Start."""
         resolution = resolve_provider_binary(self._entry)
         if not resolution.path:
             raise StartupCheckError(provider_binary_error(self._entry, resolution))
@@ -87,14 +74,7 @@ class ExecProvider:
         *,
         human_request_wait: bool = True,
     ) -> ExecSession:
-        """打开 exec 会话：无状态——binding 恒按 miss 处理（§3.5），resumed=new。
-
-        exec 模式无 agent 概念（评审决策 11）：携带 --agent 即配置非法（退出码 2）。
-        exec 模式无 ACP 会话（设计 D4 情形④）：携带 thought_level / model 降级
-        不抛异常，原因分别记录在 session.thought_level_apply_error /
-        session.model_apply_error，turn 照常执行。
-        exec 模式没有反向请求通道，人工请求相关的参数不生效。
-        """
+        """Open session."""
         if agent:
             raise StartupCheckError(
                 f"provider {self.name} runs in exec mode (it has no agent concept), so --agent is not supported: {agent}"
@@ -114,11 +94,11 @@ class ExecProvider:
         return session
 
     async def stop(self) -> None:
-        """provider 级资源回收：无。"""
+        """Stop."""
 
 
 class ExecSession:
-    """一次 exec 会话：单 turn 子进程执行，产出归一化事件流。"""
+    """Exec Session."""
 
     def __init__(self, entry: ProviderEntry, workdir: str, baton_instance: str) -> None:
         self._entry = entry
@@ -128,36 +108,32 @@ class ExecSession:
         self._cancel_requested = False
         self._turn_seq = itertools.count(1)
         self._tool_seq = itertools.count(1)
-        # 会话语义（§3.5）：无状态
-        self.agent_session_id = ""  # 恒空：exec 无 provider 会话 id
-        self.resumed = "new"
-        # thought_level 降级原因（设计 D4 情形④）：exec 模式恒无法设置，非空即降级
-        self.thought_level_apply_error: str | None = None
-        # model 降级原因（Issue #21）：exec 模式恒无法指定，非空即降级
-        self.model_apply_error: str | None = None
 
-    # ---- 属性 ----
+        self.agent_session_id = ""
+        self.resumed = "new"
+
+        self.thought_level_apply_error: str | None = None
+
+        self.model_apply_error: str | None = None
 
     @property
     def baton_instance(self) -> str:
-        """进程随机标识（与 AcpSession.baton_instance 对齐，事件 envelope 回填用）。"""
+        """Baton instance."""
         return self._baton_instance
 
     @property
     def fidelity(self) -> str:
-        """保真度：degraded（静态标定）。"""
+        """Fidelity."""
         from baton.catalog import fidelity_of
 
         return fidelity_of(self._entry)
 
     def capability_summary(self) -> str:
-        """session_started 的能力摘要（exec 无运行时探测，如实标注形态）。"""
+        """Capability summary."""
         return f"prompt_via={self._entry.prompt_via}, parser={self._entry.parser}"
 
-    # ---- turn 执行 ----
-
     async def prompt(self, turn: TurnContext, blocks: list[dict]):
-        """执行一个 turn：spawn → 流式解析 stdout → 退出码映射 → turn_finished。"""
+        """Prompt."""
         parser = build_parser(self._entry.parser)
         message_id = f"exec_{next(self._turn_seq):06d}"
         yield make_event(
@@ -177,7 +153,6 @@ class ExecSession:
             stdin=asyncio.subprocess.PIPE if self._entry.prompt_via == "stdin" else None,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
-            # PDEATHSIG 双保险（内核侧）：baton 死 → 内核终止 exec 子进程
             preexec_fn=_preexec_set_pdeathsig,
         )
         if self._entry.prompt_via == "stdin" and self._proc.stdin is not None:
@@ -190,8 +165,6 @@ class ExecSession:
         queue: asyncio.Queue = asyncio.Queue()
         stdout_task = asyncio.create_task(self._read_stdout(queue, parser))
 
-        # 消费循环：解析条目与进程退出赛跑，条目即到即发（流式）。
-        # 未决的 queue.get 任务必须先取消再分支（否则僵尸 get 会偷走后续条目）。
         deadline = started + self._entry.timeout_seconds
         loop = asyncio.get_running_loop()
         proc = self._proc
@@ -209,12 +182,10 @@ class ExecSession:
                 return_when=asyncio.FIRST_COMPLETED,
             )
             if get_task not in done:
-                # get 未决：先取消（条目仍在队列，不会丢），再按分支处理
                 get_task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
                     await get_task
                 if pending_wait in done:
-                    # 进程已退：阻塞排空到 EOF 哨兵（哨兵由收循环 finally 保证）
                     while True:
                         item = await queue.get()
                         if item is None:
@@ -222,7 +193,7 @@ class ExecSession:
                         for event in self._item_events(item, turn, message_id):
                             yield event
                     break
-                # 超时：杀进程（§2.12 → cancelled），收循环随 EOF 收尾
+
                 timed_out = True
                 self._kill()
                 break
@@ -255,7 +226,7 @@ class ExecSession:
                 "stop_reason": stop_reason,
                 "usage": None,
                 "duration_ms": duration_ms,
-                "open_tool_calls": [],  # exec 无长生命周期工具
+                "open_tool_calls": [],
             },
             ctx_session_id=turn.session_id,
             provider=self._entry.name,
@@ -263,7 +234,7 @@ class ExecSession:
         )
 
     async def cancel(self) -> None:
-        """取消在途 turn：杀子进程（退出码映射为 cancelled，§2.12）。"""
+        """Cancel."""
         self._cancel_requested = True
         self._kill()
 
@@ -274,21 +245,19 @@ class ExecSession:
         choice: object,
         text: object,
     ) -> bool:
-        """exec 模式没有反向请求通道，没有人工请求可决定（恒 False）。"""
+        """Resolve human request."""
         return False
 
     async def close(self) -> None:
-        """结束会话：exec 进程随 turn 结束，无持久资源。"""
+        """Close."""
         self._kill()
 
     def kill_child(self) -> None:
-        """同步立即终止 exec 子进程（父死路径专用，无优雅窗口）。"""
+        """Kill child."""
         self._kill()
 
-    # ---- 内部 ----
-
     def _render_argv(self, blocks: list[dict]) -> list[str]:
-        """渲染 argv：argv 模式下 {prompt} 占位替换（无占位则追加为最后一个参数）。"""
+        """Render argv."""
         if self._entry.prompt_via != "argv":
             return list(self._entry.args)
         prompt = prompt_text(blocks)
@@ -298,7 +267,7 @@ class ExecSession:
         return rendered
 
     async def _read_stdout(self, queue: asyncio.Queue, parser) -> None:
-        """逐行读 stdout → 解析条目入队，EOF 后放哨兵。"""
+        """Read stdout."""
         proc = self._proc
         assert proc is not None and proc.stdout is not None
         try:
@@ -311,7 +280,7 @@ class ExecSession:
         except asyncio.CancelledError:
             raise
         finally:
-            queue.put_nowait(None)  # EOF 哨兵
+            queue.put_nowait(None)
 
     def _kill(self) -> None:
         proc = self._proc
@@ -319,7 +288,7 @@ class ExecSession:
             proc.kill()
 
     def _map_exit_code(self, rc: int | None, timed_out: bool) -> str:
-        """退出码映射（§3.5）：0 → end_turn；超时被杀 → cancelled；非 0 → error。"""
+        """Map exit code."""
         if timed_out or self._cancel_requested:
             return "cancelled"
         if rc == 0:
@@ -327,7 +296,7 @@ class ExecSession:
         return "error"
 
     def _item_events(self, item, turn: TurnContext, message_id: str) -> list[BatonEvent]:
-        """解析条目 → 归一化事件（文本块 / 工具调用 / error）。"""
+        """Item events."""
         if item.kind == KIND_TEXT:
             return [
                 make_event(
@@ -394,7 +363,7 @@ class ExecSession:
 
 
 def _prompt_summary(blocks: list[dict]) -> str:
-    """首段文本截断（turn_started 的 prompt_summary）。"""
+    """Prompt summary."""
     for block in blocks:
         if isinstance(block, dict) and block.get("type") == "text":
             text = str(block.get("text", "")).strip()

@@ -1,18 +1,4 @@
-"""The conductor site pages (design doc §4 address table; designs/web "S4 系列").
-
-The five static pages — home, login, register, services and the device
-authorization confirmation — are served straight from this package's
-``site`` directory so the wheel carries them with the code. ``/`` is the
-product home, ``/login`` / ``/register`` the account pages, ``/services``
-the signed-in list and ``/activate`` the podium login confirmation; the
-page assets live under ``/site/``. Every page is public HTML: the browser
-decides what to show after calling the account APIs, so the server never
-needs per-page session logic (design doc §8: expired sessions jump to
-``/login`` from the page itself).
-
-Usage examples:
-    register_site_routes(app)   # called from server.create_app
-"""
+"""Site pages module."""
 
 from __future__ import annotations
 

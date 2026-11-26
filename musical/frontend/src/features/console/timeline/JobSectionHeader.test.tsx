@@ -41,20 +41,20 @@ function headerNode(job: Job): Extract<TimelineNode, { type: "job_header" }> {
   return { type: "job_header", key: `job_header:${job.job_id}`, sortTime: job.started_at ?? "", subagent: null, job, ordinal: 1 };
 }
 
-// 多 provider 候选的尝试标记（与 iteration 的 i{n} 同口径）：第 1 次尝试不标，
-// 切换后的第 2 次起显示 a{n}；分段头的 provider 是该次尝试的实际执行者。
-describe("JobSectionHeader 尝试标记（providers 候选切换）", () => {
-  it("attempt_no 为第 1 次时不显示尝试标记", () => {
+
+
+describe("JobSectionHeader (providers)", () => {
+  it("attempt_no 1 times when show", () => {
     render(<JobSection header={headerNode(makeJob({ attempt_no: 1 }))} nodes={[]} renderNode={() => null} />);
     expect(screen.getByText(/JOB #1 · design/).textContent).not.toContain("a1");
   });
 
-  it("attempt_no 为 null（旧数据 / 非候选尝试）时不显示尝试标记", () => {
+  it("attempt_no null(old data /) when show", () => {
     render(<JobSection header={headerNode(makeJob({ attempt_no: null }))} nodes={[]} renderNode={() => null} />);
     expect(screen.getByText(/JOB #1 · design/).textContent).not.toContain("· a");
   });
 
-  it("attempt_no ≥ 2 时芯片显示 a{n}，分段头带该次尝试的实际 provider", () => {
+  it("attempt_no ≥ 2 when show a{n}, actual provider", () => {
     render(
       <JobSection
         header={headerNode(makeJob({ attempt_no: 2, previous_job_id: "jb_0", provider: "codex" }))}
@@ -68,13 +68,13 @@ describe("JobSectionHeader 尝试标记（providers 候选切换）", () => {
   });
 });
 
-describe("JobSectionHeader 执行者展示（模板执行可见性）", () => {
+describe("JobSectionHeader (template)", () => {
   it("labels sub-template wrappers without inventing an agent", () => {
     render(<JobSection header={headerNode(makeJob({ step_type: "sub_template", provider: "sub_template", started_at: null, duration_ms: null }))} nodes={[]} renderNode={() => null} />);
     expect(screen.getByText("Sub-template")).toBeTruthy();
     expect(screen.queryByText(/^sub_template$/)).toBeNull();
   });
-  it("agent 步骤显示真实执行者 provider · agent，不显示类型标签", () => {
+  it("agent step show provider · agent, show", () => {
     render(
       <JobSection
         header={headerNode(makeJob({ step_type: "agent", provider: "opencode", agent: "archer" }))}
@@ -86,7 +86,7 @@ describe("JobSectionHeader 执行者展示（模板执行可见性）", () => {
     expect(screen.queryByText(/^Agent$/)).toBeNull();
   });
 
-  it("human / 内置步骤显示类型标签，不显示 provider", () => {
+  it("human / built-in step show show provider", () => {
     const { unmount } = render(
       <JobSection header={headerNode(makeJob({ step_type: "human", provider: "kimi" }))} nodes={[]} renderNode={() => null} />);
     expect(screen.getByText("Human")).toBeTruthy();

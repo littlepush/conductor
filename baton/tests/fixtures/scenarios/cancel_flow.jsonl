@@ -1,4 +1,4 @@
 {"op":"caps","resume":true,"loadSession":true}
-{"op":"notify","update":{"sessionUpdate":"agent_message_chunk","messageId":"m1","content":{"type":"text","text":"开始干活"}}}
+{"op":"notify","update":{"sessionUpdate":"agent_message_chunk","messageId":"m1","content":{"type":"text","text":"dawn wind blue wave"}}}
 {"op":"wait_cancel"}
 {"op":"stop","stopReason":"end_turn"}

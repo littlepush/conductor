@@ -102,7 +102,7 @@ async def test_transitions_fields_match_store_rows(podium_config) -> None:
     detail (parsed into an object) / next_step_id / created_at, in ascending id order."""
     async with running_podium(podium_config) as pod:
         session_id = await make_session(pod.store, default_workdir=WORKDIR)
-        turn_id = await make_turn(pod, session_id, "编排任务")
+        turn_id = await make_turn(pod, session_id, "orchestration task")
         await add_transition(
             pod,
             turn_id,
@@ -146,7 +146,7 @@ async def test_transitions_attribution_404(podium_config) -> None:
     async with running_podium(podium_config) as pod:
         session_a = await make_session(pod.store, default_workdir=WORKDIR)
         session_b = await make_session(pod.store, default_workdir=WORKDIR)
-        turn_a = await make_turn(pod, session_a, "会话 A 的任务")
+        turn_a = await make_turn(pod, session_a, "session A of task")
         await add_transition(
             pod,
             turn_a,
@@ -171,7 +171,7 @@ async def test_transitions_paging(podium_config) -> None:
     """Pagination: limit / offset only slice the page and do not change total; an empty page returns empty items."""
     async with running_podium(podium_config) as pod:
         session_id = await make_session(pod.store, default_workdir=WORKDIR)
-        turn_id = await make_turn(pod, session_id, "编排任务")
+        turn_id = await make_turn(pod, session_id, "orchestration task")
         for index in range(5):
             await add_transition(
                 pod,
@@ -212,8 +212,8 @@ async def test_transitions_empty_and_isolation(podium_config) -> None:
     """A turn without transition records returns an empty list; other turns' records do not leak."""
     async with running_podium(podium_config) as pod:
         session_id = await make_session(pod.store, default_workdir=WORKDIR)
-        turn_with = await make_turn(pod, session_id, "有记录的")
-        turn_without = await make_turn(pod, session_id, "无记录的")
+        turn_with = await make_turn(pod, session_id, "with hazel frost glade meadow")
+        turn_without = await make_turn(pod, session_id, "without hazel frost glade meadow")
         await add_transition(
             pod,
             turn_with,

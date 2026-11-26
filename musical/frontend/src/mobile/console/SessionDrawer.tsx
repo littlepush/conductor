@@ -100,8 +100,8 @@ export function SessionDrawer({
                 onClose();
               }}
               onCloseItem={(server, item) => {
-                // 关闭实例（纯浏览器侧）；关的是当前会话 → 回 HOME（mobile 无
-                // 侧栏链，web 的「切到最近实例」在 mobile 由 HOME 承担）
+
+
                 closeInstance(
                   { serverId: server.id, sessionId: item.session_id },
                   currentServerId && currentSid ? { serverId: currentServerId, sessionId: currentSid } : null,
@@ -151,14 +151,14 @@ function DrawerGroup({
         {state === "reconnecting" ? <span className={styles.drawerCount}>reconnecting</span> : null}
         {state === "offline" ? <span className={styles.drawerCount}>offline</span> : null}
       </div>
-      {/* offline 组收起；reconnecting 服务端可达，列表照常展开（2026-11-07 重设计） */}
+      {}
       {listable
         ? group.items.map((item) => {
             const isCurrent = currentServerId === group.server.id && currentSid === item.session_id;
             const dot = sessionDot(item, false);
             const activeStatus = item.active_turn?.status ?? null;
-            // 等待读数：快照 status 或 waiting_human 字段（turn 行在等待期间保持
-            // running，状态列读不出等待，api.md §4.3）
+
+
             const waiting = activeStatus === "waiting_human" || item.waiting_human === true;
             return (
               <div

@@ -3,10 +3,10 @@ import { afterEach, describe, expect, it } from "vitest";
 import { SKIN_COLOR_KEYS, type SkinColors } from "./api/customSkins";
 import { parseSkinFile, serializeSkinFile, skinFileName, SKIN_FILE_TYPE, type SkinFile } from "./skinFile";
 
-// 皮肤文件序列化 / 解析的单元测试（musical Issue #123 方案 §4.5）：
-// 导出 -> 导入 round-trip 16 值一致（含 8 位 hex 的 err-soft）；三道识别
-// （解析失败 / 不是皮肤文件 / 版本过新）各有可读结果；顶层未知键忽略；
-// colors 键集不符拒绝、单值非法透传给编辑器字段错误态。
+
+
+
+
 
 function fullColors(): SkinColors {
   return {
@@ -29,12 +29,12 @@ function fullColors(): SkinColors {
   };
 }
 
-describe("skinFile", () => {
+describe("documented behavior", () => {
   afterEach(() => {
     document.querySelectorAll("a[data-skin-file-download]").forEach((el) => el.remove());
   });
 
-  it("serialize 带识别字段与 16 键；round-trip 后 16 值一致（含 err-soft 8 位）", () => {
+  it("serialize and 16 key;round-trip after 16 (contain err-soft 8 position)", () => {
     const file = serializeSkinFile({ name: " Ember ", base_skin: "terminal", colors: fullColors() });
     expect(file.type).toBe(SKIN_FILE_TYPE);
     expect(file.version).toBe(1);
@@ -50,12 +50,12 @@ describe("skinFile", () => {
     expect(parsed.file.colors["err-soft"]).toBe("#F926721F");
   });
 
-  it("非法 JSON 文本 -> parse_error", () => {
+  it("invalid JSON text -> parse_error", () => {
     expect(parseSkinFile("{not json").kind).toBe("parse_error");
     expect(parseSkinFile("").kind).toBe("parse_error");
   });
 
-  it("type 不符 / 缺 colors / 非对象 -> not_a_skin", () => {
+  it("type / missing colors / -> not_a_skin", () => {
     const base = serializeSkinFile({ name: "x", base_skin: null, colors: fullColors() });
     expect(parseSkinFile(JSON.stringify({ ...base, type: "other" })).kind).toBe("not_a_skin");
     const noColors = JSON.parse(JSON.stringify(base)) as Record<string, unknown>;
@@ -64,7 +64,7 @@ describe("skinFile", () => {
     expect(parseSkinFile(JSON.stringify([1])).kind).toBe("not_a_skin");
   });
 
-  it("colors 键集不符（缺键 / 多键）-> not_a_skin", () => {
+  it("colors (/)-> not_a_skin", () => {
     const file = serializeSkinFile({ name: "x", base_skin: null, colors: fullColors() });
     const missing = { ...file, colors: { ...fullColors() } } as SkinFile;
     delete (missing.colors as Record<string, string>)["accent"];
@@ -73,13 +73,13 @@ describe("skinFile", () => {
     expect(parseSkinFile(JSON.stringify(extra)).kind).toBe("not_a_skin");
   });
 
-  it("version 大于支持值 -> version_too_new 并带版本号", () => {
+  it("version -> version_too_new", () => {
     const file = { ...serializeSkinFile({ name: "x", base_skin: null, colors: fullColors() }), version: 2 };
     const result = parseSkinFile(JSON.stringify(file));
     expect(result).toEqual({ kind: "version_too_new", version: 2 });
   });
 
-  it("单值非法不整份拒绝：ok 透传，由编辑器字段错误态拦截", () => {
+  it("decline:ok pass through, error", () => {
     const file = serializeSkinFile({ name: "x", base_skin: null, colors: { ...fullColors(), accent: "orange" } });
     const result = parseSkinFile(JSON.stringify(file));
     expect(result.kind).toBe("ok");
@@ -87,13 +87,13 @@ describe("skinFile", () => {
     expect(result.file.colors.accent).toBe("orange");
   });
 
-  it("顶层未知键忽略（向前兼容）", () => {
+  it("handles the documented case", () => {
     const file = { ...serializeSkinFile({ name: "x", base_skin: null, colors: fullColors() }), futureField: true };
     const result = parseSkinFile(JSON.stringify(file));
     expect(result.kind).toBe("ok");
   });
 
-  it("skinFileName 把文件系统非法字符替换为 -，空名落回 skin", () => {
+  it("skinFileName the file replace -, empty skin", () => {
     expect(skinFileName("My Paper")).toBe("My-Paper.skin.json");
     expect(skinFileName("a/b\\c:d")).toBe("a-b-c-d.skin.json");
     expect(skinFileName("   ")).toBe("skin.skin.json");

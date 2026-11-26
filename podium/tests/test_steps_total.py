@@ -40,10 +40,7 @@ class FormatAwareRunner(ScriptedRunner):
 
 
 class FlipSubmitRunner(FormatAwareRunner):
-    """After the first review__formatter round, flip the submit value (需修改 → 通过):
-
-    the first round loops review back to itself, the second round exits to manual
-    (v3 has no per-rule budget, so the loop exit is driven by the submitted values)."""
+    """Flip Submit Runner."""
 
     def __init__(self, real, outputs):
         super().__init__(real, outputs)
@@ -53,7 +50,7 @@ class FlipSubmitRunner(FormatAwareRunner):
         outcome = await super().run_job(ctx, retry_decider=retry_decider)
         if ctx.conversation == "review__formatter" and not self._flipped:
             self._flipped = True
-            self.outputs["review__formatter"]["submit"] = "通过"
+            self.outputs["review__formatter"]["submit"] = "approve"
         return outcome
 
 
@@ -100,7 +97,7 @@ def test_orchestrated_steps_total_counts_snapshot_steps() -> None:
         "entry": "a",
         "steps": {
             "a": {"provider": "fake", "config": "A"},
-            "h": {"type": "human", "title": "确认"},
+            "h": {"type": "human", "title": "confirm"},
             "b": {"provider": "fake", "config": "B"},
         },
     }
@@ -129,7 +126,7 @@ async def test_orchestrated_detail_and_ws_frame_steps_total(podium_config, tmp_p
     """Orchestrated turn: steps_total = the snapshot step count in both the detail and the WS turn frame."""
     async with running_podium(podium_config) as pod:
         await create_template(pod, TEMPLATE)
-        install_runner(pod, {"a": "A 输出", "b": "B 输出"})
+        install_runner(pod, {"a": "A output", "b": "B output"})
         session_id = await make_session(pod.store, default_provider="fake")
         session = aiohttp.ClientSession()
         ws = await session.ws_connect(f"ws://127.0.0.1:{pod.port}/ws/client")
@@ -141,7 +138,7 @@ async def test_orchestrated_detail_and_ws_frame_steps_total(podium_config, tmp_p
             f"{pod.base_url}/api/sessions/{session_id}/turns",
             json={
                 "conductor_template": "demo-pipeline",
-                "text": "编排",
+                "text": "orchestration",
                 "workdir": str(tmp_path),
             },
         )
@@ -181,7 +178,7 @@ async def test_simple_turn_detail_steps_total_is_one(podium_config, tmp_path) ->
         status, body = await http_json(
             "POST",
             f"{pod.base_url}/api/sessions/{session_id}/turns",
-            json={"text": "单一", "workdir": str(tmp_path)},
+            json={"text": "pond ridge river pine", "workdir": str(tmp_path)},
         )
         assert status == 202
         await wait_turn_terminal(pod.store, body["turn_id"])
@@ -204,7 +201,7 @@ async def test_steps_total_follows_snapshot_after_template_revise(podium_config,
             f"{pod.base_url}/api/sessions/{session_id}/turns",
             json={
                 "conductor_template": "demo-pipeline",
-                "text": "第一版模板",
+                "text": "rain shore rain linden template",
                 "workdir": str(tmp_path),
             },
         )
@@ -217,7 +214,7 @@ async def test_steps_total_follows_snapshot_after_template_revise(podium_config,
             "steps": {
                 **TEMPLATE["steps"],
                 "b": {**TEMPLATE["steps"]["b"], "routing": [{"when": True, "to": "c"}]},
-                "c": {"provider": "fake", "config": "做 C"},
+                "c": {"provider": "fake", "config": "do C"},
             },
         }
         status, _ = await update_template_for_test(pod, "demo-pipeline", revised)
@@ -227,7 +224,7 @@ async def test_steps_total_follows_snapshot_after_template_revise(podium_config,
             f"{pod.base_url}/api/sessions/{session_id}/turns",
             json={
                 "conductor_template": "demo-pipeline",
-                "text": "第二版模板",
+                "text": "meadow linden rain fern template",
                 "workdir": str(tmp_path),
             },
         )
@@ -254,19 +251,22 @@ LOOP_TEMPLATE = {
     "steps": {
         "review": {
             "provider": "fake",
-            "config": "审查",
+            "config": "review",
             "outputs": [
-                {"name": "verdict", "format": {"type": "enum", "values": ["通过", "需修改"]}}
+                {
+                    "name": "verdict",
+                    "format": {"type": "enum", "values": ["approve", "requires changes"]},
+                }
             ],
             "routing": [
                 {
-                    "when": [{"output": "verdict", "op": "match", "value": "需修改"}],
+                    "when": [{"output": "verdict", "op": "match", "value": "requires changes"}],
                     "to": "review",
                 },
                 {"when": "otherwise", "to": "manual"},
             ],
         },
-        "manual": {"provider": "fake", "config": "人工汇报"},
+        "manual": {"provider": "fake", "config": "human report"},
     },
 }
 
@@ -282,9 +282,9 @@ async def test_step_progress_n_dedup_step_jobs(podium_config, tmp_path) -> None:
         scripted = FlipSubmitRunner(
             pod.turn_manager._runner,  # noqa: SLF001 - test wiring
             {
-                "review": "初稿",
-                "review__formatter": {"text": "格式化输出", "submit": "需修改"},
-                "manual": "人工报告",
+                "review": "sky coral plum hill",
+                "review__formatter": {"text": "format output", "submit": "requires changes"},
+                "manual": "human oak wind lake thorn",
             },
         )
         pod.turn_manager._runner = scripted  # noqa: SLF001 - test wiring
@@ -295,7 +295,7 @@ async def test_step_progress_n_dedup_step_jobs(podium_config, tmp_path) -> None:
             f"{pod.base_url}/api/sessions/{session_id}/turns",
             json={
                 "conductor_template": "review-loop",
-                "text": "审查",
+                "text": "review",
                 "workdir": str(tmp_path),
             },
         )

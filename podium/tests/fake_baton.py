@@ -46,7 +46,7 @@ def provider_stdout(argv: list[str]) -> str | None:
         return None
     stdout = table.get(argv[2])
     if isinstance(stdout, dict):
-        return json.dumps(stdout)  # 容忍 dict 值：注入侧少一层 json.dumps 更自然
+        return json.dumps(stdout)
     return stdout if isinstance(stdout, str) else None
 
 

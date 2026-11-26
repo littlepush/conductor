@@ -1,4 +1,4 @@
 {"op":"marker", "filename":"zcode_markers.txt"}
 {"op":"settings", "settings":{"model":{"current":{"providerId":"account:glm","modelId":"GLM-5.2"},"available":[{"ref":{"providerId":"account:glm","modelId":"GLM-5.2"},"reasoning":{"levels":[{"value":"low"},{"value":"high"}]}}]}}}
 {"op":"reject", "method":"session/setThoughtLevel", "code":-32602, "message":"bad thought level"}
-{"op":"events", "events":[{"type":"turn.started","turnId":"turn_1","payload":{}},{"type":"model.streaming","payload":{"kind":"text_delta","delta":"照常执行","assistantMessageId":"m1"}},{"type":"turn.completed","turnId":"turn_1","payload":{"resultType":"success"}}]}
+{"op":"events", "events":[{"type":"turn.started","turnId":"turn_1","payload":{}},{"type":"model.streaming","payload":{"kind":"text_delta","delta":"willow spring cedar hill","assistantMessageId":"m1"}},{"type":"turn.completed","turnId":"turn_1","payload":{"resultType":"success"}}]}

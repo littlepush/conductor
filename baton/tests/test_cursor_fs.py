@@ -1,4 +1,4 @@
-"""cursor-fs 采集通道测试：CLI 技能源全目录的 skills 磁盘发现。"""
+"""Test cursor fs module."""
 
 import asyncio
 from pathlib import Path
@@ -11,7 +11,7 @@ def _make_skill(root: Path, name: str, description: str) -> None:
     skill_dir = root / name
     skill_dir.mkdir(parents=True)
     (skill_dir / "SKILL.md").write_text(
-        f"---\nname: {name}\ndescription: {description}\n---\n正文不进输出\n",
+        f"---\nname: {name}\ndescription: {description}\n---\nbody exclude output\n",
         encoding="utf-8",
     )
 
@@ -26,7 +26,7 @@ def _collect(cursor_root: Path, external_home: Path) -> ChannelResult:
 
 
 def test_collects_skills_from_builtin_dir(tmp_path: Path) -> None:
-    """收录规则：frontmatter name / description 必填，正文不进输出。"""
+    """Test that collects skills from builtin dir."""
     home = tmp_path / "cursor"
     skills = home / "skills-cursor"
     _make_skill(skills, "create-rule", "Create Cursor rules")
@@ -40,10 +40,10 @@ def test_collects_skills_from_builtin_dir(tmp_path: Path) -> None:
 
 
 def test_missing_description_skipped(tmp_path: Path) -> None:
-    """缺 description（或缺 name）的技能跳过，不影响其余收录。"""
+    """Test that missing description skipped."""
     home = tmp_path / "cursor"
     skills = home / "skills-cursor"
-    _make_skill(skills, "good", "有描述")
+    _make_skill(skills, "good", "with description")
     bad = skills / "bad"
     bad.mkdir()
     (bad / "SKILL.md").write_text("---\nname: bad\n---\n", encoding="utf-8")
@@ -52,7 +52,7 @@ def test_missing_description_skipped(tmp_path: Path) -> None:
 
 
 def test_all_sources_missing_is_empty_with_warning(tmp_path: Path) -> None:
-    """全部技能源目录都不存在（CLI 未装 / 版本差异）：空结果 + 一条 warning。"""
+    """Test that all sources missing is empty with warning."""
     result = _collect(tmp_path / "nowhere", tmp_path / "external")
     assert result.skills == []
     assert len(result.warnings) == 1
@@ -60,15 +60,15 @@ def test_all_sources_missing_is_empty_with_warning(tmp_path: Path) -> None:
 
 
 def test_scans_all_sources(tmp_path: Path) -> None:
-    """六个扫描源（Issue #173）：cursor 双目录 + 外部四个工具目录都参与收录。"""
+    """Test that scans all sources."""
     home = tmp_path / "cursor"
     external = tmp_path / "external"
-    _make_skill(home / "skills", "user-personal", "cursor 用户个人技能")
-    _make_skill(home / "skills-cursor", "builtin-one", "CLI 内置技能")
-    _make_skill(external / ".claude" / "skills", "from-claude", "claude 目录技能")
-    _make_skill(external / ".codex" / "skills", "from-codex", "codex 目录技能")
-    _make_skill(external / ".grok" / "skills", "from-grok", "grok 目录技能")
-    _make_skill(external / ".agents" / "skills", "shared-one", "跨工具共享技能")
+    _make_skill(home / "skills", "user-personal", "cursor user mist marsh bay wave")
+    _make_skill(home / "skills-cursor", "builtin-one", "CLI built-in skill")
+    _make_skill(external / ".claude" / "skills", "from-claude", "claude directory skill")
+    _make_skill(external / ".codex" / "skills", "from-codex", "codex directory skill")
+    _make_skill(external / ".grok" / "skills", "from-grok", "grok directory skill")
+    _make_skill(external / ".agents" / "skills", "shared-one", "harbor violet meadow lake")
     result = _collect(home, external)
     assert sorted(s.name for s in result.skills) == [
         "builtin-one",
@@ -82,43 +82,43 @@ def test_scans_all_sources(tmp_path: Path) -> None:
 
 
 def test_shared_agents_dir_scanned(tmp_path: Path) -> None:
-    """共享目录 ~/.agents/skills 参与扫描（2026-11-13 真机核实 cursor 已识别）。"""
+    """Test that shared agents dir scanned."""
     home = tmp_path / "cursor"
     external = tmp_path / "external"
-    _make_skill(home / "skills-cursor", "builtin-one", "内置技能")
-    _make_skill(external / ".agents" / "skills", "gitlab-ci", "共享目录技能")
+    _make_skill(home / "skills-cursor", "builtin-one", "built-in skill")
+    _make_skill(external / ".agents" / "skills", "gitlab-ci", "shared directory skill")
     result = _collect(home, external)
-    # 收录顺序 = 扫描源顺序：共享目录（第 5 源）先于内置目录（第 6 源）
+
     assert [s.name for s in result.skills] == ["gitlab-ci", "builtin-one"]
 
 
 def test_same_name_first_source_wins(tmp_path: Path) -> None:
-    """同名技能先到者优先：扫描顺序照抄 cursor CLI 技能源列表（cursor/skills 最先）。"""
+    """Test that same name first source wins."""
     home = tmp_path / "cursor"
     external = tmp_path / "external"
-    _make_skill(home / "skills", "dup", "cursor 用户目录版本")
-    _make_skill(home / "skills-cursor", "dup", "内置目录版本")
-    _make_skill(external / ".agents" / "skills", "dup", "共享目录版本")
+    _make_skill(home / "skills", "dup", "cursor user directory version")
+    _make_skill(home / "skills-cursor", "dup", "built-in directory version")
+    _make_skill(external / ".agents" / "skills", "dup", "shared directory version")
     result = _collect(home, external)
     assert [s.name for s in result.skills if s.name == "dup"] == ["dup"]
-    assert result.skills[0].description == "cursor 用户目录版本"
+    assert result.skills[0].description == "cursor user directory version"
 
 
 def test_external_dirs_follow_real_home_not_cursor_config_dir(tmp_path: Path) -> None:
-    """外部目录固定真实系统主目录：CURSOR_CONFIG_DIR 转移不影响它们（kimi-fs 同约定）。"""
+    """Test that external dirs follow real home not cursor config dir."""
     moved_cursor_root = tmp_path / "moved-cursor"
     real_home = tmp_path / "real-home"
-    _make_skill(moved_cursor_root / "skills-cursor", "builtin-one", "内置技能")
-    _make_skill(real_home / ".agents" / "skills", "shared-one", "共享技能")
+    _make_skill(moved_cursor_root / "skills-cursor", "builtin-one", "built-in skill")
+    _make_skill(real_home / ".agents" / "skills", "shared-one", "shared skill")
     result = _collect(moved_cursor_root, real_home)
     assert sorted(s.name for s in result.skills) == ["builtin-one", "shared-one"]
 
 
 def test_partial_sources_missing_no_warning(tmp_path: Path) -> None:
-    """部分源目录缺失是常态（各机器差异），不告警；存在的源正常收录。"""
+    """Test that partial sources missing no warning."""
     home = tmp_path / "cursor"
     external = tmp_path / "external"
-    _make_skill(external / ".agents" / "skills", "shared-one", "共享技能")
-    result = _collect(home, external)  # home 下任何目录都没建
+    _make_skill(external / ".agents" / "skills", "shared-one", "shared skill")
+    result = _collect(home, external)
     assert [s.name for s in result.skills] == ["shared-one"]
     assert result.warnings == []

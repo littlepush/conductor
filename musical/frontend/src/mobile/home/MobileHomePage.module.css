@@ -10,7 +10,7 @@
   color: var(--text-primary);
 }
 
-/* ---------- 顶栏（HOME 专属：Logo 组 + 在线徽章 + palette / >_ / ⚙） ---------- */
+
 
 .topbar {
   display: flex;
@@ -68,7 +68,7 @@
   white-space: nowrap;
 }
 
-/* 分组计数段语义色（2026-11-07 徽章三态重设计：无圆点，各段取状态色） */
+
 .segOnline {
   color: var(--ok);
 }
@@ -102,7 +102,7 @@
   background: var(--glass-fill);
 }
 
-/* 皮肤下拉浮层（palette 触发，与 web 同语义：三内置皮肤存 conductor.skin） */
+
 .skinMenuAnchor {
   position: relative;
   display: inline-flex;
@@ -141,7 +141,7 @@
   color: var(--accent);
 }
 
-/* ---------- 搜索 + NEW SESSION ---------- */
+
 
 .searchRow {
   display: flex;
@@ -200,7 +200,7 @@
   cursor: pointer;
 }
 
-/* ---------- 分组列表 ---------- */
+
 
 .list {
   flex: 1;
@@ -243,7 +243,7 @@
   color: var(--err);
 }
 
-/* 条目：普通两行 52；在途（带状态行）三行 64；选中态左缘线 + accent-soft */
+
 .item {
   position: relative;
   display: block;
@@ -287,14 +287,14 @@
   border-radius: 99px;
 }
 
-/* 条目状态圆点六值（行内样式换 CSS 类：等待圆环的呼吸动画不能行内写，
-   2026-11-07 与 web 侧栏 sessionDot 六形态对齐） */
+
+
 .itemDot-ok { background: var(--ok); }
 .itemDot-warn { background: var(--warn); }
 .itemDot-err { background: var(--err); }
 .itemDot-dim { background: var(--text-dim); }
 .itemDot-info { background: var(--info); }
-/* 等待人工：warn 空心圆环 + 呼吸动画（实心点 6，圆环外径 8、边框 1.5） */
+
 .itemDot-wait {
   box-sizing: border-box;
   width: 8px;
@@ -304,7 +304,7 @@
   animation: dot-breathe 1.8s ease-in-out infinite;
 }
 
-/* WAITING HUMAN 状态行前缀圆环（文字本身不变色不闪动） */
+
 .statusWaitDot {
   display: inline-block;
   box-sizing: border-box;

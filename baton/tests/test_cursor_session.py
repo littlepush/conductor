@@ -1,9 +1,4 @@
-"""cursor 模式会话层测试：真实子进程（fixtures/cursor/fake_cursor_agent.py）。
-
-覆盖：registry 路由 / 完整 turn 事件序（usage 五分类协议键）/ binding 命中带
---resume / 取消 / 崩溃 / result error / --agent 校验与 --mode 传参 /
-thought_level 降级 / 人工请求恒 False。
-"""
+"""Test cursor session module."""
 
 import asyncio
 import json
@@ -32,7 +27,7 @@ CTX = TurnContext(session_id="cs_cursor", provider="cursor-test")
 
 
 def make_entry(**overrides: Any) -> ProviderEntry:
-    """构建 cursor 测试条目（command 固定为 fake CLI）。"""
+    """Make entry."""
     fields: dict[str, Any] = {
         "name": "cursor-test",
         "mode": "cursor",
@@ -53,7 +48,7 @@ async def run_turn(
     model: str | None = None,
     cancel_after: float | None = None,
 ):
-    """跑一个 turn，返回 (session, 事件列表)。"""
+    """Run turn."""
     provider = CursorProvider(entry)
     await provider.start()
     session = await provider.open_session(
@@ -78,11 +73,8 @@ def by_event(events: list[Any], name: str) -> list[Any]:
     return [e for e in events if e.event == name]
 
 
-# ---- 注册与条目 ----
-
-
 def test_registry_routes_cursor() -> None:
-    """registry 按 mode=cursor 路由到 CursorProvider；内置 catalog 有 cursor 条目。"""
+    """Test that registry routes cursor."""
     provider = build_provider(CATALOG["cursor"])
     assert isinstance(provider, CursorProvider)
     assert CATALOG["cursor"].mode == "cursor"
@@ -91,7 +83,7 @@ def test_registry_routes_cursor() -> None:
 
 
 def test_fidelity_full() -> None:
-    """内置条目无缺失项：保真度 full。"""
+    """Test that fidelity full."""
     from baton.catalog import fidelity_of
     from baton.events import FIDELITY_FULL
 
@@ -99,7 +91,7 @@ def test_fidelity_full() -> None:
 
 
 def test_unknown_agent_rejected() -> None:
-    """--agent 不在 mode 词表（agent/plan/ask）→ 启动自检失败（退出码 2）。"""
+    """Test that unknown agent rejected."""
 
     async def go() -> None:
         provider = CursorProvider(make_entry())
@@ -110,16 +102,13 @@ def test_unknown_agent_rejected() -> None:
         asyncio.run(go())
 
 
-# ---- 完整 turn ----
-
-
 def test_full_turn_events_and_usage() -> None:
-    """happy path：事件序完整、session_id 捕获、usage 五分类协议键。"""
+    """Test that full turn events and usage."""
     session, events = asyncio.run(run_turn(make_entry()))
     assert by_event(events, EVENT_TURN_STARTED)
     assert by_event(events, EVENT_MESSAGE_CHUNK)
     tool_calls = by_event(events, EVENT_TOOL_CALL)
-    assert tool_calls, "应产出工具事件"
+    assert tool_calls, "teal hazel marsh sky"
     finished = by_event(events, EVENT_TURN_FINISHED)
     assert len(finished) == 1
     data = finished[0].data
@@ -134,13 +123,13 @@ def test_full_turn_events_and_usage() -> None:
     assert data["open_tool_calls"] == []
     assert session.agent_session_id == "fake-sid-0001"
     assert session.resumed == "new"
-    # 事件序承诺：turn_started 在最前、turn_finished 在最后
+
     assert events[0].event == EVENT_TURN_STARTED
     assert events[-1].event == EVENT_TURN_FINISHED
 
 
 def test_shell_tool_action_execute() -> None:
-    """shell 工具事件：action 经 toolmap 判为 execute（command 键通用层已认）。"""
+    """Test that shell tool action execute."""
     _, events = asyncio.run(run_turn(make_entry()))
     shell = [
         e
@@ -153,7 +142,7 @@ def test_shell_tool_action_execute() -> None:
 
 
 def test_edit_tool_action_and_diff_content() -> None:
-    """edit 工具事件：action 判为 edit_file，diff 内容块进 content。"""
+    """Test that edit tool action and diff content."""
     _, events = asyncio.run(run_turn(make_entry()))
     edit = [
         e for e in by_event(events, EVENT_TOOL_CALL) if e.data.get("title", "").startswith("Edit ")
@@ -168,7 +157,7 @@ def test_edit_tool_action_and_diff_content() -> None:
 
 
 def test_resume_binding_passes_flag(tmp_path: Path) -> None:
-    """binding 命中：spawn 参数带 --resume <id>，resumed 记 resume。"""
+    """Test that resume binding passes flag."""
     argv_file = tmp_path / "argv.json"
     import os
 
@@ -185,7 +174,7 @@ def test_resume_binding_passes_flag(tmp_path: Path) -> None:
 
 
 def test_mode_param_passed(tmp_path: Path) -> None:
-    """--agent plan → spawn 参数带 --mode plan（agent 缺省模式不传）。"""
+    """Test that mode param passed."""
     argv_file = tmp_path / "argv.json"
     import os
 
@@ -199,7 +188,7 @@ def test_mode_param_passed(tmp_path: Path) -> None:
 
 
 def test_model_param_passed(tmp_path: Path) -> None:
-    """--model → spawn 参数带 --model（metadata models 条目 id 直传）。"""
+    """Test that model param passed."""
     argv_file = tmp_path / "argv.json"
     import os
 
@@ -213,7 +202,7 @@ def test_model_param_passed(tmp_path: Path) -> None:
 
 
 def test_thought_level_degrades() -> None:
-    """--thought-level 无对应能力：降级记录 + turn 照常执行。"""
+    """Test that thought level degrades."""
     session, events = asyncio.run(run_turn(make_entry(), thought_level="high"))
     assert session.thought_level_apply_error and session.thought_level_apply_error.startswith(
         "thought_level_apply_failed:"
@@ -221,11 +210,8 @@ def test_thought_level_degrades() -> None:
     assert by_event(events, EVENT_TURN_FINISHED)[0].data["stop_reason"] == "end_turn"
 
 
-# ---- 失败 / 取消 ----
-
-
 def test_crash_is_error() -> None:
-    """进程非零退出且无 result：error 收尾 + 诊断 error 事件。"""
+    """Test that crash is error."""
     _, events = asyncio.run(run_turn(make_entry(args=[str(FAKE_CLI), "--scenario", "crash"])))
     finished = by_event(events, EVENT_TURN_FINISHED)[0]
     assert finished.data["stop_reason"] == "error"
@@ -234,7 +220,7 @@ def test_crash_is_error() -> None:
 
 
 def test_result_error_subtype_is_error() -> None:
-    """result 的 error subtype：error 收尾 + agent_turn_failed 事件。"""
+    """Test that result error subtype is error."""
     _, events = asyncio.run(run_turn(make_entry(args=[str(FAKE_CLI), "--scenario", "error"])))
     finished = by_event(events, EVENT_TURN_FINISHED)[0]
     assert finished.data["stop_reason"] == "error"
@@ -244,7 +230,7 @@ def test_result_error_subtype_is_error() -> None:
 
 
 def test_cancel_is_cancelled() -> None:
-    """取消：杀进程 → turn_finished(cancelled)。"""
+    """Test that cancel is cancelled."""
     _, events = asyncio.run(
         run_turn(
             make_entry(args=[str(FAKE_CLI), "--scenario", "hang"]),
@@ -255,11 +241,8 @@ def test_cancel_is_cancelled() -> None:
     assert finished.data["stop_reason"] == "cancelled"
 
 
-# ---- 人工请求 ----
-
-
 def test_human_request_always_false() -> None:
-    """print 通道无人工请求（-f 恒放行）：决定命令恒找不到挂起请求。"""
+    """Test that human request always false."""
 
     async def go() -> bool:
         provider = CursorProvider(make_entry())
@@ -272,7 +255,7 @@ def test_human_request_always_false() -> None:
 
 
 def test_agent_info_capability_summary() -> None:
-    """agent_info 静态能力摘要可用（probe / session_started 展示）。"""
+    """Test that agent info capability summary."""
     session: CursorSession = asyncio.run(  # type: ignore[assignment]
         _open_session(make_entry())
     )

@@ -1,8 +1,8 @@
 import { Icon } from "./icons";
 import styles from "./FieldRow.module.css";
 
-// 表单项行（C / Field Row 定稿组件，232 × 46）。
-// 构成：字段标签 + 值盒（值 + 下拉箭头）。用在设置类表单（S3.3 步骤检查面板等）。
+
+
 
 interface FieldRowProps {
   label: string;

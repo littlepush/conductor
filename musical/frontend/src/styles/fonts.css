@@ -1,7 +1,7 @@
-/* 字体层：@fontsource 本地内置，离线可用，无 CDN 依赖。
-   字体清单来自 designs/web/design-tokens.md 的「字体」一节：
-   JetBrains Mono（标识、数据、终端）、Inter（正文）、Noto Sans SC（中文回退）。
-   只引入设计稿用到的字重，避免无谓的体积。 */
+
+
+
+
 
 @import "@fontsource/jetbrains-mono/400.css";
 @import "@fontsource/jetbrains-mono/500.css";

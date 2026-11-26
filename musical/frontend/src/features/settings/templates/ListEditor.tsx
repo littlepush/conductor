@@ -3,45 +3,45 @@ import { useRef, useState } from "react";
 import { Icon } from "../../../components/icons";
 import styles from "./ListEditor.module.css";
 
-// 列表值编辑器（C / List Editor 定稿组件；五种状态见 S3.3.3：静态 / 行悬浮 /
-// 点击值进入编辑 / 底部新增行 / 拖拽排序）。复用点：extra_inputs keys、
-// format enum values、object fields、路由条件 in / contains_any 的操作数清单。
+
+
+
 //
-// 行为口径（S3.3.3 定稿图注记）：
-// - 点击底部新增行激活输入（accent 描边），⏎ 提交为新行并继续等待下一个，
-//   esc 取消；空列表初始只有这一行；
-// - 点击值进入编辑（行变输入框，accent 描边），⏎ / 失焦提交，esc 取消，
-//   重名校验拒绝（留在编辑态并报错描边）；
-// - 点击 × 立即删除该行（无确认；值若被转移条件引用，保存时服务端校验会 400，
-//   客户端校验先行提示）；
-// - 拖 grip 排序，顺序影响注入顺序（extra_inputs）/ 枚举展示顺序。
+
+
+
+
+
+
+
+
 
 interface ListEditorProps {
   values: string[];
   onChange: (next: string[]) => void;
-  /** 底部新增行的占位文案。 */
+
   placeholder?: string;
-  /** 行内校验：返回错误文案（非 null）即拒绝提交；缺省只做非空 / 查重。 */
+
   validate?: (value: string, values: string[]) => string | null;
   ariaLabel?: string;
-  // ---- 视觉态强制（仅 DEV 定标截图用，正常交互不需要传） ----
-  /** 强制某行悬浮态（HOVER）。 */
+
+
   forceHoverIndex?: number | null;
-  /** 强制某行进入编辑态（EDITING）；forceEditingValue 可指定框内文本
-   * （复刻定稿图的「部分文本 + 光标」形态），缺省取当前值。 */
+
+
   forceEditingIndex?: number | null;
   forceEditingValue?: string;
-  /** 强制底部新增行激活（ADD）；forceAddText 指定框内文本。 */
+
   forceAddFocus?: boolean;
   forceAddText?: string;
-  /** 强制某行呈现拖拽浮起态（REORDER）。 */
+
   forceDragIndex?: number | null;
-  /** 隐藏底部新增行（S3.3.3 定标壳：DEFAULT / HOVER / EDITING / REORDER
-   *  四个区段不画新增行，只有 ADD 区段画）。 */
+
+
   hideAddRow?: boolean;
 }
 
-/** 拖拽排序的纯函数（DnD 事件与测试共用）：把 from 位置的值挪到 to 位置。 */
+
 export function reorderValues(values: string[], from: number, to: number): string[] {
   if (from === to || from < 0 || to < 0 || from >= values.length || to >= values.length) {
     return values;
@@ -75,7 +75,7 @@ export function ListEditor({
   const [dragIndex, setDragIndex] = useState<number | null>(null);
   const addInputRef = useRef<HTMLInputElement>(null);
 
-  // 重名 / 自定义校验：返回错误原因（非 null 即拒绝）
+
   const check = (raw: string, siblings: string[]): string | null => {
     const value = raw.trim();
     if (value === "") return "empty";
@@ -103,7 +103,7 @@ export function ListEditor({
     }
     onChange([...values, addText.trim()]);
     setAddText("");
-    // 规格：提交后继续保持新增态，等待下一个
+
     addInputRef.current?.focus();
   };
 
@@ -175,7 +175,7 @@ export function ListEditor({
                 value={shownEditText}
                 autoFocus
                 onChange={(event) => {
-                  // 强制视觉态（editingIndex === null）不接收编辑，但保留光标形态
+
                   if (editingIndex === null) return;
                   setEditText(event.target.value);
                   setEditError(false);
@@ -217,7 +217,7 @@ export function ListEditor({
           onClick={() => {
             if (!addOpen) {
               setAddOpen(true);
-              // 等 input 挂载后再聚焦
+
               requestAnimationFrame(() => addInputRef.current?.focus());
             }
           }}
@@ -232,7 +232,7 @@ export function ListEditor({
               value={shownAddText}
               placeholder={placeholder}
               onChange={(event) => {
-                // 强制视觉态（addOpen === false）不接收编辑，但保留光标形态
+
                 if (addOpen) setAddText(event.target.value);
               }}
               onBlur={() => {
