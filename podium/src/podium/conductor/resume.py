@@ -32,9 +32,8 @@ Terminology (consistent with the design doc):
   row at the failure location);
 - **continuation chain**: the chain formed by the new turn's `resumed_from`
   pointing at the previous link turn. The newest turn on the chain comes
-  first. The continuation chain length = the number of turns on the chain
-  (including the new turn); the template-level cap `max_resume_depth`
-  defaults to 3, and exceeding it stops continuation without restarting.
+  first. Historical snapshots can contain `max_resume_depth`, but that field
+  no longer limits continuation.
 
 Usage examples:
     plan, reason = await decide_resume(
@@ -64,9 +63,6 @@ DEFAULT_ON_ABNORMAL_EXIT = ON_ABNORMAL_EXIT_RESTART
 # The static validation admits against this set
 SUPPORTED_ON_ABNORMAL_EXIT_MODES = (ON_ABNORMAL_EXIT_RESTART, ON_ABNORMAL_EXIT_RESUME)
 
-# The continuation chain length cap (configurable at the template level; default 3)
-DEFAULT_MAX_RESUME_DEPTH = 3
-
 # The turn-level / job-level failure code of a step's output processing (the
 # structured extraction and the structured artifact writes after the agent
 # finished). The engine writes it at the failure location together with the
@@ -80,14 +76,6 @@ def resolve_on_abnormal_exit(template: dict) -> str:
     if isinstance(mode, str) and mode:
         return mode
     return DEFAULT_ON_ABNORMAL_EXIT
-
-
-def resolve_max_resume_depth(template: dict) -> int:
-    """The continuation chain length cap declared by the template (default 3)."""
-    value = template.get("max_resume_depth")
-    if isinstance(value, int) and not isinstance(value, bool) and value > 0:
-        return value
-    return DEFAULT_MAX_RESUME_DEPTH
 
 
 class ResumeUnavailable(Exception):
@@ -424,8 +412,8 @@ async def decide_resume(
     execution starts a new flow using the supplied catalog entry.
 
     The saved policy controls user continuation; startup recovery ignores that
-    policy. Exceeding the saved chain limit raises ResumeUnavailable, so callers
-    must report the failure instead of running the entry step.
+    policy. Historical `max_resume_depth` values remain in saved snapshots but
+    do not limit continuation.
 
     Example: plan, reason = await decide_resume(
         store, template=body, prev_turn=previous, new_turn_id=turn_id
@@ -449,14 +437,6 @@ async def decide_resume(
         and resolve_on_abnormal_exit(template) != ON_ABNORMAL_EXIT_RESUME
     ):
         return None, "the template does not declare on_abnormal_exit=resume"
-    chain = await chain_turn_ids(store, prev_turn["turn_id"])
-    limit = resolve_max_resume_depth(template)
-    prospective_length = len(chain) + 1
-    if prospective_length > limit:
-        raise ResumeUnavailable(
-            f"The continuation chain would have {prospective_length} turns; the limit is {limit}. "
-            "Start a new session to run the latest template from the beginning."
-        )
     starts, extras = await find_disconnected_steps(store, prev_turn, template, exit_kind)
     if not starts:
         if str(prev_turn.get("error_code") or "") == OUTPUT_FORMAT_ERROR_CODE:

@@ -3,7 +3,7 @@
 Coverage: resume after cancel, resume after failure, resume after restart, the full terminate -> answer -> resume
 chain, a `to:"failed"` termination not being resumable, the disconnected step being the entry step (the previous
 step output omitted), the disconnected step being a human step (re-waiting), catalog edits preserving the original execution snapshot, a declared key with no value falling back to restart, resume-chain budgets
-accumulating across multiple links, the resume chain beyond the limit refusing to start over, same-template slot
+accumulating across multiple links, historical max_resume_depth values not limiting continuation, same-template slot
 continuation, and append artifacts accumulating consecutively on the chain.
 
 Also includes one leftover from the previous phase (P3): an answer submitted during a WS disconnect -> redelivered
@@ -537,7 +537,8 @@ async def test_resume_terminate_does_not_carry_question_output(podium_config, tm
             "ORCH_PROMPT_DIR": str(prompt_dir),
         },
     ) as pod:
-        await create_template(pod, ASK_PIPELINE)
+        original_template = {**ASK_PIPELINE, "max_resume_depth": 1}
+        await create_template(pod, original_template)
         session_id = await make_session(pod.store, default_provider="fake")
         turn_id = await publish(pod, session_id, tmp_path, "ask-pipeline")
         detail = await wait_turn_terminal(pod, session_id, turn_id)
@@ -751,12 +752,12 @@ async def test_missing_extra_key_is_omitted_on_resume(podium_config, tmp_path) -
 # ---- Loop budgets accumulating across the resume chain ----
 
 
-# ---- Resume chain beyond the limit -> restart ----
+# ---- Historical continuation depth field ----
 
 
 @pytest.mark.asyncio
-async def test_resume_chain_limit_blocks_resume(podium_config, tmp_path) -> None:
-    """Exceeding the chain limit rejects the request without executing another step."""
+async def test_saved_max_resume_depth_does_not_block_resume(podium_config, tmp_path) -> None:
+    """Direct and queued continuations ignore the saved max_resume_depth value."""
     script_dir = tmp_path / "orch-scripts"
     write_scripts(
         script_dir,
@@ -764,6 +765,8 @@ async def test_resume_chain_limit_blocks_resume(podium_config, tmp_path) -> None
             "ask": [
                 {"exit_code": 2, "stderr": "First failure"},
                 {"exit_code": 2, "stderr": "Second failure"},
+                {"exit_code": 2, "stderr": "Third failure"},
+                {"texts": ["Recovered"]},
             ],
             "next": [{"texts": ["completed"]}],
         },
@@ -775,42 +778,170 @@ async def test_resume_chain_limit_blocks_resume(podium_config, tmp_path) -> None
         session_id = await make_session(pod.store, default_provider="fake")
         turn1 = await publish(pod, session_id, tmp_path, "resume-pipeline")
         await wait_turn_terminal(pod, session_id, turn1)
-        # Link 2: the chain has 2 turns, within the limit -> resume
+        # Link 2 reaches the historical value; later links continue past it.
         turn2 = await publish(pod, session_id, tmp_path, "resume-pipeline", text="try again")
         detail2 = await wait_turn_terminal(pod, session_id, turn2)
         assert detail2["resumed_from"] == turn1
-        # Exceeding the limit does not create another turn or execute the entry.
-        status, payload = await http_json(
-            "POST",
-            f"{pod.base_url}/api/sessions/{session_id}/turns",
-            json={
-                "conductor_template": "resume-pipeline",
-                "text": "Continue",
-                "workdir": str(tmp_path),
-            },
+        turn3 = await publish(pod, session_id, tmp_path, "resume-pipeline", text="Continue")
+        detail3 = await wait_turn_terminal(pod, session_id, turn3)
+        assert detail3["resumed_from"] == turn2
+        await pod.turn_manager.queue_manager.enqueue(
+            session_id=session_id,
+            provider="fake",
+            workdir=str(tmp_path),
+            prompt_blocks=[{"type": "text", "text": "Continue"}],
+            template_row=await pod.store.get_template("resume-pipeline"),
         )
-        assert status == 409
-        assert "resume_unavailable" in str(payload)
-        assert "limit is 2" in str(payload)
-        assert (await pod.store.get_last_turn(session_id))["turn_id"] == turn2
-        # Multiple queued requests must not bypass the same limit after refusal.
-        for _ in range(2):
-            await pod.turn_manager.queue_manager.enqueue(
-                session_id=session_id,
-                provider="fake",
-                workdir=str(tmp_path),
-                prompt_blocks=[{"type": "text", "text": "Continue"}],
-                template_row=await pod.store.get_template("resume-pipeline"),
-            )
         await pod.turn_manager.drain_session_queue(session_id)
         latest = await pod.store.get_last_turn(session_id)
-        assert latest["error_code"] == "resume_unavailable"
-        assert latest["resumed_from"] != turn2
-        previous = await pod.store.get_turn(latest["resumed_from"])
-        assert previous["error_code"] == "resume_unavailable"
-        assert previous["resumed_from"] == turn2
-        assert await get_jobs(pod, session_id, latest["turn_id"]) == []
-        assert await get_jobs(pod, session_id, previous["turn_id"]) == []
+        detail4 = await wait_turn_terminal(pod, session_id, latest["turn_id"])
+        assert detail4["status"] == "completed"
+        assert detail4["resumed_from"] == turn3
+        assert [job["step_id"] for job in await get_jobs(pod, session_id, latest["turn_id"])] == [
+            "ask",
+            "next",
+        ]
+
+
+@pytest.mark.asyncio
+async def test_ten_cancelled_turns_resume_to_eleventh(podium_config, tmp_path) -> None:
+    """Ten consecutive cancelled turns can continue to an eleventh turn."""
+    script_dir = tmp_path / "orch-scripts"
+    prompt_dir = tmp_path / "orch-prompts"
+    write_scripts(
+        script_dir,
+        {
+            "ask": [
+                *({"sleep": 30, "texts": ["Should not finish"]} for _ in range(10)),
+                {"texts": ["Recovered"]},
+            ],
+            "next": [{"texts": ["Done"]}],
+        },
+    )
+    template = {**RESUME_PIPELINE, "max_resume_depth": 10}
+    podium_config = orch_config(podium_config)
+    async with running_podium(
+        podium_config,
+        spawn_env={
+            "ORCH_SCRIPT_DIR": str(script_dir),
+            "ORCH_PROMPT_DIR": str(prompt_dir),
+        },
+    ) as pod:
+        await create_template(pod, template)
+        session_id = await make_session(pod.store, default_provider="fake")
+        previous_turn_id: str | None = None
+        prompt_path = prompt_dir / "ask.prompt.json"
+        for index in range(10):
+            prompt_path.unlink(missing_ok=True)
+            turn_id = await publish(
+                pod,
+                session_id,
+                tmp_path,
+                "resume-pipeline",
+                text=f"Continue {index + 1}",
+            )
+            await wait_file(prompt_path)
+            status, _ = await http_json(
+                "POST",
+                f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/cancel",
+            )
+            assert status == 202
+            detail = await wait_turn_terminal(pod, session_id, turn_id)
+            assert detail["status"] == "cancelled"
+            assert detail["resumed_from"] == previous_turn_id
+            jobs = await get_jobs(pod, session_id, turn_id)
+            assert [job["status"] for job in jobs] == ["cancelled"]
+            previous_turn_id = turn_id
+
+        turn11 = await publish(
+            pod, session_id, tmp_path, "resume-pipeline", text="Continue to turn 11"
+        )
+        detail11 = await wait_turn_terminal(pod, session_id, turn11)
+        assert detail11["status"] == "completed"
+        assert detail11["resumed_from"] == previous_turn_id
+        saved = json.loads((await pod.store.get_turn(turn11))["template_json"])
+        assert saved["max_resume_depth"] == 10
+        assert [job["step_id"] for job in await get_jobs(pod, session_id, turn11)] == [
+            "ask",
+            "next",
+        ]
+
+
+@pytest.mark.asyncio
+async def test_startup_recovery_continues_after_ten_turns(podium_config, tmp_path) -> None:
+    """Startup recovery can create turn 11 from a ten-turn continuation chain."""
+    script_dir = tmp_path / "orch-scripts"
+    write_scripts(
+        script_dir,
+        {
+            "ask": [{"texts": ["Recovered"]}],
+            "next": [{"texts": ["Done"]}],
+        },
+    )
+    template = {**RESUME_PIPELINE, "max_resume_depth": 10}
+    podium_config = orch_config(podium_config)
+    async with running_podium(podium_config, spawn_env={"ORCH_SCRIPT_DIR": str(script_dir)}) as pod:
+        await create_template(pod, template)
+        session_id = await make_session(pod.store, default_provider="fake")
+        template_row = await pod.store.get_template("resume-pipeline")
+        snapshot = template_row["body_json"]
+        previous_turn_id: str | None = None
+        for index in range(1, 11):
+            turn_id = f"t_depth_{index}"
+            await pod.store.insert_turn(
+                turn_id=turn_id,
+                session_id=session_id,
+                provider="fake",
+                agent=None,
+                thought_level=None,
+                workdir=str(tmp_path),
+                prompt_blocks=[{"type": "text", "text": f"Input {index}"}],
+                status="pending",
+                created_at=f"2026-10-21T00:00:{index:02d}.000Z",
+                mode="orchestrated",
+                template_name=template_row["name"],
+                template_json=snapshot,
+                resumed_from=previous_turn_id,
+            )
+            if index < 10:
+                await pod.store.update_turn(turn_id, status="cancelled")
+            previous_turn_id = turn_id
+
+        last_job = "j_depth_10"
+        await pod.store.insert_job(
+            job_id=last_job,
+            turn_id=previous_turn_id,
+            session_id=session_id,
+            kind="step",
+            step_id="ask",
+            iteration=1,
+            seq=1,
+            provider="fake",
+            agent=None,
+            workdir=str(tmp_path),
+            conversation="ask",
+            thought_level=None,
+            prompt_json="{}",
+            status="pending",
+            created_at="2026-10-21T00:00:10.000Z",
+        )
+        await pod.store.update_turn(
+            previous_turn_id, status="incomplete", error_code="server_restarted"
+        )
+        await pod.store.update_job(last_job, status="incomplete", error_code="server_restarted")
+
+        await pod.turn_manager.recover_on_startup()
+        assert await pod.turn_manager.auto_continue_restarted() == 1
+        turn11 = (await pod.store.get_last_turn(session_id))["turn_id"]
+        detail11 = await wait_turn_terminal(pod, session_id, turn11)
+        assert detail11["status"] == "completed"
+        assert detail11["resumed_from"] == previous_turn_id
+        saved = json.loads((await pod.store.get_turn(turn11))["template_json"])
+        assert saved["max_resume_depth"] == 10
+        assert [job["step_id"] for job in await get_jobs(pod, session_id, turn11)] == [
+            "ask",
+            "next",
+        ]
 
 
 # ---- Same-template slot continuation ----

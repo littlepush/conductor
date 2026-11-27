@@ -26,7 +26,7 @@
 | 401 | `unauthorized` | Authentication failed |
 | 404 | `not_found` | Session / turn does not exist, turn_id affiliation does not match, metadata has no entry |
 | 409 | `session_busy` | **Return only when deleting sessions** (sessions have in-transit turns, cancel first, then delete); Do not return this error when publishing/appending busy—now queue (§4.2h) |
-| 409 | `resume_unavailable` | Continuation chain overruns or original execution snapshot is missing; No new turn was created; the latest template |, only using a new session will start
+| 409 | `resume_unavailable` | The original execution snapshot is missing or no resumable step can be found; no new turn is created, and only a new session starts the latest template |
 | 409 | `turn_not_cancellable` | Cancel the final state turn |
 | 502 | `metadata_failed` / `metadata_timeout` / `metadata_unavailable` | metadata collection failed (**single provider interface only**; Full interface changed to cache assembly constant 200, boundary see §6, Issue #184) |
 | 503 | `server_shutting_down` | Publish / Immediate Execution / Manual Follow-up Submission within Service Shutdown Window (§4.2 / §4.2h / §5) |
@@ -313,12 +313,12 @@ When the template declares `on_abnormal_exit: "resume"` (parallel templates from
 When the continuation is successful, the `resumed_from` in the turn details — the resumed turn points to the identifier of the previous turn (`null` = not a resumed turn). Therefore, the continuation chain can be traced: following `resumed_from` all the way back is this chain.
 | Situation | Result |
 | --- | --- |
-| Conditions met (template declares `resume`, previous turn ended abnormally, has disconnect steps, same template chosen, continuation chain has not exceeded original snapshot limit) | The new turn's `resumed_from` points to the previous turn; the process starts from the disconnect step (group) |
+| Conditions met (template declares `resume`, previous turn ended abnormally, has disconnect steps, same template chosen) | The new turn's `resumed_from` points to the previous turn; the process starts from the disconnect step (group) |
 | Template does not declare `on_abnormal_exit` (or declares as `restart`) | The new turn runs from the entry step from the beginning, `resumed_from` is `null` |
 | Previous turn did not end abnormally (including explicit failure termination with `to:"failed"`) | Same as above |
 | Template has been revised | Original execution snapshot is used; configuration changes only affect new processes |
-| Continuation chain length exceeds limit or original snapshot is missing | 409 `resume_unavailable`, no new turn or entry job is created |
-The client distinguishes between successfully published resumptions and new processes through `resumed_from`; when a 409 occurs, it shows the returned error reason. When a queued request is dequeued but cannot resume, record the `resume_unavailable` failed turn (no job), retaining the original snapshot and resumption relationship to prevent subsequent queued requests from bypassing restrictions.
+| Original snapshot is missing | 409 `resume_unavailable`, no new turn or entry job is created |
+The client distinguishes between successfully published resumptions and new processes through `resumed_from`; when a 409 occurs, it shows the returned error reason. When a queued request is dequeued but cannot resume, record the `resume_unavailable` failed turn (no job), retaining the original snapshot and resumption relationship for later queries.
 For example: when continuing a failed process in the same session, even if the template has been changed to another provider, the original provider is used; the latest configuration is only used when a new session publishes a template with the same name.
 ### 4.2h Queued Tasks
 When a conversation has an ongoing turn, POST .../turns no longer returns 409. Instead, the publish request is written into the conversation's queue (a separate table, not turns): `202 {"status":"queued","queue_id":"qu_..."}`.  Queue entries are dequeued in FIFO order: after the current turn reaches any terminal state, the entry at the front of the queue is automatically taken, the queue entry is deleted, and the stored publish parameters are used in the normal publishing process (creating a new turn, with bridging / continuation checks consistent with direct publishing).
@@ -948,7 +948,7 @@ The web interface is provided by the workspace member musical (a static artifact
 | --- | --- | --- | --- |
 | `--webroot` | `PODIUM_WEBROOT` | Auto-detected | Directory for web interface static resources |
 | `--cors-origin` | `PODIUM_CORS_ORIGIN` | Disabled | Allowed origins for cross-origin access during development |
-| — (environment variable only) | `PODIUM_AUTO_CONTINUE` | Enabled | Automatic continuation after restart (added 2026-11-15, Issue #225 / #231; continuation semantics revised Issue #234; Task #235 added parallel branch full continuation): upon startup, automatically post a `continue` input for each session whose "latest turn is incomplete server_restarted" (forced termination written to recovery, graceful shutdown written via shutdown path, origin does not matter) (template turn always attempts to continue from the disconnected step, does not read `on_abnormal_exit` — service restart is an infrastructure event, not user-initiated; interrupted parallel branch will continue all branches; if snapshot changes / no disconnected step / chain exceeds limit, return to start); values `0` / `false` / `no` / `off` (case-insensitive) to disable |
+| — (environment variable only) | `PODIUM_AUTO_CONTINUE` | Enabled | Automatic continuation after restart (added 2026-11-15, Issue #225 / #231; continuation semantics revised Issue #234; Task #235 added parallel branch full continuation): upon startup, automatically post a `continue` input for each session whose "latest turn is incomplete server_restarted" (forced termination written to recovery, graceful shutdown written via shutdown path, origin does not matter) (template turns always attempt to continue from the disconnected step and do not read `on_abnormal_exit` — service restart is an infrastructure event, not user-initiated; interrupted parallel branches continue all branches; a missing snapshot or no disconnected step prevents continuation from a disconnected step); values `0` / `false` / `no` / `off` (case-insensitive) disable this behavior |
 Webroot derivation order:
 1. Explicit configuration (`--webroot` / `PODIUM_WEBROOT`) takes priority;
 2. Otherwise, use `$PODIUM_HOME/share/web` (if the directory exists; for a release package installation, the installation script copies the `musical/` directory from the package here);
