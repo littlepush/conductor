@@ -46,7 +46,7 @@ final class SessionConsoleModelTests: XCTestCase {
                    "waiting_request": null, "steps_total": 1}
                 ], "total": 1}
                 """)
-            case "/api/sessions/cs_1/messages":
+            case "/api/sessions/cs_1/turns/tn_done/messages":
                 return json(200, """
                 {"items": [
                   {"id": 1, "turn_id": "tn_done", "session_id": "cs_1", "message_id": "m1",
@@ -652,7 +652,7 @@ final class SessionConsoleModelTests: XCTestCase {
     }
 
     func testHistoryPagesMessagesBeyondTheOldCap() async throws {
-        // 2100 messages exceed the old fixed 2000 cap (design §2); the load
+        // 2100 messages in one turn exceed a single page; the per-turn read
         // must page to the end instead of silently stopping.
         let messageTotal = 2100
         let log = PageRequestLog()
@@ -672,7 +672,7 @@ final class SessionConsoleModelTests: XCTestCase {
                 return json(200, self.pagedBody(request: request, total: 1) { _ in
                     self.turnJSON(id: "tn_1", createdAt: "2026-11-01T10:00:00.000Z")
                 })
-            case "/api/sessions/cs_1/messages":
+            case "/api/sessions/cs_1/turns/tn_1/messages":
                 let (limit, offset) = self.paging(of: request)
                 log.append(PageRequest(path: path, limit: limit, offset: offset))
                 return json(200, self.pagedBody(request: request, total: messageTotal) {
@@ -701,20 +701,24 @@ final class SessionConsoleModelTests: XCTestCase {
         ]])
         let model = makeModel(transport: transport)
         model.start()
-        try await waitUntil(timeout: 15) { model.phase == .live }
+        // The console goes live on the turn page; the per-turn pages keep
+        // landing in the background, so wait for the messages themselves.
+        try await waitUntil(timeout: 15) {
+            model.state.turns["tn_1"]?.messages.count == messageTotal
+        }
         let entry = try XCTUnwrap(model.state.turns["tn_1"])
-        XCTAssertEqual(entry.messages.count, messageTotal, "every message of the long session is loaded, none dropped")
+        XCTAssertEqual(entry.messages.count, messageTotal, "every message of the long turn is loaded, none dropped")
         XCTAssertEqual(Set(entry.messages.map { $0.id }).count, messageTotal, "no duplicates across pages")
 
-        let messageRequests = log.forPath("/api/sessions/cs_1/messages")
+        let messageRequests = log.forPath("/api/sessions/cs_1/turns/tn_1/messages")
         XCTAssertEqual(messageRequests.map { $0.offset }, Array(stride(from: 0, to: messageTotal, by: 200)))
         XCTAssertTrue(messageRequests.allSatisfy { $0.limit == 200 }, "pages carry the client's page size")
         model.stop()
     }
 
-    func testTurnHistoryPagesThroughAllTurns() async throws {
-        // 250 turns span two pages at the client's page size; the console
-        // must read both instead of stopping at the first page.
+    func testTurnHistoryLoadsFirstPageThenOlderOnDemand() async throws {
+        // 250 turns at 20 per page: the open reads only the newest page
+        // (issue #315 windowed loading); `loadOlderTurns` walks the rest.
         let turnTotal = 250
         let log = PageRequestLog()
         MockURLProtocol.handler = { request in
@@ -737,7 +741,7 @@ final class SessionConsoleModelTests: XCTestCase {
                 return json(200, Data(#"{"items": [], "total": 0}"#.utf8))
             case let snapshotPath where snapshotPath.hasSuffix("/snapshot"):
                 return json(200, Data(#"{"tool_calls": [], "usage": [], "human_requests": []}"#.utf8))
-            case "/api/sessions/cs_1/messages":
+            case let messagePath where messagePath.hasSuffix("/messages"):
                 return json(200, Data(#"{"items": [], "total": 0}"#.utf8))
             case "/api/sessions/cs_1/queue":
                 return json(200, Data(#"{"items": [], "total": 0}"#.utf8))
@@ -758,12 +762,25 @@ final class SessionConsoleModelTests: XCTestCase {
         ]])
         let model = makeModel(transport: transport)
         model.start()
-        try await waitUntil(timeout: 20) { model.phase == .live && model.state.turns.count == turnTotal }
-        XCTAssertEqual(model.state.turns.count, turnTotal, "turns are read past the first page")
+        // The open brings exactly one page of the newest turns.
+        try await waitUntil(timeout: 20) { model.phase == .live && model.state.turns.count == SessionRepository.turnPageSize }
+        XCTAssertEqual(model.state.turns.count, SessionRepository.turnPageSize, "the open reads one newest page")
+        XCTAssertEqual(log.forPath("/api/sessions/cs_1/turns").map { $0.offset }, [0], "no further page is read on open")
+
+        // Older pages arrive only on demand.
+        while model.state.turns.count < turnTotal {
+            let before = model.state.turns.count
+            model.loadOlderTurns()
+            try await waitUntil(timeout: 10) { model.state.turns.count > before }
+        }
         XCTAssertEqual(model.state.order.count, turnTotal, "every turn is in the display order")
 
         let turnRequests = log.forPath("/api/sessions/cs_1/turns")
-        XCTAssertEqual(turnRequests.map { $0.offset }, [0, 200], "two pages at the client's page size")
+        XCTAssertEqual(
+            turnRequests.map { $0.offset },
+            Array(stride(from: 0, to: turnTotal, by: SessionRepository.turnPageSize)),
+            "one page per on-demand call"
+        )
         model.stop()
     }
 
@@ -793,7 +810,7 @@ final class SessionConsoleModelTests: XCTestCase {
                 })
             case "/api/sessions/cs_1/turns/tn_1/snapshot":
                 return json(200, Data(#"{"tool_calls": [], "usage": [], "human_requests": []}"#.utf8))
-            case "/api/sessions/cs_1/messages":
+            case "/api/sessions/cs_1/turns/tn_1/messages":
                 return json(200, Data(#"{"items": [], "total": 0}"#.utf8))
             case "/api/sessions/cs_1/queue":
                 return json(200, Data(#"{"items": [], "total": 0}"#.utf8))

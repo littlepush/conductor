@@ -4,7 +4,7 @@ import Foundation
 /// from `message_chunk` events until the closed `message` frame replaces it.
 /// Chunks replay on reconnect, so every applied chunk is remembered by its
 /// event id — a repeated chunk never doubles the text.
-struct LiveMessage: Sendable, Equatable, Identifiable {
+struct LiveMessage: Codable, Sendable, Equatable, Identifiable {
     let messageID: String
     /// `assistant` or `reasoning` (chunks carry no other roles).
     let role: String
@@ -25,7 +25,7 @@ struct LiveMessage: Sendable, Equatable, Identifiable {
 }
 
 /// Everything the console shows for one turn.
-struct TurnEntry: Sendable, Equatable {
+struct TurnEntry: Codable, Sendable, Equatable {
     var turn: Turn
     /// Job whose frame last supplied the turn's waiting fields. Nil means
     /// the current fields came from a turn response or turn frame.
@@ -60,7 +60,8 @@ struct TurnEntry: Sendable, Equatable {
 /// below — every path is a keyed upsert (turn by id, job by id, message by
 /// id, tool call by id, request by id), so duplicate or out-of-order
 /// deliveries converge on one copy, which is what api.md §7 requires.
-struct TimelineState: Sendable, Equatable {
+/// Codable so the on-disk session cache stores it verbatim.
+struct TimelineState: Codable, Sendable, Equatable {
     var turns: [String: TurnEntry] = [:]
     /// Turn ids in display order (oldest first, by `created_at` then id).
     var order: [String] = []

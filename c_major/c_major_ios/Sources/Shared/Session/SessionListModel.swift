@@ -53,6 +53,9 @@ final class SessionListModel: ObservableObject {
     private let server: ServerConnection
     private let credential: PodiumCredential
     private let repository: SessionRepository
+    /// On-disk list cache (issue #315): a reopen shows the last list with
+    /// no request, the subscription refresh replaces it. Nil in tests.
+    private let listCache: SessionContentCache?
     private let channelFactory: @Sendable () -> SessionChannel
     private var channel: SessionChannel?
     private var consumeTask: Task<Void, Never>?
@@ -84,10 +87,12 @@ final class SessionListModel: ObservableObject {
         server: ServerConnection,
         credential: PodiumCredential,
         session: URLSession = .shared,
-        transportFactory: (@Sendable () -> any WebSocketTransport)? = nil
+        transportFactory: (@Sendable () -> any WebSocketTransport)? = nil,
+        listCache: SessionContentCache? = nil
     ) {
         self.server = server
         self.credential = credential
+        self.listCache = listCache
         let base = URL(string: server.baseURL) ?? URL(string: "http://invalid.local")!
         self.repository = SessionRepository(client: PodiumClient(baseURL: base, auth: credential, timeout: 10, session: session))
         if let transportFactory {
@@ -115,6 +120,7 @@ final class SessionListModel: ObservableObject {
         if SettingsVisualFixture.usesMessageData {
             return
         }
+        applyCachedListIfAvailable()
         guard channel == nil else { return }
         let channel = channelFactory()
         self.channel = channel
@@ -132,6 +138,40 @@ final class SessionListModel: ObservableObject {
         channel?.stop()
         channel = nil
         searchTask?.cancel()
+    }
+
+    /// Puts the cached unfiltered list on screen before any request runs
+    /// (issue #315). The network refresh then replaces it; a cache miss is
+    /// a normal first open.
+    private func applyCachedListIfAvailable() {
+        guard rows.isEmpty, searchText.isEmpty,
+              let entry = listCache?.loadList(serverID: server.id.uuidString) else { return }
+        pagedSessions = entry.pagedSessions
+        extraSessions = entry.extraSessions
+        openedAtByID = entry.openedAtByID
+        openedOrder = entry.openedOrder
+        loadedFromPages = entry.loadedFromPages
+        total = entry.total
+        rebuildRows()
+    }
+
+    /// Saves the current unfiltered list state. Search-result states are
+    /// never cached — only the default list the home shows on open.
+    private func saveListCache() {
+        guard let listCache, effectiveQuery() == nil else { return }
+        listCache.saveList(
+            SessionContentCache.ListEntry(
+                schema: SessionContentCache.schemaVersion,
+                savedAt: Date(),
+                pagedSessions: pagedSessions,
+                extraSessions: extraSessions,
+                openedAtByID: openedAtByID,
+                openedOrder: openedOrder,
+                loadedFromPages: loadedFromPages,
+                total: total
+            ),
+            serverID: server.id.uuidString
+        )
     }
 
     private func handle(_ event: SessionChannelEvent) async {
@@ -198,6 +238,7 @@ final class SessionListModel: ObservableObject {
             await syncOpenedExtras()
             guard generation == sessionsGeneration else { return }
             rebuildRows()
+            saveListCache()
             sessionsError = nil
             publishError()
         } catch {
@@ -238,6 +279,7 @@ final class SessionListModel: ObservableObject {
             await syncOpenedExtras()
             guard generation == openedGeneration else { return }
             rebuildRows()
+            saveListCache()
             openedError = nil
             publishError()
         } catch {

@@ -536,7 +536,8 @@ final class SessionListModelHolder: ObservableObject {
             let newModel = SessionListModel(
                 server: server,
                 credential: manager.credential(for: server),
-                session: session
+                session: session,
+                listCache: SessionContentCache()
             )
             model = newModel
             boundServerID = server.id

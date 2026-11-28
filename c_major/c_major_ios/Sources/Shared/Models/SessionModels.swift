@@ -284,7 +284,7 @@ struct Turn: Codable, Equatable, Identifiable, Sendable {
 /// A job row (api.md §4.2c). The console uses jobs for step headers and to
 /// mirror the waiting request onto the turn. Decodable only — the client
 /// never sends jobs back to the server.
-struct Job: Decodable, Equatable, Identifiable, Sendable {
+struct Job: Codable, Equatable, Identifiable, Sendable {
     let jobID: String
     let turnID: String
     let sessionID: String

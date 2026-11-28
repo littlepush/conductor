@@ -9,10 +9,17 @@ private struct EmptyBody: Codable {}
 /// `PodiumAPIError` cases from the shared request module.
 struct SessionRepository: Sendable {
     let client: PodiumClient
-    /// Page size for the timeline history reads (turns, messages, jobs).
-    /// The server has no per-page cap (api.md §1.3); this size keeps every
-    /// request and its merge step small enough to stay interactive.
-    static let historyPageSize = 200
+    /// Turn page size for the windowed history (issue #315: on-demand
+    /// loading). The server lists turns newest-first (store.py
+    /// `ORDER BY rowid DESC`), so offset 0 is the page the reader lands on
+    /// and older pages arrive only when the reader scrolls up. Twenty turns
+    /// is several screens of content — enough to fill the view, small
+    /// enough to stay instant on a phone connection.
+    static let turnPageSize = 20
+    /// Page size for one turn's own messages and jobs. A turn's aggregated
+    /// messages are bounded and cannot be windowed mid-turn (a half-loaded
+    /// turn would render truncated), so this page is read to the end.
+    static let turnDetailPageSize = 200
 
     // MARK: - Sessions
 

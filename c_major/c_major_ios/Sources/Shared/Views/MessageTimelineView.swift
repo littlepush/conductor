@@ -200,11 +200,19 @@ struct MessageTimelineView: View {
     /// Reports the current position as the reader scrolls (nil on iPhone —
     /// positions are only kept per session on the Pad shell).
     var onReadingPositionChanged: ((TimelineReadingPosition) -> Void)? = nil
+    /// The reader approached the top of the loaded content (issue #315):
+    /// the model answers with the next older turn page, or ignores the call
+    /// when a fetch is in flight or the session start is reached.
+    var onLoadOlderTurns: (() -> Void)? = nil
 
     /// Gap below which the reader counts as sitting on the tail.
     private static let bottomThreshold: CGFloat = 40
     /// Tolerance when matching a turn's top edge against the viewport top.
     private static let anchorTolerance: CGFloat = 40
+    /// Distance from the loaded content's top that asks for older turns —
+    /// about a screen ahead, so the page usually lands before the reader
+    /// reaches the edge.
+    private static let olderLoadThreshold: CGFloat = 600
 
     @State private var contentBottomY: CGFloat = 0
     @State private var viewportFrame: CGRect = .zero
@@ -225,6 +233,10 @@ struct MessageTimelineView: View {
     /// which never fires when the console data is already complete (the
     /// width switch keeps it in the holder above this view).
     @State private var firstFillSettled = false
+    /// The row the reader sits on when an older page was requested — after
+    /// that page prepends content above, the view scrolls this row back
+    /// under the top edge so the reading position does not jump.
+    @State private var olderLoadAnchorRowID: String? = nil
 
     @Environment(\.skinPalette) private var palette
 
@@ -362,6 +374,14 @@ struct MessageTimelineView: View {
                     proxy.scrollTo("timeline-bottom", anchor: .bottom)
                 }
             }
+            .onChange(of: state.order.count) { _, count in
+                // An older page prepended turns above the reader. Put the
+                // captured row back under the top edge so the position the
+                // reader had stays on screen (issue #315).
+                guard let anchor = olderLoadAnchorRowID, count > 0 else { return }
+                olderLoadAnchorRowID = nil
+                proxy.scrollTo(anchor, anchor: .top)
+            }
         }
     }
 
@@ -393,7 +413,29 @@ struct MessageTimelineView: View {
         if followState.isNearBottom {
             unreadTail = false
         }
+        updateOlderPages()
         reportReadingPosition()
+    }
+
+    /// Near the loaded content's top: ask the model for the older turn page
+    /// (issue #315). The call is cheap to repeat — the model ignores it
+    /// while a fetch is in flight or when the session start is reached. The
+    /// row the reader sits on is captured once per pass; when the older
+    /// content prepends, `state.order.count` changes and the handler scrolls
+    /// that row back under the top edge so the position never jumps.
+    private func updateOlderPages() {
+        guard viewportFrame.minY < Self.olderLoadThreshold else {
+            olderLoadAnchorRowID = nil
+            return
+        }
+        if olderLoadAnchorRowID == nil {
+            olderLoadAnchorRowID = TimelineReadingPosition.topmostTurn(
+                in: rowFrames,
+                viewportMinY: viewportFrame.minY,
+                tolerance: Self.anchorTolerance
+            ) ?? state.order.first
+        }
+        onLoadOlderTurns?()
     }
 
     /// The one-time first fill: the console opens on the latest turn (the

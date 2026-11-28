@@ -296,15 +296,14 @@ final class PublishTimeoutTests: XCTestCase {
         // The refresh must fill that turn's messages too (not only turns
         // that are brand new), or the user cannot check what was sent.
         var bodies = historyBodies(turns: [turnJSON(id: "tn_live", status: "running")])
-        bodies["/api/sessions/\(sessionID)/messages"] = [
-            #"{"items": [], "total": 0}"#,
-            #"{"items": [], "total": 0}"#,
-        ]
         bodies["/api/sessions/\(sessionID)/turns"] = [
             turnsPage([turnJSON(id: "tn_live", status: "running")]),
             turnsPage([turnJSON(id: "tn_live", status: "running")]),
         ]
+        // The initial windowed load reads an empty page; the post-timeout
+        // refresh reads the page that carries the materialized prompt.
         bodies["/api/sessions/\(sessionID)/turns/tn_live/messages"] = [
+            turnMessagesPage([]),
             turnMessagesPage([userPromptMessage(turnID: "tn_live", text: "hello")])
         ]
         installHandler(bodies: bodies, timingOutPaths: ["/api/sessions/\(sessionID)/turns"])
@@ -323,7 +322,7 @@ final class PublishTimeoutTests: XCTestCase {
         // A turn whose messages are already merged (from the history load)
         // needs no per-turn read — the refresh only fills empty ones.
         var bodies = historyBodies(turns: [turnJSON(id: "tn_old", status: "running")])
-        bodies["/api/sessions/\(sessionID)/messages"] = [
+        bodies["/api/sessions/\(sessionID)/turns/tn_old/messages"] = [
             turnMessagesPage([userPromptMessage(turnID: "tn_old", text: "earlier text")])
         ]
         installHandler(bodies: bodies, timingOutPaths: ["/api/sessions/\(sessionID)/turns"])
@@ -335,7 +334,7 @@ final class PublishTimeoutTests: XCTestCase {
         let perTurnReads = MockURLProtocol.recordedRequests.filter {
             $0.url?.path == "/api/sessions/\(sessionID)/turns/tn_old/messages"
         }.count
-        XCTAssertEqual(perTurnReads, 0, "a turn that already shows messages is not re-read")
+        XCTAssertEqual(perTurnReads, 1, "only the initial windowed load reads the turn; the refresh does not re-read")
     }
 
     func testComposerSendKeepsTheDraftWhenTheSendTimesOut() async throws {

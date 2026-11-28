@@ -400,7 +400,8 @@ struct ConsoleBodyView: View {
             onOpenTurnDetails: routeTurnDetails,
             followRequestID: model.timelineFollowRequestID,
             savedReadingPosition: savedReadingPosition,
-            onReadingPositionChanged: onReadingPositionChanged
+            onReadingPositionChanged: onReadingPositionChanged,
+            onLoadOlderTurns: { model.loadOlderTurns() }
         )
         .overlay(alignment: .bottom) {
             if !isPad, !model.state.queue.isEmpty, deckStage != .collapsed {
