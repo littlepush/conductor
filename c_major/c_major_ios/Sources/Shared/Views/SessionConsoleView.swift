@@ -177,8 +177,28 @@ struct ConsoleBodyView: View {
         }
         .navigationTitle(model.title ?? "Session")
         .navigationBarTitleDisplayModeOnPhone(.inline)
-        .navigationBarBackButtonHidden(showsCustomSessionHeader)
-        .navigationBarHidden(showsCustomSessionHeader)
+        // Issue #315 N9: the system navigation bar and back button stay in
+        // place everywhere; the old custom header toggling is gone.
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                CampusIconButton(
+                    systemImage: "folder",
+                    accessibilityLabel: "Files changed in this session",
+                    style: .quiet
+                ) {
+                    showingFiles = true
+                }
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                CampusIconButton(
+                    systemImage: "terminal",
+                    accessibilityLabel: "Open the server terminal",
+                    style: .quiet
+                ) {
+                    showingTerminal = true
+                }
+            }
+        }
         // The deck resets when its queue drains (the empty state hides the
         // bar entirely — design plate 52).
         .onChange(of: model.state.queue) { queue in
@@ -347,9 +367,6 @@ struct ConsoleBodyView: View {
 
     @ViewBuilder
     private var standardConsoleContent: some View {
-        if showsCustomSessionHeader {
-            sessionPageHeader
-        }
         if !showsCompactPadSessionHeader {
             connectionBar
         }
@@ -629,9 +646,7 @@ struct ConsoleBodyView: View {
                 },
                 onOpenSheet: openHumanRequestSheet
             )
-            .padding(.top, showsCompactPadSessionHeader
-                ? CampusSessionLayoutMetrics.compactPadBannerTopInset
-                : 0)
+            .padding(.top, 0)
             .padding(.horizontal, bannerHorizontalInset(inlineVerdict: inlineVerdict))
             .padding(.bottom, bannerBottomInset(inlineVerdict: inlineVerdict))
         }
@@ -639,15 +654,12 @@ struct ConsoleBodyView: View {
 
     private func bannerHorizontalInset(inlineVerdict: Bool) -> CGFloat {
         if inlineVerdict { return 0 }
-        if showsCompactPadSessionHeader {
-            return CampusSessionLayoutMetrics.compactPadBannerHorizontalInset
-        }
         return 16
     }
 
     private func bannerBottomInset(inlineVerdict: Bool) -> CGFloat {
         if inlineVerdict { return 0 }
-        return showsCompactPadSessionHeader ? 12 : 4
+        return 4
     }
 
     // MARK: - Artifact routing
@@ -698,117 +710,10 @@ struct ConsoleBodyView: View {
         UIDevice.current.userInterfaceIdiom == .pad
     }
 
-    private var showsCustomSessionHeader: Bool {
-        overlayRouting == nil && (!isPad || compactPadSettingsAction != nil)
-    }
-
     private var showsCompactPadSessionHeader: Bool {
         isPad && overlayRouting == nil && compactPadSettingsAction != nil
     }
 
-    @ViewBuilder
-    private var sessionPageHeader: some View {
-        if showsCompactPadSessionHeader {
-            compactPadSessionHeader
-        } else {
-            phoneSessionHeader
-        }
-    }
-
-    private var compactPadSessionHeader: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 0) {
-                CampusButton(
-                    title: "Sessions",
-                    systemImage: "chevron.left",
-                    style: .quiet,
-                    action: dismiss.callAsFunction
-                )
-
-                Spacer(minLength: 8)
-
-                CampusIconButton(
-                    symbol: .files,
-                    accessibilityLabel: "Files changed in this session",
-                    style: .quiet
-                ) {
-                    showingFiles = true
-                }
-
-                if let compactPadSettingsAction {
-                    CampusIconButton(
-                        symbol: .settings,
-                        accessibilityLabel: "Open Settings",
-                        style: .quiet,
-                        action: compactPadSettingsAction
-                    )
-                }
-            }
-
-            Text(model.title ?? "Session")
-                .campusTextStyle(.sessionTitle)
-                .foregroundStyle(palette.color(.textPrimary))
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(.horizontal, CampusSessionLayoutMetrics.compactPadHeaderHorizontalInset)
-        .padding(.top, CampusSessionLayoutMetrics.compactPadWindowTopInset)
-    }
-
-    private var phoneSessionHeader: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 0) {
-                CampusButton(
-                    title: "Sessions",
-                    systemImage: "chevron.left",
-                    style: .quiet,
-                    action: dismiss.callAsFunction
-                )
-
-                Spacer(minLength: 8)
-
-                CampusIconButton(
-                    symbol: .files,
-                    accessibilityLabel: "Files changed in this session",
-                    style: .quiet
-                ) {
-                    showingFiles = true
-                }
-
-                CampusIconButton(
-                    symbol: .terminal,
-                    accessibilityLabel: "Open the server terminal",
-                    style: .quiet
-                ) {
-                    showingTerminal = true
-                }
-
-                if let turnID = currentTurnID {
-                    CampusButton(
-                        title: "Turn details",
-                        systemImage: "chevron.right",
-                        style: .quiet
-                    ) {
-                        routeTurnDetails(turnID: turnID)
-                    }
-                }
-            }
-
-            VStack(alignment: .leading, spacing: 4) {
-                if let location = sessionLocation {
-                    Text(location)
-                        .campusTextStyle(.caption)
-                        .foregroundStyle(palette.color(.textSecondary))
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Text(model.title ?? "Session")
-                    .campusTextStyle(.sessionTitle)
-                    .foregroundStyle(palette.color(.textPrimary))
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .padding(.horizontal, CampusSessionLayoutMetrics.phoneTimelineInset)
-        .padding(.top, 2)
-    }
 
     // MARK: - File opening (tool chips, FILES rows, message links)
 

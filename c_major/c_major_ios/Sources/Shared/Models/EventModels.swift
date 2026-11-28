@@ -128,7 +128,11 @@ struct ToolCallRecord: Codable, Equatable, Identifiable, Sendable {
 
     /// Terminal tool statuses (same set the web client treats as closed).
     var isTerminal: Bool {
-        ["success", "error", "cancelled", "timeout", "aborted"].contains(status)
+        // Issue #315 N4: the baton protocol's five tool states are
+        // pending / in_progress / completed / failed / cancelled
+        // (baton events.py TOOL_STATUS_*). The previous list checked a
+        // vocabulary the server never sends, so finished tools spun forever.
+        ["completed", "failed", "cancelled", "timeout", "aborted"].contains(status)
     }
 
     /// Builds a record from a `tool_call` event's payload data. Returns nil

@@ -36,30 +36,16 @@ private struct QueuePromptPreviewLabel: View {
     let value: String
 
     var body: some View {
-        let preview = QueuePromptPreview.text(value)
-        let clipped = QueuePromptPreview.clippedText(preview)
-        ViewThatFits(in: .horizontal) {
-            Text(preview)
-                .fixedSize(horizontal: true, vertical: false)
-            candidate(clipped, limit: 72)
-            candidate(clipped, limit: 64)
-            candidate(clipped, limit: 48)
-            candidate(clipped, limit: 32)
-            candidate(clipped, limit: 16)
-            candidate(clipped, limit: 8)
-            Text("…")
-                .fixedSize()
-        }
-        .accessibilityLabel(preview)
-    }
-
-    private func candidate(_ text: String, limit: Int) -> some View {
-        HStack(spacing: 0) {
-            Text(String(text.prefix(limit)))
-            Text("…")
-                .accessibilityHidden(true)
-        }
-        .fixedSize(horizontal: true, vertical: false)
+        // Issue #315 N5: one line, tail ellipsis, against the real bar
+        // width — the web behavior (flex 1, min-width 0, nowrap,
+        // text-overflow ellipsis). The old ViewThatFits ladder measured
+        // against an unbounded proposal inside the bar's HStack and always
+        // picked the full 80-char preview, which wrapped and broke layout.
+        Text(QueuePromptPreview.text(value, limit: 48))
+            .lineLimit(1)
+            .truncationMode(.tail)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityLabel(QueuePromptPreview.text(value))
     }
 }
 

@@ -1154,20 +1154,25 @@ struct ComposerAttachmentList: View {
                     .foregroundStyle(palette.color(.secondaryText))
                     .frame(maxWidth: .infinity, minHeight: 80)
             } else {
-                ForEach(model.draft.attachments) { attachment in
-                    attachmentRow(attachment)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 10) {
+                        ForEach(model.draft.attachments) { attachment in
+                            attachmentRow(attachment)
+                        }
+                    }
                 }
+                .frame(maxHeight: 320)
             }
             Button(action: onAddFiles) {
                 HStack(spacing: 6) {
                     DesignIcon("DesignSymbolPlus", size: 15)
-                    Text("Add Files")
+                    Text("Add attachment")
                 }
                     .font(.system(size: 15, weight: .medium))
                     .frame(maxWidth: .infinity, minHeight: 44)
                     .background(
                         palette.color(.fieldBackground),
-                        in: RoundedRectangle(cornerRadius: isPhone ? 22 : 7)
+                        in: RoundedRectangle(cornerRadius: 7, style: .continuous)
                     )
             }
             .buttonStyle(.plain)
@@ -1423,23 +1428,18 @@ struct ComposerActionButtons: View {
 
     var body: some View {
         let state = model.inputState
+        // Issue #315 N2: the send slot morphs through the same five states
+        // as the web (disabled/send/stop/queue/submit). The separate Stop
+        // button is gone — running+text shows QUEUE, running+empty shows
+        // STOP, both in this one slot.
         CampusWrappingActionGroup {
-            if state.showStop {
-                composerAction(
-                    title: "Stop",
-                    image: "stop.fill",
-                    role: .destructive,
-                    disabled: model.consoleStopping
-                ) {
-                    confirmingStop = true
-                }
-            }
             switch state.primary {
             case .disabled:
                 composerAction(title: "Send", disabled: true) {}
             case .send:
                 composerAction(
                     title: "Send",
+                    image: "arrow.up.circle.fill",
                     disabled: model.isSending || !state.primaryEnabled
                 ) {
                     Task { await model.send() }
@@ -1505,9 +1505,11 @@ struct ComposerActionButtons: View {
         disabled: Bool,
         action: @escaping () -> Void
     ) -> some View {
-        if isPhone, title != "Queue", let image {
+        if isPhone {
+            // Issue #315 N3: icon-only on the phone; the label stays as the
+            // accessibility label, and the freed width goes to the editor.
             CampusIconButton(
-                systemImage: image,
+                systemImage: image ?? "arrow.up.circle.fill",
                 accessibilityLabel: title,
                 fontSize: 16,
                 style: .primary,
@@ -1617,6 +1619,16 @@ struct ComposerTextView: UIViewRepresentable {
         let grows = view.contentSize.height > ComposerLayout.textMaximumHeight
         if view.isScrollEnabled != grows {
             view.isScrollEnabled = grows
+        }
+        // Issue #315 N1: once the editor scrolls internally, keep the caret
+        // in view; typing at the bottom previously left new text below the
+        // visible fold.
+        if grows, let selected = view.selectedTextRange {
+            let caretOffset = view.offset(
+                from: view.beginningOfDocument,
+                to: selected.start
+            )
+            view.scrollRangeToVisible(NSRange(location: caretOffset, length: 0))
         }
         context.coordinator.applyFocusRequest(to: view, focused: focused)
     }
@@ -1969,6 +1981,13 @@ struct ComposerTextView: UIViewRepresentable {
             if view.isScrollEnabled != grows {
                 view.isScrollEnabled = grows
             }
+            if grows, let selected = view.selectedTextRange {
+                let caretOffset = view.offset(
+                    from: view.beginningOfDocument,
+                    to: selected.start
+                )
+                view.scrollRangeToVisible(NSRange(location: caretOffset, length: 0))
+            }
         }
 
         private func reportCursor(_ view: UITextView) {
@@ -2090,8 +2109,11 @@ final class PasteAwareTextView: UITextView {
         // Only divert the paste when there is an image and no plain text;
         // a copied screenshot or photo should become an attachment, while
         // copied text keeps pasting as text.
+        // Issue #315 R1: an image paste wins whenever an image is present.
+        // iOS often pairs the image with a string representation; requiring
+        // string == nil made most real pastes fall through to the text
+        // path, which cannot render the image.
         if pasteboard.hasImages,
-           pasteboard.string == nil,
            let image = pasteboard.image,
            let data = image.pngData() {
             onPasteImage?(data)

@@ -133,9 +133,6 @@ struct TurnDetailsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if showsNavigationHeader {
-                navigationHeader
-            }
             TimelineView(.periodic(from: .now, by: 1)) { context in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 28) {
@@ -148,7 +145,7 @@ struct TurnDetailsView: View {
                         }
                     }
                     .padding(.horizontal, detailsInset)
-                    .padding(.top, showsNavigationHeader ? 14 : 22)
+                    .padding(.top, 14)
                     .padding(.bottom, 22)
                 }
                 .scrollIndicators(.hidden)
@@ -156,28 +153,10 @@ struct TurnDetailsView: View {
             }
         }
         .background(palette.color(.inspectorBackground))
-        .navigationBarBackButtonHidden(showsNavigationHeader)
-        .navigationBarHidden(showsNavigationHeader)
     }
 
     private var detailsInset: CGFloat {
-        showsNavigationHeader
-            ? CampusSessionLayoutMetrics.phoneDetailsInset
-            : CampusSessionLayoutMetrics.padInspectorInset
-    }
-
-    private var navigationHeader: some View {
-        HStack {
-            CampusButton(
-                title: "Session",
-                systemImage: "chevron.left",
-                style: .quiet,
-                action: dismiss.callAsFunction
-            )
-            Spacer()
-        }
-        .padding(.horizontal, 20)
-        .padding(.top, 2)
+        CampusSessionLayoutMetrics.phoneDetailsInset
     }
 
     private func summary(now: Date) -> some View {

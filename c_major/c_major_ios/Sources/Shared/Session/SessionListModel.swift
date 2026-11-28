@@ -144,9 +144,9 @@ final class SessionListModel: ObservableObject {
         case .frame(let frame):
             switch frame {
             case .sessionsChanged:
-                await refreshSessions()
+                await refreshSessions(userInitiated: false)
             case .openedSessionsChanged:
-                await refreshOpened()
+                await refreshOpened(userInitiated: false)
             case .sessionTitle(let sessionID, let title, _):
                 applyTitle(sessionID: sessionID, title: title)
             default:
@@ -172,7 +172,7 @@ final class SessionListModel: ObservableObject {
     /// Re-reads the session list for the current search (§4.3).
     /// `append: true` continues the loaded pages (load more); the default
     /// replaces them (entry, notifications, search, pull-to-refresh).
-    func refreshSessions(append: Bool = false) async {
+    func refreshSessions(append: Bool = false, userInitiated: Bool = true) async {
         sessionsGeneration += 1
         let generation = sessionsGeneration
         beginRefresh()
@@ -202,16 +202,20 @@ final class SessionListModel: ObservableObject {
             publishError()
         } catch {
             guard generation == sessionsGeneration else { return }
-            // Keep the displayed list; show the reason (design: errors do
-            // not clear content).
-            sessionsError = (error as? LocalizedError)?.errorDescription ?? "Loading the sessions failed."
-            publishError()
+            // Issue #315 N8: a background (WS-frame-driven) refresh keeps
+            // the list and stays silent — a transient racing teardown must
+            // not raise a permanent red banner. User-initiated loads keep
+            // surfacing the reason.
+            if userInitiated {
+                sessionsError = (error as? LocalizedError)?.errorDescription ?? "Loading the sessions failed."
+                publishError()
+            }
         }
     }
 
     /// Re-reads the opened-sessions list (§4.6) and refreshes the opened
     /// marks; the session rows themselves keep whatever the pages carry.
-    func refreshOpened() async {
+    func refreshOpened(userInitiated: Bool = true) async {
         openedGeneration += 1
         let generation = openedGeneration
         beginRefresh()
@@ -238,8 +242,10 @@ final class SessionListModel: ObservableObject {
             publishError()
         } catch {
             guard generation == openedGeneration else { return }
-            openedError = (error as? LocalizedError)?.errorDescription ?? "Loading the opened sessions failed."
-            publishError()
+            if userInitiated {
+                openedError = (error as? LocalizedError)?.errorDescription ?? "Loading the opened sessions failed."
+                publishError()
+            }
         }
     }
 
@@ -537,6 +543,7 @@ enum SessionRowStatus: Equatable {
     case waitingHuman
     case running
     case failed
+    case cancelled
     case idle
     case noTurns
 
@@ -550,6 +557,11 @@ enum SessionRowStatus: Equatable {
         if let status = session.lastTurnStatus {
             if status == "failed" || status == "incomplete" {
                 return .failed
+            }
+            // Issue #315 R4: a cancelled last turn must not render as
+            // Completed; it maps to its own row state.
+            if status == "cancelled" {
+                return .cancelled
             }
             return .idle
         }

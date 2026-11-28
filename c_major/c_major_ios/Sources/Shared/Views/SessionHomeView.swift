@@ -486,6 +486,7 @@ private struct SessionEntryRow: View {
         case .waitingHuman: "Waiting"
         case .running: "Running"
         case .failed: "Failed"
+        case .cancelled: "Cancelled"
         case .idle: "Completed"
         case .noTurns: "Ready"
         }
@@ -496,6 +497,7 @@ private struct SessionEntryRow: View {
         case .waitingHuman: palette.color(.waiting)
         case .running: palette.color(.activeText)
         case .failed: palette.color(.failure)
+        case .cancelled: palette.color(.textSecondary)
         case .idle, .noTurns: palette.color(.success)
         }
     }

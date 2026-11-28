@@ -136,15 +136,9 @@ struct ConductorSignInView: View {
             }
             .scrollIndicators(.hidden)
 
-            if isPhone {
-                CampusPhonePageHeader(title: "Sign in to Conductor") {
-                    dismiss()
-                }
-            }
         }
-        .ignoresSafeArea(.container, edges: isPhone ? .top : [])
         .background(palette.color(.contentBackground).ignoresSafeArea())
-        .navigationTitle("")
+        .navigationTitle("Sign in to Conductor")
         .navigationBarTitleDisplayModeOnPhone(.inline)
         .toolbarBackground(palette.color(.contentBackground), for: .navigationBar)
         .toolbarBackground(.visible, for: .navigationBar)

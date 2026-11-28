@@ -78,6 +78,13 @@ struct TimelineReadingPosition: Equatable, Sendable {
         return followRequested ? .bottom : .top
     }
 
+    /// Alias used by the visible-turn window (issue #315 N6).
+    static func topmostTurn(
+        in rowFrames: [String: CGRect], viewportMinY: CGFloat, tolerance: CGFloat
+    ) -> String? {
+        nearestAnchor(in: rowFrames, viewportMinY: viewportMinY, tolerance: tolerance)
+    }
+
     /// Returns the row nearest the viewport top from the rows above it or
     /// within the accepted tolerance. Equal positions use the row id so the
     /// result never depends on dictionary traversal order.
@@ -202,6 +209,11 @@ struct MessageTimelineView: View {
     @State private var contentBottomY: CGFloat = 0
     @State private var viewportFrame: CGRect = .zero
     @State private var rowFrames: [String: CGRect] = [:]
+    /// Issue #315 N6: only turns inside this index window render their real
+    /// sections; the window follows the reader so scrollTo never has to
+    /// materialize the whole history.
+    @State private var windowBaseIndex = 0
+    @State private var windowAnchorTurnID: String? = nil
     @State private var followState = TimelineFollowState()
     @State private var unreadTail = false
     @State private var lastContentSignature = 0
@@ -216,6 +228,24 @@ struct MessageTimelineView: View {
 
     @Environment(\.skinPalette) private var palette
 
+    /// The visible turn window: 30 turns around the reading position (or
+    /// the first 30 when nothing has anchored yet). Keeps a short history
+    /// rendering cheaply and a long one scrollable without materializing
+    /// every section.
+    private var visibleWindow: [String] {
+        let order = state.order
+        guard !order.isEmpty else { return [] }
+        let radius = 15
+        var base = 0
+        if let anchor = windowAnchorTurnID,
+           let idx = order.firstIndex(of: anchor) {
+            base = idx
+        }
+        let lower = max(0, base - radius)
+        let upper = min(order.count, base + radius + 1)
+        return Array(order[lower..<upper])
+    }
+
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
@@ -227,7 +257,8 @@ struct MessageTimelineView: View {
                             .frame(maxWidth: .infinity, alignment: .center)
                             .padding(.top, 40)
                     }
-                    ForEach(Array(state.order.enumerated()), id: \.element) { index, turnID in
+                    ForEach(Array(visibleWindow.enumerated()), id: \.element) { windowIndex, turnID in
+                        let index = state.order.firstIndex(of: turnID) ?? windowIndex
                         if let entry = state.turns[turnID] {
                             turnSection(entry, number: index + 1)
                                 .id(turnID)
@@ -261,6 +292,10 @@ struct MessageTimelineView: View {
                     Button {
                         unreadTail = false
                         followState.requestBottomFollow()
+                        // N6: point the window at the tail before jumping
+                        // so the scroll target exists without materializing
+                        // the whole history.
+                        windowAnchorTurnID = state.order.last
                         withAnimation {
                             proxy.scrollTo("timeline-bottom", anchor: .bottom)
                         }
@@ -296,6 +331,7 @@ struct MessageTimelineView: View {
             .onPreferenceChange(TimelineRowFrameKey.self) { value in
                 rowFrames = value
                 recomputeFollow(proxy: proxy)
+                updateWindowAnchor()
             }
             .onChange(of: contentSignature) { signature in
                 // Streaming appends change the signature without adding rows.
@@ -327,6 +363,17 @@ struct MessageTimelineView: View {
                 }
             }
         }
+    }
+
+    /// The topmost rendered turn whose frame reaches the viewport becomes
+    /// the window anchor; the window then centers on the reader.
+    private func updateWindowAnchor() {
+        guard let topmost = TimelineReadingPosition.topmostTurn(
+            in: rowFrames,
+            viewportMinY: viewportFrame.minY,
+            tolerance: Self.anchorTolerance
+        ), topmost != windowAnchorTurnID else { return }
+        windowAnchorTurnID = topmost
     }
 
     private func recomputeFollow(proxy: ScrollViewProxy) {
@@ -363,10 +410,12 @@ struct MessageTimelineView: View {
         followState.settle(at: target)
         switch target {
         case .top:
-            break
+            windowAnchorTurnID = state.order.first
         case .bottom:
+            windowAnchorTurnID = state.order.last
             proxy.scrollTo("timeline-bottom", anchor: .bottom)
         case .row(let anchor):
+            windowAnchorTurnID = anchor
             proxy.scrollTo(anchor, anchor: .top)
         }
         return true

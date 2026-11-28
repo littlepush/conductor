@@ -99,7 +99,10 @@ struct PhoneComposerView: View {
                     showingAttachmentSource = false
                     showingFilePicker = true
                 },
-                photoSelection: $photoSelection
+                photoSelection: $photoSelection,
+                onPickPhotos: {
+                    showingAttachmentSource = false
+                }
             )
             .presentationDetents([.height(180)])
             .presentationCornerRadius(20)
@@ -119,17 +122,18 @@ struct PhoneComposerView: View {
             .presentationDragIndicator(.visible)
             .presentationCornerRadius(20)
         }
-        .popover(isPresented: $showingAttachments, arrowEdge: .bottom) {
+        .sheet(isPresented: $showingAttachments) {
             ComposerAttachmentList(
                 model: model,
                 onAddFiles: {
                     showingAttachments = false
-                    showingFilePicker = true
+                    showingAttachmentSource = true
                 },
                 onClose: { showingAttachments = false }
             )
-            .frame(idealWidth: 400, idealHeight: 420)
             .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
+            .presentationCornerRadius(20)
         }
     }
 
@@ -325,7 +329,10 @@ struct PadComposerView: View {
                     showingAttachmentSource = false
                     showingFilePicker = true
                 },
-                photoSelection: $photoSelection
+                photoSelection: $photoSelection,
+                onPickPhotos: {
+                    showingAttachmentSource = false
+                }
             )
             .presentationDetents([.height(180)])
             .presentationCornerRadius(20)
@@ -364,11 +371,11 @@ struct PadComposerView: View {
                 model: model,
                 onAddFiles: {
                     showingAttachments = false
-                    showingFilePicker = true
+                    showingAttachmentSource = true
                 },
                 onClose: { showingAttachments = false }
             )
-            .frame(width: 420, height: 430)
+            .frame(idealWidth: 420, maxHeight: 480)
         }
     }
 
@@ -472,6 +479,9 @@ struct PadComposerView: View {
 struct AttachmentSourceSheet: View {
     let onPickFiles: () -> Void
     @Binding var photoSelection: [PhotosPickerItem]
+    /// Called when a photo is committed so the sheet can close (R2: photos
+    /// stay reachable with attachments present, via the attachments list).
+    var onPickPhotos: (() -> Void)? = nil
 
     @Environment(\.skinPalette) private var palette
     @Environment(\.dismiss) private var dismiss
@@ -521,6 +531,12 @@ struct AttachmentSourceSheet: View {
                         palette.color(.fieldBackground),
                         in: RoundedRectangle(cornerRadius: 7, style: .continuous)
                     )
+                }
+                .onChange(of: photoSelection) { _ in
+                    if !photoSelection.isEmpty {
+                        onPickPhotos?()
+                        dismiss()
+                    }
                 }
                 .accessibilityLabel("Choose photos")
             }

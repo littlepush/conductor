@@ -68,7 +68,7 @@ struct NewSessionView: View {
             .scrollIndicators(.hidden)
         }
         .background(palette.color(.contentBackground).ignoresSafeArea())
-        .navigationBarHidden(true)
+        .navigationBarTitleDisplayMode(.inline)
         .task {
             await model.loadPickers()
             applyVisualFixture()

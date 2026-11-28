@@ -15,6 +15,16 @@ struct ScrollViewKeyboardDismiss: UIViewRepresentable {
     }
 
     func updateUIView(_ view: UIView, context: Context) {
+        applyNow(to: view)
+        // The SwiftUI scroll view may not exist yet when this view mounts;
+        // retry once on the next run-loop tick.
+        DispatchQueue.main.async { [weak view] in
+            guard let view else { return }
+            applyNow(to: view)
+        }
+    }
+
+    private func applyNow(to view: UIView) {
         guard let scrollView = enclosingScrollView(from: view) else { return }
         scrollView.keyboardDismissMode = .interactive
     }

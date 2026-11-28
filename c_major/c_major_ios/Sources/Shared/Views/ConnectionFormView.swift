@@ -103,13 +103,8 @@ struct ConnectionFormView: View {
             }
             .scrollIndicators(.hidden)
 
-            if isPhoneFirstLaunch {
-                CampusPhonePageHeader(title: title) {
-                    onFirstLaunchBack?()
-                }
-            }
         }
-        .ignoresSafeArea(.container, edges: isPhoneFirstLaunch ? .top : [])
+        .ignoresSafeArea(.container, edges: isPhoneFirstLaunch ? [] : [])
         .safeAreaInset(edge: .bottom) {
             bottomActions(showsPrimaryIcon: true)
                 .padding(.horizontal, CampusLayoutMetrics.phoneFormInset)

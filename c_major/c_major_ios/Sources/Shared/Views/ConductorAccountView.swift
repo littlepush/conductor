@@ -89,16 +89,10 @@ struct ConductorAccountView: View {
             }
             .scrollIndicators(.hidden)
 
-            if isPhone {
-                CampusPhonePageHeader(title: "Conductor account") {
-                    dismiss()
-                }
-            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .ignoresSafeArea(.container, edges: isPhone ? .top : [])
         .background(palette.color(.contentBackground).ignoresSafeArea())
-        .navigationTitle("")
+        .navigationTitle("Conductor account")
         .navigationBarTitleDisplayModeOnPhone(.inline)
         .toolbarBackground(palette.color(.contentBackground), for: .navigationBar)
         .toolbarBackground(.visible, for: .navigationBar)
