@@ -1,38 +1,38 @@
 #!/usr/bin/env bash
-# TODO-translate
-# TODO-translate
-# TODO-translate
-# TODO-translate
-# TODO-translate
-# TODO-translate
-# TODO-translate
-# TODO-translate
-# TODO-translate
+# bump-tag: the local release tool. It derives the next release version, syncs every version
+# definition point, commits on a dedicated release branch, merges into main through an MR, then creates the tag with glab.
+# After the tag is created GitLab automatically starts the tag pipeline that packages and publishes the Release.
+# The whole release chain runs no check pipelines: release branches named chore/release-
+# are excluded from merge request pipelines by the .gitlab-ci.yml workflow rules, and the merge into main
+# creates none (main pushes never do); only the tag triggers packaging and publishing.
+# Tags are never pushed with git here; everything goes through glab (glab is configured on this machine,
+# GitLab at https://code.impush.cc), so creating the tag and later pipeline queries
+# share one credential set and the pipeline link comes back directly.
 #
-# TODO-translate
-# TODO-translate
-# TODO-translate
-# TODO-translate
-# TODO-translate
+# Usage:
+#   ./ci/bump-tag.sh                 # derive: latest GitLab release with the patch part bumped
+#   ./ci/bump-tag.sh --minor         # derive: latest release with the minor part bumped (patch reset)
+#   ./ci/bump-tag.sh 0.2.0           # use an explicitly given version
+#   ./ci/bump-tag.sh --dry-run       # dry run: prechecks, version derivation and sync preview only; no commit, no tag
 #   ./ci/bump-tag.sh --dry-run 0.2.0
 #
-# TODO-translate
-# TODO-translate
-# TODO-translate
-# TODO-translate
-# TODO-translate
-# TODO-translate
-# TODO-translate
+# Version derivation, highest priority first:
+#   1. an explicit CLI argument (optional v prefix) wins;
+#   2. otherwise the latest GitLab release, bumping the part chosen by --major / --minor / --patch
+#      (patch by default) and zeroing the lower parts;
+#   3. with no releases at all (first release), read the root package's src/conductor/__init__.py
+#      __version__ and ship it as the first release without bumping.
+# One guard for every derivation path: abort when the target tag already exists.
 #
-# TODO-translate
-# TODO-translate
-# TODO-translate
-# TODO-translate
-# TODO-translate
+# The unified version scheme (see VERSION.md): the four packages conductor / baton / podium / musical
+# always carry exactly the release tag's version. After deriving the target version this script cuts the release branch from main
+# chore/release-vX.Y.Z, run ci/sync-versions.sh to sync every version definition point and create the release commit
+# (chore(release): vX.Y.Z), pushes it, opens the MR and squash-merges into main — the release commit and every other
+# change goes through an MR, never straight onto main; the tag points at the squash merge commit.
 set -euo pipefail
 
-# TODO-translate
-# TODO-translate
+# Dry-run switch and bump part: --dry-run only checks and derives; --major / --minor / --patch
+# pick which part of the latest release to bump (patch by default).
 DRY_RUN=0
 BUMP_PART="patch"
 POSITIONAL=()
@@ -45,7 +45,7 @@ for arg in "$@"; do
     esac
 done
 
-# TODO-translate
+# Confirm glab exists and is signed in so a fully checked run cannot die at the tag step.
 if ! command -v glab >/dev/null 2>&1; then
     echo "Error: glab not found; install it and sign in first." >&2
     exit 1
@@ -55,14 +55,14 @@ if ! glab auth status >/dev/null 2>&1; then
     exit 1
 fi
 
-# TODO-translate
+# Version syncing and the uv.lock check both need uv; verify it up front.
 if ! command -v uv >/dev/null 2>&1; then
     echo "Error: uv not found (needed by ci/sync-versions.sh); install uv first." >&2
     exit 1
 fi
 
-# TODO-translate
-# TODO-translate
+# Parse the GitLab project path (like pushlab/conductor) from the origin remote URL,
+# then encode it for the API (slashes become %2F).
 REMOTE_URL=$(git remote get-url origin)
 PROJECT_PATH=$(echo "$REMOTE_URL" | sed -E 's#.*[:/]([^/:]+/[^/]+)(\.git)?$#\1#; s#\.git$##')
 if [ -z "$PROJECT_PATH" ]; then
@@ -71,21 +71,21 @@ if [ -z "$PROJECT_PATH" ]; then
 fi
 PROJECT_ID_ENC=$(echo "$PROJECT_PATH" | sed 's#/#%2F#g')
 
-# TODO-translate
+# Precheck 1: must be on main (the release branch is cut from main's latest commit).
 CURRENT_BRANCH=$(git branch --show-current)
 if [ "$CURRENT_BRANCH" != "main" ]; then
     echo "Error: current branch is ${CURRENT_BRANCH}; releases must run on main." >&2
     exit 1
 fi
 
-# TODO-translate
+# Precheck 2: the working tree must be clean (no releasing on top of uncommitted changes).
 if [ -n "$(git status --porcelain)" ]; then
     echo "Error: the working tree has uncommitted changes; commit or stash them before releasing." >&2
     git status --short >&2
     exit 1
 fi
 
-# TODO-translate
+# Precheck 3: local main must equal origin/main (no releasing from stale code).
 git fetch origin main
 LOCAL_HEAD=$(git rev-parse HEAD)
 REMOTE_HEAD=$(git rev-parse origin/main)
@@ -94,18 +94,18 @@ if [ "$LOCAL_HEAD" != "$REMOTE_HEAD" ]; then
     exit 1
 fi
 
-# TODO-translate
+# Read the root package's __version__ (the root pyproject uses a dynamic version; the value lives in __init__.py).
 read_root_version() {
     sed -n 's/^__version__ *= *"\([^"]*\)".*/\1/p' src/conductor/__init__.py | head -n 1
 }
 
-# TODO-translate
+# Fetch the full tag history so existence guards see the real state.
 git fetch --tags --force origin
 
 NEXT_VERSION=""
 
 if [ -n "${POSITIONAL[0]:-}" ]; then
-    # TODO-translate
+    # Path 1: the version given explicitly on the command line (optional v prefix stripped).
     NEXT_VERSION="${POSITIONAL[0]#v}"
     if ! echo "$NEXT_VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
         echo "Error: the version must look like X.Y.Z (e.g. 0.2.0); got: ${NEXT_VERSION}." >&2
@@ -113,8 +113,8 @@ if [ -n "${POSITIONAL[0]:-}" ]; then
     fi
     echo "Using the explicitly given version: $NEXT_VERSION"
 else
-    # TODO-translate
-    # TODO-translate
+    # Path 2: the latest GitLab release with the chosen part bumped.
+    # (the releases endpoint sorts newest first; the first entry is the latest).
     LATEST_RELEASE=$(glab api "projects/$PROJECT_ID_ENC/releases?per_page=1" \
         | sed -n 's/.*"tag_name" *: *"\([^"]*\)".*/\1/p' | head -n 1)
     if [ -n "$LATEST_RELEASE" ]; then
@@ -129,7 +129,7 @@ else
         esac
         echo "Latest GitLab release is ${LATEST_RELEASE}; bumping the ${BUMP_PART} part gives ${NEXT_VERSION}"
     else
-        # TODO-translate
+        # Path 3: no releases at all; fall back to the root package version as the first release, no bump.
         NEXT_VERSION=$(read_root_version)
         if [ -z "$NEXT_VERSION" ]; then
             echo "Error: GitLab has no releases and __version__ is unreadable from src/conductor/__init__.py." >&2
@@ -141,7 +141,7 @@ fi
 
 TAG="v$NEXT_VERSION"
 
-# TODO-translate
+# Guard: an existing target tag (local or remote) aborts the run; a version ships exactly once.
 if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
     echo "Error: target tag $TAG already exists; a version ships exactly once." >&2
     exit 1
@@ -153,15 +153,15 @@ fi
 
 RELEASE_BRANCH="chore/release-$NEXT_VERSION"
 
-# TODO-translate
-# TODO-translate
+# Guard: a same-named release branch on the remote means the previous release never finished; clean it up first,
+# so the leftover version commit never merges into this release.
 if git ls-remote --heads origin "refs/heads/$RELEASE_BRANCH" | grep -q "$RELEASE_BRANCH"; then
     echo "Error: the release branch ${RELEASE_BRANCH} already exists on the remote; the previous release may be unfinished." >&2
     echo "Delete that branch and its merge request on GitLab, then retry." >&2
     exit 1
 fi
 
-# TODO-translate
+# ---- version sync + release commit + MR merge ----
 if [ "$DRY_RUN" = "1" ]; then
     echo ""
     echo "(dry run) All prechecks passed; target version: ${TAG}."
@@ -180,9 +180,9 @@ fi
 git checkout -b "$RELEASE_BRANCH"
 ./ci/sync-versions.sh "$NEXT_VERSION"
 
-# TODO-translate
-# TODO-translate
-# TODO-translate
+# Guard: the prechecks guaranteed a clean tree, so any change here can only come from sync-versions;
+# untracked files (?? entries) mean something unexpected; stop for a human look.
+# Zero changes after the sync is equally unexpected (someone hand-edited a definition point); stop too.
 if [ -z "$(git status --porcelain)" ]; then
     echo "Error: version sync produced no changes; every definition point may already be ${NEXT_VERSION}; verify manually." >&2
     git checkout main
@@ -199,8 +199,8 @@ git add -u
 git commit -m "chore(release): ${TAG}"
 git push -u origin "$RELEASE_BRANCH"
 
-# TODO-translate
-# TODO-translate
+# Open the release MR. Its title becomes the squash commit message; the release branch is
+# excluded from check pipelines; once created it has no pipeline and can merge directly.
 echo "Opening the release merge request (${RELEASE_BRANCH} -> main) ..."
 glab mr create \
     --source-branch "$RELEASE_BRANCH" \
@@ -209,7 +209,7 @@ glab mr create \
     --description "Automated release: sync every version definition point to ${NEXT_VERSION}; generated by ci/bump-tag.sh (see VERSION.md)." \
     --yes
 
-# TODO-translate
+# Look up the MR's iid through the API; the merge and status polls all use it.
 MR_IID=$(glab api "projects/$PROJECT_ID_ENC/merge_requests?source_branch=$RELEASE_BRANCH&state=opened&order_by=created_at&sort=desc" \
     | sed -n 's/.*"iid" *: *\([0-9]*\).*/\1/p' | head -n 1)
 if [ -z "$MR_IID" ]; then
@@ -218,8 +218,8 @@ if [ -z "$MR_IID" ]; then
     exit 1
 fi
 
-# TODO-translate
-# TODO-translate
+# GitLab computes mergeability asynchronously; for the first seconds merge_status is
+# checking and the merge endpoint returns 422 "Branch cannot be merged"; poll until it settles.
 for _ in $(seq 1 24); do
     MERGE_STATUS=$(glab api "projects/$PROJECT_ID_ENC/merge_requests/$MR_IID" \
         | grep -oE '"merge_status" *: *"[a-z_]+"' | head -n 1 | sed 's/.*: *"//; s/"$//')
@@ -229,7 +229,7 @@ for _ in $(seq 1 24); do
     sleep 5
 done
 
-# TODO-translate
+# Merge: retry the occasional 422 a few times (10 seconds apart); only a final failure aborts and keeps the scene.
 echo "Squash-merging release merge request !${MR_IID} ..."
 MERGE_OUTPUT=""
 MERGED_OK=0
@@ -249,10 +249,10 @@ if [ "$MERGED_OK" != "1" ]; then
     exit 1
 fi
 
-# TODO-translate
-# TODO-translate
-# TODO-translate
-# TODO-translate
+# The squash merge completes asynchronously; poll for the outcome (up to 2 minutes).
+# Take the JSON's first "state": the MR's own state comes first while nested objects
+# (reviewers and the like) carry their own state fields; a greedy tail match grabs a nested "active"
+# and reports a merged MR as unmerged (actually seen in !198).
 MR_STATE=""
 for _ in $(seq 1 12); do
     MR_STATE=$(glab api "projects/$PROJECT_ID_ENC/merge_requests/$MR_IID" \
@@ -269,15 +269,15 @@ if [ "$MR_STATE" != "merged" ]; then
 fi
 echo "The release merge request is merged into main."
 
-# TODO-translate
-# TODO-translate
+# After the merge, fast-forward local main to the squash commit and delete the local release branch;
+# The tag points at the merge commit (version and code share one commit, readable straight from git log).
 git checkout main
 git pull --ff-only origin main
 LOCAL_HEAD=$(git rev-parse HEAD)
 git branch -D "$RELEASE_BRANCH"
 
-# TODO-translate
-# TODO-translate
+# Create the tag on GitLab through glab, pointing at the squash merge commit,
+# so the tag's content exactly matches the checked, version-synced code.
 echo "Creating tag ${TAG} through glab (pointing at ${LOCAL_HEAD:0:12}) ..."
 CREATE_RESPONSE=$(glab api \
     --method POST \
@@ -286,7 +286,7 @@ CREATE_RESPONSE=$(glab api \
     -f "message=release $NEXT_VERSION" \
     "projects/$PROJECT_ID_ENC/repository/tags")
 
-# TODO-translate
+# Parse the returned commit id and confirm the tag landed on the intended commit.
 CREATED_COMMIT=$(echo "$CREATE_RESPONSE" | sed -n 's/.*"commit"[^{]*{.*"id" *: *"\([0-9a-f]\{40\}\)".*/\1/p')
 if [ -n "$CREATED_COMMIT" ] && [ "$CREATED_COMMIT" != "$LOCAL_HEAD" ]; then
     echo "Error: tag ${TAG} landed on ${CREATED_COMMIT:0:12}, expected ${LOCAL_HEAD:0:12}; check manually." >&2
@@ -294,7 +294,7 @@ if [ -n "$CREATED_COMMIT" ] && [ "$CREATED_COMMIT" != "$LOCAL_HEAD" ]; then
 fi
 echo "Tag ${TAG} created."
 
-# TODO-translate
+# Poll until GitLab starts this tag's pipeline; wait at most 2 minutes.
 echo "Waiting for the tag pipeline to start ..."
 PIPELINE_JSON=""
 for _ in $(seq 1 24); do
@@ -314,7 +314,7 @@ PIPELINE_ID=$(echo "$PIPELINE_JSON" | sed -n 's/.*"id" *: *\([0-9]*\).*/\1/p' | 
 PIPELINE_URL=$(echo "$PIPELINE_JSON" | sed -n 's/.*"web_url" *: *"\([^"]*\)".*/\1/p' | head -n 1)
 echo "Tag pipeline started: $PIPELINE_URL"
 
-# TODO-translate
+# Keep printing the pipeline status until it ends (watched for at most 30 minutes).
 STATUS=""
 for _ in $(seq 1 120); do
     STATUS=$(glab api "projects/$PROJECT_ID_ENC/pipelines/$PIPELINE_ID" \

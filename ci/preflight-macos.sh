@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# TODO-translate
-# TODO-translate
-# TODO-translate
-# TODO-translate
-# TODO-translate
+# preflight-macos: toolchain preflight before macOS packaging.
+# Check every tool the packaging chain needs, one by one, naming exactly what is missing for the runner maintainer.
+# The toolchain lives on the runner; anything missing is an external dependency this script does not install.
+# Missing signing and notarization credentials (Developer ID identity, notarytool keychain profile) fail the preflight:
+# A clear error before the ten-minute build starts makes diagnosis faster.
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -21,7 +21,7 @@ check_cmd() {
     fi
 }
 
-# TODO-translate
+# Node must be >= 20.19 (Vite 7 minimum).
 check_node_version() {
     if ! command -v node >/dev/null 2>&1; then
         return
@@ -37,7 +37,7 @@ check_node_version() {
     fi
 }
 
-# TODO-translate
+# notarytool is an xcrun subcommand (not on PATH), probed separately in the check_cmd style.
 check_notarytool() {
     if xcrun notarytool --version >/dev/null 2>&1; then
         echo "[ok] xcrun notarytool: $(xcrun notarytool --version 2>/dev/null | head -n 1)"
@@ -68,8 +68,8 @@ check_node_version
 check_notarytool
 check_stapler
 
-# TODO-translate
-# TODO-translate
+# Signing and notarization environment check: Developer ID identity, notarytool credentials (human-readable output);
+# any missing item sets FAILED=1 so CI fails before the ten-minute build instead of discovering it afterwards.
 if ! "${REPO_ROOT}/stand/scripts/sign-notarize.sh" doctor; then
     FAILED=1
 fi

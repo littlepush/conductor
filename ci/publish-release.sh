@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# TODO-translate
-# TODO-translate
-# TODO-translate
-# TODO-translate
+# publish-release: the tail of the tag pipeline; publishes the two installers as a GitLab Release (the final deliverable).
+# Precondition: needs already downloaded both packaging jobs' artifacts; dist/ holds the DMG and tar.gz.
+# Three steps: upload the installers (project uploads, permanent), create the Release, then attach the installers as asset links.
+# The whole script is idempotent: an existing Release skips creation, an existing link skips attaching; after a fix the job can simply re-run.
 set -euo pipefail
 
 if [ -z "${RELEASE_PUSH_TOKEN:-}" ]; then
@@ -27,12 +27,12 @@ if [ -z "$DMG" ] || [ -z "$TARGZ" ]; then
     exit 1
 fi
 
-# TODO-translate
-# TODO-translate
-# TODO-translate
-# TODO-translate
-# TODO-translate
-# TODO-translate
+# Parse the relative path from the upload response. Prefer jq; when the runner has no jq
+# fall back to sed anchored at [,{] so the greedy match cannot hit the substring inside
+# a nested "path":" value.
+# The relative path always comes from the full_path field (shaped /-/project/<id>/uploads/<secret>/<name>).
+# Measured on this instance (Issue #43): browsers download from the site root plus full_path; the response's
+# url field is relative to the project web root and 404s, so it cannot serve as a download URL.
 extract_rel_path() {
     local resp="$1" field="$2"
     if command -v jq >/dev/null 2>&1; then
@@ -42,19 +42,19 @@ extract_rel_path() {
     fi
 }
 
-# TODO-translate
-# TODO-translate
-# TODO-translate
+# Unified version scheme (VERSION.md): all four packages always carry the release tag version, and the Release
+# component pyprojects are no longer read one by one (that step once copied stale component versions onto the Release page);
+# the description is simply the tag version in one line.
 
 api_post() {
-    # TODO-translate
+    # Usage: api_post <endpoint> <curl args...>; prints the response body then the status code.
     curl -sS -w '\n%{http_code}' -H "$AUTH_HEADER" "$@"
 }
 
 api_post_check() {
-    # TODO-translate
-    # TODO-translate
-    # TODO-translate
+    # Usage: api_post_check <success code> <skippable code ('-' for none)> <error description>
+    #       <all api_post arguments...>
+    # A skippable status prints an empty line; the caller decides what skipping means (e.g. Release already exists).
     local ok_code="$1" skip_code="$2" what="$3"
     shift 3
     local resp code body
@@ -73,8 +73,8 @@ api_post_check() {
     echo "$body"
 }
 
-# TODO-translate
-# TODO-translate
+# ---- Step 1: upload the installers to project uploads (permanent, never expires like artifacts) ----
+# Upload, parse the response and assemble the permanent download URL (site root plus the response's full_path).
 upload_asset() {
     local file="$1"
     local resp rel_path asset_url
@@ -100,7 +100,7 @@ echo "== upload $TARGZ =="
 TARGZ_URL=$(upload_asset "$TARGZ")
 echo "Uploaded: $TARGZ_URL"
 
-# TODO-translate
+# ---- Step 2: create the Release (skip quietly when it already exists) ----
 DESCRIPTION=$(cat <<EOF
 Conductor ${VERSION} release.
 
@@ -121,14 +121,14 @@ CREATE_RESP=$(api_post_check 201 409 "create Release" \
     --data-urlencode "tag_name=${TAG}" \
     --data-urlencode "name=${TAG}" \
     --data-urlencode "description=${DESCRIPTION}")
-# TODO-translate
+# 409 means the Release already exists; skip creation so the script re-runs idempotently.
 if [ -z "$CREATE_RESP" ]; then
     echo "Release $TAG already exists; skipping creation."
 else
     echo "Release $TAG created."
 fi
 
-# TODO-translate
+# ---- Step 3: attach the installers as Release asset links (skip links that already exist) ----
 link_exists() {
     local url="$1"
     curl -sS -H "$AUTH_HEADER" "$API/projects/${CI_PROJECT_ID}/releases/${TAG}/assets/links" \

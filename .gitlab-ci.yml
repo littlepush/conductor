@@ -1,15 +1,15 @@
-# TODO-translate
-# TODO-translate
-# TODO-translate
-# TODO-translate
-# TODO-translate
-# TODO-translate
-# TODO-translate
-# TODO-translate
-# TODO-translate
-# TODO-translate
-# TODO-translate
-# TODO-translate
+# Full pipeline: three check jobs, builder image, two platform packages and the Release.
+# Three pipeline kinds (see workflow.rules); every job runs automatically with no manual gates.
+# "Manual" only means a person creates the pipeline (tag push or curl with the trigger token), never a job waiting for clicks:
+# - Merge request pipelines: only the three check jobs (build and test health); no packaging or version bumps.
+# - Tag pipelines (vX.Y.Z): package the mac / linux installers automatically, then create the GitLab Release.
+# - Trigger-token pipelines (BUILD_BUILDER_IMAGE=1): only the build-builder-image job, rebuilding the build image.
+# Checks only run in merge request pipelines; main itself never creates one (code merges only after its MR checks pass);
+# release branches (chore/release-*) are the only exception: they create no pipeline at all, and across the whole release chain
+# only the tag triggers packaging and publishing (see ci/bump-tag.sh and VERSION.md).
+# Releases start from the local ./ci/bump-tag.sh (pushing the tag ships it); the builder image is rebuilt once
+# with the trigger token after Dockerfile, dependency or tool changes, otherwise the registry.impush.cc/pushlab/conductor/builder:1 image is reused;
+# see the ci/Dockerfile.linux-builder header for the rebuild command.
 
 stages:
   - check
@@ -24,19 +24,19 @@ variables:
 
 workflow:
   rules:
-    # TODO-translate
-    # TODO-translate
+    # Merge request pipelines (checks run only here); release branches (chore/release-*) are the exception:
+    # they only carry the release script's version rewrite, skip checks and never block auto-merge (see ci/bump-tag.sh)
     - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME !~ /^chore\/release-/
-    # TODO-translate
+    # Tag push pipelines (releases).
     - if: $CI_COMMIT_TAG
-    # TODO-translate
+    # Trigger-token pipelines (builder image rebuild).
     - if: $CI_PIPELINE_SOURCE == "trigger"
 
 # ---------------------------------------------------------------------------
-# TODO-translate
+# check stage: three check jobs, only in merge request pipelines (main creates none).
 # ---------------------------------------------------------------------------
 
-# TODO-translate
+# Python tests plus static checks.
 check-python:
   stage: check
   image: registry.impush.cc/pushlab/conductor/builder:1
@@ -49,10 +49,10 @@ check-python:
     - uv run ruff check .
     - uv run ruff format --check .
   rules:
-    # TODO-translate
+    # Checks only run in merge request pipelines; main creates none.
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
 
-# TODO-translate
+# musical frontend: install, lint, tests, type check and build (artifacts stay in the job workspace).
 check-musical:
   stage: check
   image: registry.impush.cc/pushlab/conductor/builder:1
@@ -67,10 +67,10 @@ check-musical:
     - npm run check
     - npm run build
   rules:
-    # TODO-translate
+    # Checks only run in merge request pipelines; main creates none.
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
 
-# TODO-translate
+# stand (the macOS menu bar app): build plus unit tests on the macos runner.
 check-stand:
   stage: check
   tags:
@@ -80,13 +80,13 @@ check-stand:
     - swift build --package-path stand
     - swift test --package-path stand
   rules:
-    # TODO-translate
+    # Checks only run in merge request pipelines; main creates none.
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
 
 # ---------------------------------------------------------------------------
-# TODO-translate
-# TODO-translate
-# TODO-translate
+# tools stage: builder image build (a separate trigger-token pipeline, main ref only; automatic, one-shot).
+# Rebuild once with the trigger token after a Dockerfile, dependency or tool change lands on main; the internal
+# The previous :1 image from the registry is the build cache; unchanged content re-triggers finish in seconds (every layer hits).
 # ---------------------------------------------------------------------------
 
 build-builder-image:
@@ -99,15 +99,15 @@ build-builder-image:
       alias: docker
       command: ["--tls=false"]
   script:
-    # TODO-translate
-    # TODO-translate
+    # Push credentials for the internal registry: CI variables written into the docker config.
+    # /root/.docker is a read-only filesystem in this image; use a job workspace path instead.
     - export DOCKER_CONFIG="$CI_PROJECT_DIR/.docker"
     - mkdir -p "$DOCKER_CONFIG"
     - echo "$DOCKER_AUTH_CONFIG" > "$DOCKER_CONFIG/config.json"
-    # TODO-translate
+    # Pull the previous image as build cache (none exists on the first build; tolerate and skip).
     - docker pull registry.impush.cc/pushlab/conductor/builder:1 || true
-    # TODO-translate
-    # TODO-translate
+    # --cache-from points at the previous :1 in the registry; while the Dockerfile, dependencies and tools are unchanged
+    # every layer hits the cache and the build finishes in seconds without redoing real work.
     - docker build
         --cache-from registry.impush.cc/pushlab/conductor/builder:1
         -f ci/Dockerfile.linux-builder
@@ -120,10 +120,10 @@ build-builder-image:
     - if: $CI_PIPELINE_SOURCE == "trigger" && $CI_COMMIT_BRANCH == "main" && $BUILD_BUILDER_IMAGE == "1"
 
 # ---------------------------------------------------------------------------
-# TODO-translate
+# package stage: automatic in tag pipelines, two platform installers (artifacts are only carriers and expire in 7 days).
 # ---------------------------------------------------------------------------
 
-# TODO-translate
+# macOS packaging: preflight the toolchain and notarization credentials, then produce the DMG with the full signing chain enforced.
 package-macos:
   stage: package
   tags:
@@ -139,7 +139,7 @@ package-macos:
   rules:
     - if: $CI_COMMIT_TAG
 
-# TODO-translate
+# Linux packaging: two PyInstaller binaries, then the musical frontend build, then make-release.sh produces the tar.gz.
 package-linux:
   stage: package
   image: registry.impush.cc/pushlab/conductor/builder:1
@@ -159,7 +159,7 @@ package-linux:
     - if: $CI_COMMIT_TAG
 
 # ---------------------------------------------------------------------------
-# TODO-translate
+# publish stage: create the GitLab Release (the final deliverable); runs only after both packaging jobs succeed.
 # ---------------------------------------------------------------------------
 
 publish-release:
@@ -168,7 +168,7 @@ publish-release:
   tags:
     - linux
     - x86_64
-  # TODO-translate
+  # needs both packaging jobs: runs when all succeed and downloads their artifacts (the two installers under dist/).
   needs:
     - job: package-macos
       artifacts: true
