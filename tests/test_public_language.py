@@ -297,81 +297,6 @@ _RAW_REASON_PLACEHOLDER = "Assigned from the source-specific reason maps above."
 # iOS visual fixtures mirror the Penpot Campus boards, whose session titles
 # and composer texts are Chinese; the guard preserves them verbatim.
 _RAW_IOS_FIXTURE_VALUES: dict[str, tuple[AllowedText, ...]] = {
-    "c_major/c_major_ios/UITests/MessageOptionsNavigationUITests.swift": (
-        AllowedText(
-            _decode_escapes(r"review baton \u4e0a\u62a5\u534f\u8bae\u5b9e\u73b0"),
-            _RAW_REASON_PLACEHOLDER,
-        ),
-        AllowedText(
-            _decode_escapes(r"\u4fee\u590d podium WS \u65ad\u7ebf\u91cd\u8fde"),
-            _RAW_REASON_PLACEHOLDER,
-        ),
-        AllowedText(
-            _decode_escapes(r"\u534f\u8bae\u517c\u5bb9\u6027\u68c0\u67e5"), _RAW_REASON_PLACEHOLDER
-        ),
-        AllowedText(
-            _decode_escapes(r"\u53cc\u5199\u671f\u95f4\u51fa\u95ee\u9898\u600e\u4e48\u56de\u9000"),
-            _RAW_REASON_PLACEHOLDER,
-        ),
-        AllowedText(
-            _decode_escapes(
-                r"\u53d1\u5e03\u524d\u66f4\u65b0 VERSION.md \u548c\u53d8\u66f4\u65e5\u5fd7"
-            ),
-            _RAW_REASON_PLACEHOLDER,
-        ),
-        AllowedText(
-            _decode_escapes(r"\u540c\u6b65\u6784\u5efa\u4f9d\u8d56"), _RAW_REASON_PLACEHOLDER
-        ),
-        AllowedText(
-            _decode_escapes(
-                r"\u628a\u5bf9\u8d26\u6a21\u5757\u7684\u5b58\u50a8\u5f15\u64ce\u6539\u4e3a PostgreSQL \u65b9\u6848"
-            ),
-            _RAW_REASON_PLACEHOLDER,
-        ),
-        AllowedText(
-            _decode_escapes(r"\u652f\u4ed8\u6a21\u5757\u91cd\u6784"), _RAW_REASON_PLACEHOLDER
-        ),
-        AllowedText(
-            _decode_escapes(r"\u6574\u7406\u53d1\u5e03 checklist v0.2"), _RAW_REASON_PLACEHOLDER
-        ),
-        AllowedText(
-            _decode_escapes(
-                r"\u66f4\u65b0 README \u5b89\u88c5\u7ae0\u8282\uff0c\u8865\u5145\u4ece\u5907\u4efd\u6062\u590d\u7684\u6b65\u9aa4"
-            ),
-            _RAW_REASON_PLACEHOLDER,
-        ),
-        AllowedText(
-            _decode_escapes(r"\u6838\u5bf9 rollback.md \u91cc\u7684\u56de\u6eda\u987a\u5e8f"),
-            _RAW_REASON_PLACEHOLDER,
-        ),
-        AllowedText(
-            _decode_escapes(
-                r"\u7ed9 ledger.bin \u7684\u89e3\u6790\u52a0\u4e0a\u5355\u5143\u6d4b\u8bd5"
-            ),
-            _RAW_REASON_PLACEHOLDER,
-        ),
-        AllowedText(
-            _decode_escapes(
-                r"\u8865\u5145\uff1a\u6570\u636e\u5e93\u9009\u578b\u786e\u5b9a\u540e\u66f4\u65b0\u8fc1\u79fb\u7ae0\u8282"
-            ),
-            _RAW_REASON_PLACEHOLDER,
-        ),
-        AllowedText(
-            _decode_escapes(
-                r"\u8865\u5145\uff1a\u8fc1\u79fb\u7ae0\u8282\u52a0\u56de\u6eda\u7b56\u7565"
-            ),
-            _RAW_REASON_PLACEHOLDER,
-        ),
-        AllowedText(
-            _decode_escapes(
-                r"\u8dd1\u5b8c\u8fd9\u8f6e\u540e\u628a\u8fc1\u79fb\u811a\u672c\u63d0\u4ea4\u5230 dev \u5206\u652f"
-            ),
-            _RAW_REASON_PLACEHOLDER,
-        ),
-        AllowedText(
-            _decode_escapes(r"\u8fc1\u79fb\u524d\u5907\u4efd\u8ba1\u5212"), _RAW_REASON_PLACEHOLDER
-        ),
-    ),
     "c_major/c_major_ios/Sources/Shared/Session/SessionConsoleModel.swift": (
         AllowedText(
             _decode_escapes(
@@ -509,10 +434,6 @@ _RAW_IOS_FIXTURE_VALUES: dict[str, tuple[AllowedText, ...]] = {
 _PRESERVED_IOS_FIXTURE_REASON_BY_PATH = {
     "c_major/c_major_ios/Sources/Shared/Input/ComposerModel.swift": (
         "Fixture takeover answer mirroring the Penpot waiting board verbatim."
-    ),
-    "c_major/c_major_ios/UITests/MessageOptionsNavigationUITests.swift": (
-        "Fixture session titles and queue texts copied from the Penpot Campus boards the "
-        "visual tests compare against."
     ),
     "c_major/c_major_ios/Sources/Shared/Session/SessionConsoleModel.swift": (
         "Visual-fixture frames replaying the Penpot board session content verbatim."
