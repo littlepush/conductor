@@ -131,6 +131,43 @@ struct WaitingRequest: Codable, Equatable, Sendable {
     var isVerdictPhase: Bool {
         !options.isEmpty && phase != "input"
     }
+
+    /// Only agent requests have a usable id. Declared waits encode the id as
+    /// an empty string, which cannot identify one job's request.
+    var usableRequestID: String? {
+        guard let requestID, !requestID.isEmpty else { return nil }
+        return requestID
+    }
+
+    /// Identity used while the matching job has not arrived yet. Agent
+    /// requests use their id; declared waits use their complete content.
+    var editableIdentityKey: String {
+        if let usableRequestID {
+            return "id\u{0000}\(usableRequestID)\u{0000}\(phase ?? "")"
+        }
+        let normalized = WaitingRequest(
+            kind: kind,
+            title: title,
+            description: description,
+            options: options,
+            questions: questions,
+            inputs: inputs,
+            phase: phase,
+            requestID: nil
+        )
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        let data = (try? encoder.encode(normalized)) ?? Data()
+        return "content\u{0000}\(String(decoding: data, as: UTF8.self))"
+    }
+
+    func representsSameEditableRequest(as other: WaitingRequest) -> Bool {
+        if usableRequestID != nil || other.usableRequestID != nil {
+            return usableRequestID == other.usableRequestID
+                && phase == other.phase
+        }
+        return editableIdentityKey == other.editableIdentityKey
+    }
 }
 
 /// Turn usage summary (api.md §4.2b): provider-specific numeric token keys
@@ -236,11 +273,11 @@ struct Turn: Codable, Equatable, Identifiable, Sendable {
 
     var id: String { turnID }
 
-    /// Turns the console treats as active: pending or running (api.md §4.3).
-    var isActive: Bool { status == "pending" || status == "running" }
+    /// Turns the console treats as active.
+    var isActive: Bool { !isTerminal }
     /// Terminal statuses; the exact set matches the web client.
     var isTerminal: Bool {
-        ["completed", "failed", "cancelled", "incomplete", "terminated"].contains(status)
+        ["completed", "failed", "cancelled", "incomplete", "error"].contains(status)
     }
 }
 
@@ -531,6 +568,26 @@ struct ArtifactItem: Decodable, Equatable, Identifiable, Sendable {
     }
 }
 
+/// One saved routing result for a template step.
+struct TransitionRecord: Decodable, Equatable, Identifiable, Sendable {
+    let id: Int
+    let fromJobID: String
+    let stepID: String
+    let matched: Int?
+    let detail: JSONValue?
+    let nextStepID: String?
+    let createdAt: String
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case fromJobID = "from_job_id"
+        case stepID = "step_id"
+        case matched, detail
+        case nextStepID = "next_step_id"
+        case createdAt = "created_at"
+    }
+}
+
 /// `GET /api/last-selected` (api.md §4.7). Every field is null when the
 /// server has never recorded a session creation.
 struct LastSelected: Codable, Equatable, Sendable {
@@ -598,6 +655,12 @@ struct ProviderMetadata: Codable, Equatable, Identifiable, Sendable {
     struct ModelEntry: Codable, Equatable, Identifiable, Sendable {
         let id: String
         let name: String
+        let isDefault: Bool?
+
+        enum CodingKeys: String, CodingKey {
+            case id, name
+            case isDefault = "default"
+        }
     }
 
     let provider: String
@@ -619,6 +682,25 @@ struct ProviderMetadata: Codable, Equatable, Identifiable, Sendable {
     var primaryAgents: [AgentEntry] {
         (agents ?? []).filter { $0.kind == "primary" }
     }
+
+    var defaultPrimaryAgent: AgentEntry? {
+        primaryAgents.first { $0.isDefault == true }
+    }
+
+    var automaticPrimaryAgent: AgentEntry? {
+        primaryAgents.first {
+            $0.id.caseInsensitiveCompare("auto") == .orderedSame
+                || $0.name.caseInsensitiveCompare("auto") == .orderedSame
+        }
+    }
+
+    var defaultThoughtLevel: ThoughtLevelEntry? {
+        thoughtLevels?.first { $0.isDefault == true }
+    }
+
+    var defaultModel: ModelEntry? {
+        models?.first { $0.isDefault == true }
+    }
 }
 
 /// Full metadata envelope (api.md §6, `GET /api/providers/metadata`).
@@ -634,6 +716,24 @@ struct ProvidersMetadataResponse: Codable, Equatable, Sendable {
         case generatedAt = "generated_at"
         case collecting
     }
+}
+
+/// Lightweight provider rows from `GET /api/providers`. The desktop Web
+/// settings page reads this endpoint beside the metadata envelope because
+/// each row owns its collection time.
+struct ProviderListResponse: Codable, Equatable, Sendable {
+    struct Item: Codable, Equatable, Sendable {
+        let provider: String
+        let ok: Bool
+        let collectedAt: String?
+
+        enum CodingKeys: String, CodingKey {
+            case provider, ok
+            case collectedAt = "collected_at"
+        }
+    }
+
+    let items: [Item]
 }
 
 /// Server-level directory listing (api.md §13.5): single level, directories

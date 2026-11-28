@@ -9,6 +9,254 @@ import XCTest
 /// server color keys, and custom skins retain their existing fallback rules.
 @MainActor
 final class SkinThemeTests: XCTestCase {
+    func testFixedSettingsSectionArgumentsSelectEveryRootPage() {
+        for section in SettingsShellView.Section.allCases {
+            XCTAssertEqual(
+                PadRootView.fixedSettingsSection(
+                    arguments: ["c_major_ios", "--fixed-settings-section", section.rawValue]
+                ),
+                section
+            )
+        }
+        XCTAssertEqual(
+            PadRootView.fixedSettingsSection(
+                arguments: ["c_major_ios", "--fixed-settings-about"]
+            ),
+            .about
+        )
+        XCTAssertNil(
+            PadRootView.fixedSettingsSection(
+                arguments: ["c_major_ios", "--fixed-settings-section", "unknown"]
+            )
+        )
+        XCTAssertNil(PadRootView.fixedSettingsSection(arguments: ["c_major_ios"]))
+    }
+
+    func testSettingsFontsAreRegisteredByTheHostApp() {
+        XCTAssertNotNil(UIFont(name: "Inter-Regular", size: 12))
+        XCTAssertNotNil(UIFont(name: "Inter-Medium", size: 12))
+        XCTAssertNotNil(UIFont(name: "Inter-SemiBold", size: 12))
+    }
+
+    func testSettingsTextStylesGrowWithAccessibilityText() throws {
+        func renderedSize(
+            _ style: SettingsTextStyle,
+            dynamicTypeSize: DynamicTypeSize
+        ) throws -> CGSize {
+            let view = Text("Settings")
+                .settingsTextStyle(style)
+                .environment(\.dynamicTypeSize, dynamicTypeSize)
+            let renderer = ImageRenderer(content: view)
+            renderer.scale = 1
+            return try XCTUnwrap(renderer.uiImage).size
+        }
+
+        for style in [
+            SettingsTextStyle.navigationTitle,
+            .brand,
+            .category,
+            .selectedCategory,
+            .action,
+            .breadcrumb,
+            .pageTitle,
+            .identityTitle,
+            .detailBody,
+            .detailSectionTitle,
+            .keyValueLabel,
+            .keyValueValue,
+            .detailFootnote,
+        ] {
+            let defaultSize = try renderedSize(style, dynamicTypeSize: .medium)
+            let accessibilitySize = try renderedSize(style, dynamicTypeSize: .accessibility5)
+
+            XCTAssertGreaterThan(accessibilitySize.width, defaultSize.width)
+            XCTAssertGreaterThan(accessibilitySize.height, defaultSize.height)
+        }
+    }
+
+    func testAboutIdentityGrowsWithAccessibilityText() throws {
+        func renderedHeight(_ dynamicTypeSize: DynamicTypeSize) throws -> CGFloat {
+            let view = SettingsIdentityBlock(
+                markName: "SettingsAboutMark",
+                title: "Conductor",
+                subtitle: "Native client for iPhone and iPad"
+            )
+                .environment(\.skinPalette, SkinPalette(.silver))
+                .environment(\.dynamicTypeSize, dynamicTypeSize)
+                .frame(width: 600, alignment: .leading)
+            let renderer = ImageRenderer(content: view)
+            renderer.scale = 1
+            return try XCTUnwrap(renderer.uiImage).size.height
+        }
+
+        let defaultHeight = try renderedHeight(.medium)
+        let accessibilityHeight = try renderedHeight(.accessibility5)
+
+        XCTAssertEqual(defaultHeight, SettingsLayoutMetrics.identityMarkSize, accuracy: 0.5)
+        XCTAssertGreaterThan(accessibilityHeight, defaultHeight)
+    }
+
+    func testAboutFootnoteWrapsWithinNarrowContentWidth() throws {
+        func renderedSize(width: CGFloat) throws -> CGSize {
+            let view = SettingsDetailFootnote(
+                text: "Sessions, templates and statistics live on the server. The device keeps connections, credentials, drafts and appearance choices.",
+                wideText: "Sessions, templates and statistics live on the server. The device keeps connections, credentials, drafts and appearance\nchoices."
+            )
+                .environment(\.skinPalette, SkinPalette(.silver))
+                .environment(\.dynamicTypeSize, .medium)
+                .frame(width: width, alignment: .leading)
+            let renderer = ImageRenderer(content: view)
+            renderer.scale = 1
+            return try XCTUnwrap(renderer.uiImage).size
+        }
+
+        let wideSize = try renderedSize(width: 730)
+        let narrowSize = try renderedSize(width: 300)
+
+        XCTAssertEqual(narrowSize.width, 300, accuracy: 0.5)
+        XCTAssertGreaterThan(narrowSize.height, wideSize.height)
+    }
+
+    func testSettingsServerFooterShowsTheCompleteServerName() throws {
+        func renderedHeight(name: String) throws -> CGFloat {
+            let view = SettingsServerFooterText(name: name, status: .connected)
+                .environment(\.skinPalette, SkinPalette(.silver))
+                .frame(width: 140, alignment: .leading)
+            let renderer = ImageRenderer(content: view)
+            renderer.scale = 1
+            return try XCTUnwrap(renderer.uiImage).size.height
+        }
+
+        let shortNameHeight = try renderedHeight(name: "Studio")
+        let longNameHeight = try renderedHeight(
+            name: "Production coordination server in Shanghai"
+        )
+
+        XCTAssertGreaterThan(longNameHeight, shortNameHeight)
+    }
+
+    func testConductorMarkUsesExportedOpticalSizeArtwork() throws {
+        XCTAssertEqual(
+            ConductorMarkArtwork.imageName(palette: SkinPalette(.silver), size: 20),
+            "DesignLogoSilver20"
+        )
+        XCTAssertEqual(
+            ConductorMarkArtwork.imageName(palette: SkinPalette(.graphite), size: 32),
+            "DesignLogoGraphite32"
+        )
+        XCTAssertEqual(
+            ConductorMarkArtwork.imageName(palette: SkinPalette(.paper), size: 60),
+            "DesignLogoSilver60"
+        )
+        XCTAssertEqual(ConductorMarkArtwork.batonImageName(size: 20), "DesignLogoBaton20")
+        XCTAssertEqual(ConductorMarkArtwork.batonImageName(size: 32), "DesignLogoBaton32")
+        XCTAssertEqual(ConductorMarkArtwork.batonImageName(size: 60), "DesignLogoBaton60")
+        XCTAssertTrue(SkinPalette(.graphite).conductorMarkPreservesArtworkColors)
+        XCTAssertTrue(SkinPalette(.silver).conductorMarkPreservesArtworkColors)
+        XCTAssertFalse(SkinPalette(.paper).conductorMarkPreservesArtworkColors)
+        XCTAssertFalse(
+            SkinPalette(colors: ["accent": "#123456"])
+                .conductorMarkPreservesArtworkColors
+        )
+        let pageAssets = [
+            "DesignLogoSilver20", "DesignLogoSilver32", "DesignLogoSilver60",
+            "DesignLogoGraphite20", "DesignLogoGraphite32", "DesignLogoGraphite60",
+            "DesignLogoBaton20", "DesignLogoBaton32", "DesignLogoBaton60",
+            "SettingsConductorMark", "SettingsAboutMark",
+            "SettingsAppearanceIcon", "SettingsServersIcon", "SettingsTemplatesIcon",
+            "SettingsProvidersIcon", "SettingsExtensionsIcon", "SettingsStorageIcon",
+            "SettingsStatisticsIcon", "SettingsAboutIcon", "SettingsChevronIcon",
+            "SettingsServerIcon", "SettingsCloseIcon",
+            "SettingsExtensionsSyncIcon", "SettingsExtensionsAgentsIcon",
+            "SettingsExtensionsMCPServersIcon", "SettingsExtensionsSkillsIcon",
+            "BrowserCloseIcon", "BrowserMinimizeIcon", "BrowserBackIcon",
+            "BrowserForwardIcon", "BrowserLayersIcon", "BrowserRefreshIcon",
+            "BrowserLockIcon", "BrowserWebIcon", "BrowserExpandIcon",
+            "BrowserCollapseIcon", "BrowserMoveIcon", "BrowserBookIcon", "BrowserLinkIcon",
+        ]
+        for name in pageAssets + DesignAssetCatalog.assetNames {
+            XCTAssertNotNil(UIImage(named: name), "Missing design asset: \(name)")
+        }
+
+    }
+
+    func testExtensionHubIconsKeepTheirExportedSizes() throws {
+        let assetNames = [
+            "SettingsExtensionsSyncIcon",
+            "SettingsExtensionsAgentsIcon",
+            "SettingsExtensionsMCPServersIcon",
+            "SettingsExtensionsSkillsIcon",
+        ]
+
+        for assetName in assetNames {
+            let icon = DesignIcon(assetName)
+            let renderer = ImageRenderer(content: icon)
+            renderer.scale = 1
+            XCTAssertEqual(
+                try XCTUnwrap(renderer.uiImage).size,
+                CGSize(width: 22, height: 22)
+            )
+        }
+    }
+
+    func testPadNewSessionIconUsesExportedPencil() {
+        XCTAssertEqual(
+            DesignAssetCatalog.assetName(for: "square.and.pencil"),
+            "DesignSymbolPencil"
+        )
+    }
+
+    func testGroupSixScreensOnlyRenderExportedIcons() throws {
+        let sourcesURL = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("Sources")
+        let settingsURL = sourcesURL.appendingPathComponent("Pad/Settings")
+        let fixedFiles = [
+            sourcesURL.appendingPathComponent("Pad/BrandMark17.swift"),
+            sourcesURL.appendingPathComponent("Shared/Views/DesignAssets.swift"),
+            sourcesURL.appendingPathComponent("Shared/Views/GlassControls.swift"),
+            sourcesURL.appendingPathComponent("Shared/Views/ComposerParts.swift"),
+            sourcesURL.appendingPathComponent("Shared/Views/MessageOptionsArtwork.swift"),
+            sourcesURL.appendingPathComponent("Shared/Web/WebOverlayView.swift"),
+        ]
+        let settingsFiles = try FileManager.default.contentsOfDirectory(
+            at: settingsURL,
+            includingPropertiesForKeys: nil
+        ).filter { $0.pathExtension == "swift" }
+        let systemImagePattern = try NSRegularExpression(
+            pattern: #"systemImage:\s*\"([^\"]+)\""#
+        )
+
+        for fileURL in settingsFiles + fixedFiles {
+            let source = try String(contentsOf: fileURL, encoding: .utf8)
+            XCTAssertFalse(
+                source.contains("Image(systemName:"),
+                "\(fileURL.lastPathComponent) renders a system icon directly"
+            )
+            XCTAssertFalse(
+                source.contains("UIImage(systemName:"),
+                "\(fileURL.lastPathComponent) renders a system icon directly"
+            )
+            for line in source.split(separator: "\n") {
+                XCTAssertFalse(
+                    line.contains("Label(") && line.contains("systemImage:"),
+                    "\(fileURL.lastPathComponent) renders a system icon through Label"
+                )
+            }
+
+            let range = NSRange(source.startIndex..<source.endIndex, in: source)
+            for match in systemImagePattern.matches(in: source, range: range) {
+                guard let nameRange = Range(match.range(at: 1), in: source) else { continue }
+                let name = String(source[nameRange])
+                XCTAssertNotNil(
+                    DesignAssetCatalog.assetName(for: name),
+                    "\(fileURL.lastPathComponent) requests an icon that was not exported: \(name)"
+                )
+            }
+        }
+    }
+
     func testBuiltInsExist() {
         let builtIns = AppearanceChoice.allCases.filter { $0 != .custom }
         XCTAssertEqual(
@@ -24,9 +272,11 @@ final class SkinThemeTests: XCTestCase {
         )
     }
 
-    func testDefaultAppearanceIsCampusNight() {
-        XCTAssertEqual(AppearanceChoice.defaultValue, .graphite)
-        XCTAssertEqual(AppearanceChoice.defaultValue.displayName, "Campus Night")
+    func testDefaultAppearanceIsCampus() {
+        // a9e1fc4f: first use is Campus (silver) so the login screen and
+        // the shell after sign-in share one skin with no jump.
+        XCTAssertEqual(AppearanceChoice.defaultValue, .silver)
+        XCTAssertEqual(AppearanceChoice.defaultValue.displayName, "Campus")
     }
 
     func testEveryBuiltInResolvesAllSixteenKeys() {
@@ -68,9 +318,37 @@ final class SkinThemeTests: XCTestCase {
         let night = SkinPalette(.graphite)
         XCTAssertEqual(night.color(.contentBackground), SkinPalette.color(fromHex: "#20272B"))
         XCTAssertEqual(night.color(.navigationBackground), SkinPalette.color(fromHex: "#202225"))
+        XCTAssertEqual(night.color(.navigationBottomBackground), SkinPalette.color(fromHex: "#202225"))
         XCTAssertEqual(night.color(.inspectorBackground), SkinPalette.color(fromHex: "#202224"))
         XCTAssertEqual(night.color(.controlBackground), SkinPalette.color(fromHex: "#26292B"))
         XCTAssertEqual(night.color(.secondaryActionBackground), SkinPalette.color(fromHex: "#26292B"))
+        XCTAssertEqual(night.color(.appearanceCardBackground), SkinPalette.color(fromHex: "#202224"))
+        XCTAssertEqual(night.color(.appearancePreviewAccent), SkinPalette.color(fromHex: "#34383A"))
+        XCTAssertEqual(night.color(.optionsPanelBackground), SkinPalette.color(fromHex: "#202224"))
+        XCTAssertEqual(
+            night.color(.messageOptionsSecondaryText),
+            SkinPalette.color(fromHex: "#C0C4C4")
+        )
+        XCTAssertEqual(
+            night.color(.messageOptionsDragIndicator),
+            SkinPalette.color(fromHex: "#C0C4C4")
+        )
+        XCTAssertEqual(
+            night.color(.messageOptionsActionBackground),
+            SkinPalette.color(fromHex: "#476866")
+        )
+        XCTAssertEqual(
+            night.color(.messageOptionsActionText),
+            SkinPalette.color(fromHex: "#E9F1F1")
+        )
+        XCTAssertEqual(
+            night.color(.settingsContentIcon),
+            SkinPalette.color(fromHex: "#C0C4C4")
+        )
+        XCTAssertEqual(
+            night.color(.settingsNavigationChevron),
+            SkinPalette.color(fromHex: "#C0C4C4")
+        )
         XCTAssertEqual(night.color(.codeBackground), SkinPalette.color(fromHex: "#101314"))
         XCTAssertEqual(night.color(.fieldBackground), SkinPalette.color(fromHex: "#2A363B"))
         XCTAssertEqual(night.color(.selectedBackground), SkinPalette.color(fromHex: "#34383A"))
@@ -78,10 +356,15 @@ final class SkinThemeTests: XCTestCase {
         XCTAssertEqual(night.color(.secondaryText), SkinPalette.color(fromHex: "#C0C4C4"))
         XCTAssertEqual(night.color(.metadataText), SkinPalette.color(fromHex: "#9FA6A6"))
         XCTAssertEqual(night.color(.fieldText), SkinPalette.color(fromHex: "#E9F1F1"))
+        XCTAssertEqual(night.color(.choiceText), SkinPalette.color(fromHex: "#EBEDEB"))
         XCTAssertEqual(night.color(.primaryActionTop), SkinPalette.color(fromHex: "#52716F"))
         XCTAssertEqual(night.color(.primaryActionBottom), SkinPalette.color(fromHex: "#476866"))
         XCTAssertEqual(night.color(.primaryActionText), SkinPalette.color(fromHex: "#E9F1F1"))
         XCTAssertEqual(night.color(.activeText), SkinPalette.color(fromHex: "#FF9B75"))
+        XCTAssertEqual(
+            night.color(.choiceSelectedText),
+            SkinPalette.color(fromHex: "#FF9B75")
+        )
         XCTAssertEqual(night.color(.waiting), SkinPalette.color(fromHex: "#EFBB79"))
         XCTAssertEqual(night.color(.success), SkinPalette.color(fromHex: "#A4B9A5"))
         XCTAssertEqual(night.color(.failure), SkinPalette.color(fromHex: "#F0A5A5"))
@@ -90,9 +373,37 @@ final class SkinThemeTests: XCTestCase {
         let campus = SkinPalette(.silver)
         XCTAssertEqual(campus.color(.contentBackground), SkinPalette.color(fromHex: "#FFFFFF"))
         XCTAssertEqual(campus.color(.navigationBackground), SkinPalette.color(fromHex: "#F8F9FC"))
+        XCTAssertEqual(campus.color(.navigationBottomBackground), SkinPalette.color(fromHex: "#F7F8FB"))
         XCTAssertEqual(campus.color(.inspectorBackground), SkinPalette.color(fromHex: "#F4F6FA"))
         XCTAssertEqual(campus.color(.controlBackground), SkinPalette.color(fromHex: "#F8F9F9"))
         XCTAssertEqual(campus.color(.secondaryActionBackground), SkinPalette.color(fromHex: "#F1F6F5"))
+        XCTAssertEqual(campus.color(.appearanceCardBackground), SkinPalette.color(fromHex: "#F6F8F8"))
+        XCTAssertEqual(campus.color(.appearancePreviewAccent), SkinPalette.color(fromHex: "#D9EEE9"))
+        XCTAssertEqual(campus.color(.optionsPanelBackground), SkinPalette.color(fromHex: "#F2F6F6"))
+        XCTAssertEqual(
+            campus.color(.messageOptionsSecondaryText),
+            SkinPalette.color(fromHex: "#617077")
+        )
+        XCTAssertEqual(
+            campus.color(.messageOptionsDragIndicator),
+            SkinPalette.color(fromHex: "#68777C")
+        )
+        XCTAssertEqual(
+            campus.color(.messageOptionsActionBackground),
+            SkinPalette.color(fromHex: "#D9EEE9")
+        )
+        XCTAssertEqual(
+            campus.color(.messageOptionsActionText),
+            SkinPalette.color(fromHex: "#11665E")
+        )
+        XCTAssertEqual(
+            campus.color(.settingsContentIcon),
+            SkinPalette.color(fromHex: "#46565B")
+        )
+        XCTAssertEqual(
+            campus.color(.settingsNavigationChevron),
+            SkinPalette.color(fromHex: "#617077")
+        )
         XCTAssertEqual(campus.color(.codeBackground), SkinPalette.color(fromHex: "#E9EFEE"))
         XCTAssertEqual(campus.color(.fieldBackground), SkinPalette.color(fromHex: "#EDF2F1"))
         XCTAssertEqual(campus.color(.selectedBackground), SkinPalette.color(fromHex: "#DEF0EB"))
@@ -100,10 +411,15 @@ final class SkinThemeTests: XCTestCase {
         XCTAssertEqual(campus.color(.secondaryText), SkinPalette.color(fromHex: "#555A62"))
         XCTAssertEqual(campus.color(.metadataText), SkinPalette.color(fromHex: "#585D64"))
         XCTAssertEqual(campus.color(.fieldText), SkinPalette.color(fromHex: "#32444B"))
+        XCTAssertEqual(campus.color(.choiceText), SkinPalette.color(fromHex: "#26343A"))
         XCTAssertEqual(campus.color(.primaryActionTop), SkinPalette.color(fromHex: "#ECF6F5"))
         XCTAssertEqual(campus.color(.primaryActionBottom), SkinPalette.color(fromHex: "#E2F0F1"))
         XCTAssertEqual(campus.color(.primaryActionText), SkinPalette.color(fromHex: "#007D75"))
         XCTAssertEqual(campus.color(.activeText), SkinPalette.color(fromHex: "#007D75"))
+        XCTAssertEqual(
+            campus.color(.choiceSelectedText),
+            SkinPalette.color(fromHex: "#137B73")
+        )
         XCTAssertEqual(campus.color(.waiting), SkinPalette.color(fromHex: "#865A25"))
         XCTAssertEqual(campus.color(.success), SkinPalette.color(fromHex: "#307966"))
         XCTAssertEqual(campus.color(.failure), SkinPalette.color(fromHex: "#AA454B"))
@@ -117,21 +433,66 @@ final class SkinThemeTests: XCTestCase {
         XCTAssertEqual(CampusTypography.body.lineHeight, 21)
         XCTAssertEqual(CampusTypography.command.size, 13)
         XCTAssertEqual(CampusTypography.command.lineHeight, 18)
+        XCTAssertEqual(CampusTypography.choice.size, 12.2)
+        XCTAssertEqual(CampusTypography.choice.lineHeight, 17)
         XCTAssertEqual(CampusTypography.metadata.size, 12)
         XCTAssertEqual(CampusTypography.metadata.lineHeight, 17)
+        XCTAssertEqual(CampusTypography.control.size, 15)
+        XCTAssertEqual(CampusTypography.control.lineHeight, 20)
+        XCTAssertEqual(CampusTypography.caption.size, 12)
+        XCTAssertEqual(CampusTypography.caption.lineHeight, 17)
+        XCTAssertFalse(CampusTypography.body.usesMonospacedDesign)
+        XCTAssertTrue(CampusTypography.command.usesMonospacedDesign)
+        XCTAssertTrue(CampusTypography.choice.usesMonospacedDesign)
+        XCTAssertTrue(CampusTypography.metadata.usesMonospacedDesign)
+        XCTAssertEqual(
+            CampusTypography.body.scaledUIFont().pointSize,
+            UIFontMetrics(forTextStyle: .body).scaledValue(for: 15),
+            accuracy: 0.5
+        )
+        XCTAssertEqual(
+            CampusTypography.command.scaledUIFont().pointSize,
+            UIFontMetrics(forTextStyle: .callout).scaledValue(for: 13),
+            accuracy: 0.5
+        )
+        XCTAssertEqual(
+            CampusTypography.choice.scaledUIFont().pointSize,
+            UIFontMetrics(forTextStyle: .callout).scaledValue(for: 12.2),
+            accuracy: 0.5
+        )
+        XCTAssertEqual(
+            CampusTypography.choice.scaledLineHeight(),
+            UIFontMetrics(forTextStyle: .callout).scaledValue(for: 17),
+            accuracy: 0.5
+        )
     }
 
     func testCampusControlMeasurementsMatchTheComponentBoards() {
         XCTAssertEqual(CampusControlMetrics.touchTarget, 44)
         XCTAssertEqual(CampusControlMetrics.symbolSize, 20)
+        XCTAssertEqual(CampusControlMetrics.buttonLabelSpacing, 6)
+        XCTAssertEqual(CampusControlMetrics.buttonHorizontalPadding, 18)
         XCTAssertEqual(CampusControlMetrics.buttonSurfaceHeight, 35)
+        XCTAssertEqual(CampusControlMetrics.fieldLabelSpacing, 1)
+        XCTAssertEqual(CampusControlMetrics.fieldErrorSpacing, 5)
+        XCTAssertEqual(CampusControlMetrics.fieldHorizontalPadding, 12)
+        XCTAssertEqual(CampusControlMetrics.fieldAccessorySpacing, 4)
         XCTAssertEqual(CampusControlMetrics.fieldSurfaceHeight, 32)
         XCTAssertEqual(CampusControlMetrics.segmentSurfaceHeight, 32)
+        XCTAssertEqual(CampusControlMetrics.segmentSpacing, 2)
         XCTAssertEqual(CampusControlMetrics.segmentSelectionHeight, 28)
         XCTAssertEqual(CampusControlMetrics.segmentSelectionHorizontalInset, 2)
         XCTAssertEqual(CampusControlMetrics.segmentSelectionOutlineWidth, 1)
         XCTAssertEqual(CampusControlMetrics.controlCornerRadius, 7)
         XCTAssertEqual(CampusControlMetrics.segmentSelectionCornerRadius, 6)
+        XCTAssertEqual(
+            CampusControlMetrics.resolvedFieldTouchHeight(for: 18),
+            44
+        )
+        XCTAssertEqual(
+            CampusControlMetrics.resolvedFieldTouchHeight(for: 48),
+            48
+        )
         XCTAssertLessThan(CampusControlMetrics.disabledOpacity, 1)
         XCTAssertLessThan(CampusControlMetrics.pressedOpacity, 1)
         XCTAssertLessThan(CampusControlMetrics.pressedScale, 1)
@@ -275,6 +636,47 @@ final class SkinThemeTests: XCTestCase {
         )
     }
 
+    func testCampusFieldKeepsAThirtyTwoPointVisibleSurface() throws {
+        let view = CampusField(title: "Server name", reservesTouchInsets: true) {
+            Color.clear.frame(height: CampusControlMetrics.touchTarget)
+        }
+        .environment(\.skinPalette, SkinPalette(.silver))
+        .frame(width: 303)
+
+        let renderer = ImageRenderer(content: view)
+        renderer.scale = 1
+        let image = try XCTUnwrap(renderer.uiImage)
+        let pixels = try renderedPixels(image)
+        let opaqueRows = (0..<pixels.height).filter {
+            pixels.alpha(x: pixels.width / 2, y: $0) > 220
+        }
+
+        XCTAssertEqual(opaqueRows.count, 32)
+    }
+
+    func testCampusFieldVisibleSurfaceGrowsWithAccessibilityText() throws {
+        let view = CampusField(
+            title: "Server name",
+            reservesTouchInsets: true,
+            minimumSurfaceHeight: 32
+        ) {
+            Color.clear.frame(height: CampusControlMetrics.touchTarget)
+        }
+        .environment(\.skinPalette, SkinPalette(.silver))
+        .environment(\.dynamicTypeSize, .accessibility5)
+        .frame(width: 303)
+
+        let renderer = ImageRenderer(content: view)
+        renderer.scale = 1
+        let image = try XCTUnwrap(renderer.uiImage)
+        let pixels = try renderedPixels(image)
+        let opaqueRows = (0..<pixels.height).filter {
+            pixels.alpha(x: pixels.width / 2, y: $0) > 220
+        }
+
+        XCTAssertGreaterThan(opaqueRows.count, 32)
+    }
+
     func testConnectionFormUsesFullHeightNativeHitAreasForEveryField() throws {
         let homePath = try XCTUnwrap(ProcessInfo.processInfo.environment["HOME"])
         let directory = URL(fileURLWithPath: homePath, isDirectory: true)
@@ -407,7 +809,7 @@ final class SkinThemeTests: XCTestCase {
         let palette = SkinPalette(colors: ["accent": "#ABCDEF"])
         XCTAssertEqual(palette.colors[.accent], SkinPalette.color(fromHex: "#ABCDEF"))
         // Everything else inherits the base appearance default.
-        XCTAssertEqual(palette.colors[.bgBase], SkinPalette(.graphite).colors[.bgBase])
+        XCTAssertEqual(palette.colors[.bgBase], SkinPalette(AppearanceChoice.defaultValue).colors[.bgBase])
     }
 
     func testBaseColorsHexCarriesAllSixteenKeys() {

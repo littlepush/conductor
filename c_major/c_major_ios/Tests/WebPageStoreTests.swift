@@ -25,7 +25,7 @@ final class WebPageStoreTests: XCTestCase {
             WebReaderLayout.readerWidth(
                 totalWidth: 1194, fullScreen: false, allowsPairedLayout: true
             ),
-            597
+            589
         )
         XCTAssertFalse(
             WebReaderLayout.usesPairedLayout(
@@ -61,6 +61,16 @@ final class WebPageStoreTests: XCTestCase {
             ),
             1194
         )
+    }
+
+    func testBrowserComponentMeasurementsMatchCampusBoards() {
+        XCTAssertEqual(BrowserControlMetrics.toolbarHeight, 52)
+        XCTAssertEqual(BrowserControlMetrics.closeSurfaceSide, 32)
+        XCTAssertEqual(BrowserControlMetrics.minimizeSurfaceWidth, 91)
+        XCTAssertEqual(BrowserControlMetrics.minimizeSurfaceHeight, 32)
+        XCTAssertEqual(BrowserControlMetrics.floatingCanvasSide, 54)
+        XCTAssertEqual(BrowserControlMetrics.floatingSurfaceSide, 44)
+        XCTAssertEqual(FloatingButtonLayout.side, 54)
     }
 
     func testNarrowPadDoesNotOfferPairedLayout() {
@@ -311,11 +321,14 @@ final class WebPageStoreTests: XCTestCase {
     func testExistingPositionSurvivesPlacementCalls() {
         let store = WebPageStore()
         let bounds = CGRect(x: 0, y: 0, width: 400, height: 800)
-        // A spot the button could already be resting on (right edge).
-        store.floatingButtonPoint = CGPoint(x: 370, y: 500)
+        let restingPoint = FloatingButtonLayout.snapped(
+            point: CGPoint(x: bounds.maxX, y: 500),
+            in: bounds
+        )
+        store.floatingButtonPoint = restingPoint
 
         store.placeFloatingButtonIfNeeded(in: bounds)
-        XCTAssertEqual(store.floatingButtonPoint, CGPoint(x: 370, y: 500))
+        XCTAssertEqual(store.floatingButtonPoint, restingPoint)
     }
 
     func testRotationReclampsIntoTheNewSafeArea() {

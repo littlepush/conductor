@@ -24,6 +24,12 @@
 	<false/>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>UIAppFonts</key>
+	<array>
+		<string>inter-latin-400-normal.woff2</string>
+		<string>inter-latin-500-normal.woff2</string>
+		<string>inter-latin-600-normal.woff2</string>
+	</array>
 	<!-- Users type their own podium server addresses, which are typically plain
 	     http:// on the local network (api.md servers run on LAN hosts). Apple
 	     guidance for this case is NSAllowsLocalNetworking; public cleartext

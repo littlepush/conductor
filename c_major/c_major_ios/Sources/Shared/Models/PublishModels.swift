@@ -79,15 +79,19 @@ enum PublishModels {
         let turnID: String?
         let status: String?
         let queueID: String?
+        let preemptingTurnID: String?
 
         enum CodingKeys: String, CodingKey {
             case sessionID = "session_id"
             case turnID = "turn_id"
             case status
             case queueID = "queue_id"
+            case preemptingTurnID = "preempting_turn_id"
         }
 
         var isQueued: Bool { status == "queued" }
+        var isPreempting: Bool { status == "preempting" }
+        var isFailed: Bool { status == "failed" }
     }
 
     /// `POST …/turns/{tid}/cancel` response (api.md §5).

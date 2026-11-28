@@ -86,6 +86,7 @@ struct FileContentView: View {
             if usesPushedLayout {
                 Text(model.request.displayName)
                     .font(.title3.monospaced().weight(.semibold))
+                    .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 16)
                     .padding(.bottom, 20)
@@ -94,8 +95,7 @@ struct FileContentView: View {
                 Text(model.request.displayDirectory)
                     .font(.caption2.monospaced())
                     .foregroundStyle(palette.color(.textSecondary))
-                    .lineLimit(1)
-                    .truncationMode(.head)
+                    .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 16)
                     .padding(.top, 8)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -324,10 +324,9 @@ struct FileContentView: View {
                 .font(.footnote)
                 .foregroundStyle(palette.color(.err))
                 .multilineTextAlignment(.center)
-            Button("Retry") {
+            CampusButton(title: "Retry", systemImage: "arrow.clockwise") {
                 Task { await model.load() }
             }
-            .buttonStyle(.bordered)
         }
         .padding()
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -394,11 +393,10 @@ struct FileContentView: View {
                 Label(message, systemImage: "exclamationmark.triangle")
                     .font(.caption)
                     .foregroundStyle(palette.color(.err))
-                    .lineLimit(2)
-                Button("Retry") {
+                    .fixedSize(horizontal: false, vertical: true)
+                CampusButton(title: "Retry", systemImage: "arrow.clockwise") {
                     startDownload()
                 }
-                .buttonStyle(.bordered)
             }
             .padding(.horizontal)
             .padding(.vertical, 8)
@@ -408,8 +406,9 @@ struct FileContentView: View {
         case .downloading(let fraction):
             HStack(spacing: 12) {
                 ProgressView(value: min(max(fraction, 0), 1))
-                Button("Cancel") { download.cancel() }
-                    .font(.subheadline)
+                CampusButton(title: "Cancel", systemImage: "xmark", style: .quiet) {
+                    download.cancel()
+                }
             }
             .padding(.horizontal)
             .padding(.vertical, 8)

@@ -6,8 +6,21 @@
 	objectVersion = 70;
 	objects = {
 
+/* Begin PBXBuildFile section */
+		4A1000000000000000000001 /* inter-latin-400-normal.woff2 in Resources */ = {isa = PBXBuildFile; fileRef = 4A1000000000000000000011 /* inter-latin-400-normal.woff2 */; };
+		4A1000000000000000000002 /* inter-latin-600-normal.woff2 in Resources */ = {isa = PBXBuildFile; fileRef = 4A1000000000000000000012 /* inter-latin-600-normal.woff2 */; };
+		4A1000000000000000000003 /* inter-latin-500-normal.woff2 in Resources */ = {isa = PBXBuildFile; fileRef = 4A1000000000000000000013 /* inter-latin-500-normal.woff2 */; };
+/* End PBXBuildFile section */
+
 /* Begin PBXContainerItemProxy section */
 		4A0000000000000000000012 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 4A0000000000000000000042 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 4A0000000000000000000010;
+			remoteInfo = c_major_ios;
+		};
+		4A2000000000000000000012 /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
 			containerPortal = 4A0000000000000000000042 /* Project object */;
 			proxyType = 1;
@@ -19,7 +32,11 @@
 /* Begin PBXFileReference section */
 		4A0000000000000000000021 /* c_major_ios.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = c_major_ios.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		4A0000000000000000000022 /* c_major_ios_tests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = c_major_ios_tests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		4A2000000000000000000022 /* c_major_ios_ui_tests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = c_major_ios_ui_tests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		4A0000000000000000000043 /* Info.plist */ = {isa = PBXFileReference; explicitFileType = text.plist.xml; fileEncoding = 4; path = Info.plist; sourceTree = "<group>"; };
+		4A1000000000000000000011 /* inter-latin-400-normal.woff2 */ = {isa = PBXFileReference; lastKnownFileType = file; name = "inter-latin-400-normal.woff2"; path = "../../conductor/src/conductor_service/site/fonts/inter-latin-400-normal.woff2"; sourceTree = "<group>"; };
+		4A1000000000000000000012 /* inter-latin-600-normal.woff2 */ = {isa = PBXFileReference; lastKnownFileType = file; name = "inter-latin-600-normal.woff2"; path = "../../conductor/src/conductor_service/site/fonts/inter-latin-600-normal.woff2"; sourceTree = "<group>"; };
+		4A1000000000000000000013 /* inter-latin-500-normal.woff2 */ = {isa = PBXFileReference; lastKnownFileType = file; name = "inter-latin-500-normal.woff2"; path = "Support/inter-latin-500-normal.woff2"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -37,6 +54,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		4A2000000000000000000064 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -45,6 +69,7 @@
 			children = (
 				4A0000000000000000000021 /* c_major_ios.app */,
 				4A0000000000000000000022 /* c_major_ios_tests.xctest */,
+				4A2000000000000000000022 /* c_major_ios_ui_tests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -54,7 +79,9 @@
 			children = (
 				4A0000000000000000000030 /* Sources */,
 				4A0000000000000000000031 /* Tests */,
+				4A2000000000000000000031 /* UITests */,
 				4A0000000000000000000041 /* Support */,
+				4A1000000000000000000020 /* Fonts */,
 				4A0000000000000000000020 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -65,6 +92,16 @@
 				4A0000000000000000000043 /* Info.plist */,
 			);
 			path = Support;
+			sourceTree = "<group>";
+		};
+		4A1000000000000000000020 /* Fonts */ = {
+			isa = PBXGroup;
+			children = (
+				4A1000000000000000000011 /* inter-latin-400-normal.woff2 */,
+				4A1000000000000000000013 /* inter-latin-500-normal.woff2 */,
+				4A1000000000000000000012 /* inter-latin-600-normal.woff2 */,
+			);
+			name = Fonts;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -82,6 +119,13 @@
 			explicitFileTypes = {};
 			explicitFolders = ();
 			path = Tests;
+			sourceTree = "<group>";
+		};
+		4A2000000000000000000031 /* UITests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			explicitFileTypes = {};
+			explicitFolders = ();
+			path = UITests;
 			sourceTree = "<group>";
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
@@ -127,6 +171,26 @@
 			productReference = 4A0000000000000000000022 /* c_major_ios_tests.xctest */;
 			productType = "com.apple.product-type.bundle.unit-test";
 		};
+		4A2000000000000000000011 /* c_major_ios_ui_tests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 4A2000000000000000000058 /* Build configuration list for PBXNativeTarget "c_major_ios_ui_tests" */;
+			buildPhases = (
+				4A2000000000000000000063 /* Sources */,
+				4A2000000000000000000064 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				4A2000000000000000000013 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				4A2000000000000000000031 /* UITests */,
+			);
+			name = c_major_ios_ui_tests;
+			productName = c_major_ios_ui_tests;
+			productReference = 4A2000000000000000000022 /* c_major_ios_ui_tests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -141,6 +205,10 @@
 						CreatedOnToolsVersion = 27.0;
 					};
 					4A0000000000000000000011 = {
+						CreatedOnToolsVersion = 27.0;
+						TestTargetID = 4A0000000000000000000010;
+					};
+					4A2000000000000000000011 = {
 						CreatedOnToolsVersion = 27.0;
 						TestTargetID = 4A0000000000000000000010;
 					};
@@ -160,6 +228,7 @@
 			targets = (
 				4A0000000000000000000010 /* c_major_ios */,
 				4A0000000000000000000011 /* c_major_ios_tests */,
+				4A2000000000000000000011 /* c_major_ios_ui_tests */,
 			);
 		};
 /* End PBXProject section */
@@ -169,6 +238,9 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				4A1000000000000000000001 /* inter-latin-400-normal.woff2 in Resources */,
+				4A1000000000000000000003 /* inter-latin-500-normal.woff2 in Resources */,
+				4A1000000000000000000002 /* inter-latin-600-normal.woff2 in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -189,6 +261,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		4A2000000000000000000063 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -196,6 +275,11 @@
 			isa = PBXTargetDependency;
 			target = 4A0000000000000000000010 /* c_major_ios */;
 			targetProxy = 4A0000000000000000000012 /* PBXContainerItemProxy */;
+		};
+		4A2000000000000000000013 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 4A0000000000000000000010 /* c_major_ios */;
+			targetProxy = 4A2000000000000000000012 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -328,6 +412,36 @@
 			};
 			name = Release;
 		};
+		4A2000000000000000000059 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "";
+				GENERATE_INFOPLIST_FILE = YES;
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = cc.impush.conductor.cmajor.ui.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				TEST_TARGET_NAME = c_major_ios;
+			};
+			name = Debug;
+		};
+		4A200000000000000000005A /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "";
+				GENERATE_INFOPLIST_FILE = YES;
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = cc.impush.conductor.cmajor.ui.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				TEST_TARGET_NAME = c_major_ios;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -354,6 +468,15 @@
 			buildConfigurations = (
 				4A0000000000000000000059 /* Debug */,
 				4A000000000000000000005A /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		4A2000000000000000000058 /* Build configuration list for PBXNativeTarget "c_major_ios_ui_tests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				4A2000000000000000000059 /* Debug */,
+				4A200000000000000000005A /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;

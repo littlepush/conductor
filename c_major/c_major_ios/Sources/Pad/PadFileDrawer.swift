@@ -120,22 +120,19 @@ struct PadFileDrawer: View {
                     Text(contentTarget.request.displayDirectory)
                         .font(.caption2.monospaced())
                         .foregroundStyle(palette.color(.textSecondary))
-                        .lineLimit(1)
-                        .truncationMode(.head)
+                        .fixedSize(horizontal: false, vertical: true)
                     Text(contentTarget.request.displayName)
                         .font(.title3.monospaced().weight(.semibold))
-                        .lineLimit(1)
-                        .truncationMode(.head)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                Spacer()
-                Button {
+                .frame(maxWidth: .infinity, alignment: .leading)
+                CampusIconButton(
+                    systemImage: "xmark",
+                    accessibilityLabel: "Close",
+                    style: .quiet
+                ) {
                     onClose()
-                } label: {
-                    Image(systemName: "xmark")
-                        .frame(width: 44, height: 44)
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Close")
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 12)

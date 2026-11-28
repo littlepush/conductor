@@ -94,7 +94,7 @@ struct PhoneComposerView: View {
             )
             .padding(.horizontal, ComposerLayout.phoneOptionsHorizontalPadding)
             .padding(.vertical, 18)
-            .background(palette.color(.navigationBackground).ignoresSafeArea())
+            .background(palette.color(.optionsPanelBackground).ignoresSafeArea())
             .presentationDetents([.height(ComposerLayout.phoneOptionsDetentHeight)])
             .presentationDragIndicator(.visible)
             .presentationCornerRadius(20)
@@ -217,6 +217,7 @@ struct PadComposerView: View {
     @State private var editorFocused = false
 
     @Environment(\.skinPalette) private var palette
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         let inputState = model.inputState
@@ -303,18 +304,21 @@ struct PadComposerView: View {
             HStack(alignment: .top, spacing: 0) {
                 Color.clear
                     .frame(width: ComposerLayout.padOptionsLeadingClearWidth)
-                MessageOptionsView(
-                    model: model,
-                    showsDoneButton: true,
-                    titleFontSize: 19,
-                    onDone: { showingMessageOptions = false }
-                )
-                .padding(24)
-                .frame(
-                    width: ComposerLayout.padOptionsPanelWidth,
-                    height: ComposerLayout.padOptionsPanelHeight
-                )
-                .background(palette.color(.navigationBackground))
+                if dynamicTypeSize.isAccessibilitySize {
+                    ScrollView {
+                        padMessageOptions
+                    }
+                    .scrollIndicators(.visible)
+                    .frame(
+                        width: ComposerLayout.padOptionsPanelWidth,
+                        height: ComposerLayout.padOptionsPanelHeight
+                    )
+                    .background(palette.color(.optionsPanelBackground))
+                } else {
+                    padMessageOptions
+                        .frame(height: ComposerLayout.padOptionsPanelHeight)
+                        .background(palette.color(.optionsPanelBackground))
+                }
             }
             .frame(
                 width: ComposerLayout.padOptionsSheetWidth,
@@ -322,7 +326,7 @@ struct PadComposerView: View {
                 alignment: .topLeading
             )
             .presentationBackground(.clear)
-            .presentationDragIndicator(.visible)
+            .presentationDragIndicator(.hidden)
             .presentationCornerRadius(0)
         }
         .popover(isPresented: $showingAttachments, arrowEdge: .bottom) {
@@ -336,6 +340,20 @@ struct PadComposerView: View {
             )
             .frame(width: 420, height: 430)
         }
+    }
+
+    private var padMessageOptions: some View {
+        MessageOptionsView(
+            model: model,
+            showsDoneButton: true,
+            presentation: .padSheet,
+            titleFontSize: 18.5,
+            optionSpacing: ComposerLayout.padOptionsSpacing,
+            titleToFieldsInset: ComposerLayout.padOptionsTitleToFieldsInset,
+            reservesOpenMenuBottomSpace: true,
+            onDone: { showingMessageOptions = false }
+        )
+        .frame(width: ComposerLayout.padOptionsPanelWidth)
     }
 
     private var takeoverHeader: some View {

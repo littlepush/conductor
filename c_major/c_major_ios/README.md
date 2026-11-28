@@ -82,3 +82,20 @@ The current mobile design references are under
 update the relevant design reference first and verify the application on both
 phone and iPad simulators. Automated tests do not replace page-by-page visual
 and interaction checks, including compact iPad window sizes and safe areas.
+
+## Page control rule and check scripts
+
+Pages stack the shared components only (`CampusButton` / `CampusTextField` /
+`CampusSearchField` / `CampusToggle` / `CampusSelect` / `CampusDataRow` /
+`CampusMenuPanel` and friends); rewriting a control inside a page is not
+allowed:
+
+- `scripts/check_icon_assets.py` verifies that the `symbolAssets` map,
+  Assets.xcassets and `designs/mobile/icon-assets.md` stay consistent. A new
+  icon is first drawn on a registered Penpot layer and exported as a template
+  SVG asset; drawing icons in code is forbidden.
+- `scripts/check_page_controls.py` rejects new `Image(systemName:)`, raw
+  `TextField` / `Toggle` / `Picker` usage in page files (everything outside
+  the component implementations). `page_control_baseline.json` records the
+  current per-file counts as a ratchet that may only shrink; after migrating
+  a page, refresh it with `--update-baseline`.

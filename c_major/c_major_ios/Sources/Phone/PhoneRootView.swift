@@ -46,7 +46,10 @@ struct PhoneRootView: View {
     /// First connection uses the Campus board's light appearance. After a
     /// server is saved, the whole phone uses that server's stored palette.
     private var palette: SkinPalette {
-        if manager.servers.isEmpty {
+        if SettingsVisualFixture.usesCampusNightData {
+            return SkinPalette(.graphite)
+        }
+        if manager.servers.isEmpty || SettingsVisualFixture.isEnabled {
             return SkinPalette(.silver)
         }
         return preferences.palette(

@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 enum ComposerLayout {
     static let phoneWidthInset: CGFloat = 10
@@ -25,13 +26,174 @@ enum ComposerLayout {
     /// The 640 pt detent plus the 16 pt sheet chrome produces the
     /// 656 pt sheet in the 402 × 874 iPhone design.
     static let phoneOptionsDetentHeight: CGFloat = 640
-    /// The iPad design places a 520 × 560 panel in a 614 × 616 clear sheet.
-    /// The leading clear area shifts the panel 47 pt right of screen center.
+    /// The iPad message-options board places a 520 × 597 panel at x=387,
+    /// y=100. The clear leading area positions it inside the system sheet.
     static let padOptionsPanelWidth: CGFloat = 520
-    static let padOptionsPanelHeight: CGFloat = 560
-    static let padOptionsSheetWidth: CGFloat = 614
-    static let padOptionsSheetHeight: CGFloat = 616
-    static let padOptionsLeadingClearWidth: CGFloat = 94
+    static let padOptionsPanelHeight: CGFloat = 597
+    static let padOptionsSheetWidth: CGFloat = 620
+    static let padOptionsSheetHeight: CGFloat = 624
+    static let padOptionsLeadingClearWidth: CGFloat = 100
+    static let padOptionsLeadingInset: CGFloat = 23
+    static let padOptionsTrailingInset: CGFloat = 24
+    static let padOptionsTopInset: CGFloat = 18
+    static let padOptionsBottomInset: CGFloat = 36
+    static let padOptionsSpacing: CGFloat = 14
+    static let padOptionsFieldSpacing: CGFloat = 13
+    static let padOptionsTitleToFieldsInset: CGFloat = 1
+    static let padOptionsManualTopInset: CGFloat = 1
+    static let padOptionsHelpTopInset: CGFloat = 25
+    static let padOptionsHelpBottomInset: CGFloat = 1
+    static let padOptionsFieldSurfaceHeight: CGFloat = 32
+    static let padOptionsFieldHorizontalPadding: CGFloat = 12
+    static let padOptionsDragIndicatorWidth: CGFloat = 36
+    static let padOptionsDragIndicatorHeight: CGFloat = 4
+    static let padOptionsDragIndicatorTopInset: CGFloat = 9
+    /// The 1194 × 834 new-session board places the options panel at
+    /// x=653, y=120 with a 520 × 568 visible surface.
+    static let padNewSessionOptionsWidth: CGFloat = 520
+    static let padNewSessionOptionsHeight: CGFloat = 568
+    static let padNewSessionContentWidth: CGFloat = 947
+    static let padNewSessionLeadingInset: CGFloat = 26
+    static let padNewSessionTrailingInset: CGFloat = 21
+    static let padNewSessionHeaderBottomInset: CGFloat = 20
+    static var padNewSessionWideMinimumWidth: CGFloat {
+        padNewSessionContentWidth + padNewSessionLeadingInset + padNewSessionTrailingInset
+    }
+    static let padNewSessionDirectoryTopInset: CGFloat = 13
+    static let padNewSessionDirectoryToMessageInset: CGFloat = 15
+    static let padNewSessionOptionsXOffset: CGFloat = 0
+    static let padNewSessionOptionsYOffset: CGFloat = -13
+    static let padNewSessionOptionsLeadingInset: CGFloat = 23
+    static let padNewSessionOptionsTrailingInset: CGFloat = 24
+    static let padNewSessionOptionLabelSpacing: CGFloat = 0
+    static let padNewSessionOptionsSpacing: CGFloat = 15
+    static let padNewSessionTitleTopInset: CGFloat = 4
+    static let padNewSessionTitleToFieldsInset: CGFloat = 17
+    static let padNewSessionManualOptionsTopInset: CGFloat = 2
+    static let padNewSessionMessageHeight: CGFloat = 280
+    /// The iPad new-session board leaves 14 pt between the directory section
+    /// and the first-message section after the column's shared spacing.
+    static let padNewSessionMessageTopInset: CGFloat = 14
+    static let padNewSessionStatusTopInset: CGFloat = 25
+    static let padNewSessionMessageSurfaceHeight: CGFloat = 202
+    static let padNewSessionSendWidth: CGFloat = 134
+    static let padNewSessionSendTopInset: CGFloat = 20
+    static let choiceRowHeight: CGFloat = 35
+    static let choiceRowSpacing: CGFloat = 3
+    static let choiceMenuTopInset: CGFloat = 7
+    static let choiceMenuBottomInset: CGFloat = 8
+    static let choiceMenuHorizontalInset: CGFloat = 5
+    static let choiceMenuMaximumHeight: CGFloat = 216
+    static let choiceMenuVerticalOffset: CGFloat = 4
+    static let choiceMenuAboveVerticalOffset: CGFloat = 7
+    static let choiceTitleWrapInset: CGFloat = 16
+    static let choiceMonospacedTextHorizontalOffset: CGFloat = 0.5
+    static let choiceMenuBackgroundRole: CampusColorRole = .appearanceCardBackground
+
+    static func emptyChoiceLabel(
+        field: ComposerModel.SelectorField,
+        placeholder: String
+    ) -> String {
+        switch field {
+        case .agent, .thought, .model:
+            return "None"
+        case .template, .provider:
+            return placeholder
+        }
+    }
+
+    static func marksEmptyChoiceSelected(
+        field: ComposerModel.SelectorField,
+        selectedValue: String?
+    ) -> Bool {
+        guard selectedValue == nil else { return false }
+        switch field {
+        case .thought, .model:
+            return false
+        case .template, .provider, .agent:
+            return true
+        }
+    }
+
+    static func choiceMenuYOffset(
+        opensAbove: Bool,
+        fieldHeight: CGFloat,
+        menuHeight: CGFloat
+    ) -> CGFloat {
+        opensAbove
+            ? -menuHeight - choiceMenuAboveVerticalOffset
+            : fieldHeight + choiceMenuVerticalOffset
+    }
+
+    static func choiceMenuHeight(choiceCount: Int) -> CGFloat {
+        let resolvedChoiceCount = max(choiceCount, 0)
+        return min(
+            choiceMenuMaximumHeight,
+            CGFloat(resolvedChoiceCount) * choiceRowHeight
+                + CGFloat(max(resolvedChoiceCount - 1, 0)) * choiceRowSpacing
+                + choiceMenuTopInset
+                + choiceMenuBottomInset
+        )
+    }
+
+    static func choiceMenuHeight(titles: [String], availableTextWidth: CGFloat) -> CGFloat {
+        let rowsHeight = titles.reduce(CGFloat.zero) { height, title in
+            let wrappedTitle = wrappedChoiceTitle(title, availableWidth: availableTextWidth)
+            let lineCount = wrappedTitle.split(
+                separator: "\n",
+                omittingEmptySubsequences: false
+            ).count
+            return height + choiceTextHeight(
+                lineCount: lineCount,
+                scaledLineHeight: CampusTypography.choice.scaledLineHeight()
+            )
+        }
+        let rowsSpacing = CGFloat(max(titles.count - 1, 0)) * choiceRowSpacing
+        return min(
+            choiceMenuMaximumHeight,
+            rowsHeight + rowsSpacing + choiceMenuTopInset + choiceMenuBottomInset
+        )
+    }
+
+    static func wrappedChoiceTitle(_ title: String, availableWidth: CGFloat) -> String {
+        guard availableWidth > 0, !title.isEmpty else { return title }
+
+        let font = CampusTypography.choice.scaledUIFont()
+        var lines: [String] = []
+        var line = ""
+
+        for character in title {
+            if character == "\n" {
+                lines.append(line)
+                line = ""
+                continue
+            }
+
+            let candidate = line + String(character)
+            let width = (candidate as NSString).size(withAttributes: [.font: font]).width
+            if !line.isEmpty, width > availableWidth {
+                lines.append(line)
+                line = String(character)
+            } else {
+                line = candidate
+            }
+        }
+        lines.append(line)
+        return lines.joined(separator: "\n")
+    }
+
+    static func choiceTextHeight(lineCount: Int, scaledLineHeight: CGFloat) -> CGFloat {
+        max(choiceRowHeight, CGFloat(max(lineCount, 1)) * scaledLineHeight)
+    }
+
+    static func choiceMenuBottomReserve(isAccessibilitySize: Bool, isOpen: Bool) -> CGFloat {
+        guard isAccessibilitySize, isOpen else { return 0 }
+        return choiceMenuMaximumHeight + choiceMenuVerticalOffset
+    }
+
+    static func usesWideNewSessionLayout(availableWidth: CGFloat) -> Bool {
+        availableWidth >= padNewSessionWideMinimumWidth
+    }
 }
 
 struct ComposerOptionsHitShape: Shape {
@@ -151,45 +313,157 @@ struct ComposerLeadingHitShape: Shape {
 /// template is selected, but only the template can be changed until it is
 /// cleared. This mirrors what will be sent without discarding the manual
 /// values the user chose earlier.
+private struct MessageOptionChoice: Identifiable, Equatable {
+    let value: String
+    let label: String
+    var disabled = false
+
+    var id: String { value }
+}
+
+private struct MessageOptionsPadHeaderLayout: Layout {
+    private let titleOrigin = CGPoint(x: -1, y: 0)
+
+    func sizeThatFits(
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) -> CGSize {
+        let sizes = subviews.map { $0.sizeThatFits(proposal) }
+        return CGSize(
+            width: proposal.width ?? sizes.map(\.width).max() ?? 0,
+            height: sizes.map(\.height).max() ?? 0
+        )
+    }
+
+    func placeSubviews(
+        in bounds: CGRect,
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) {
+        guard let title = subviews.first else { return }
+        title.place(
+            at: CGPoint(
+                x: bounds.minX + titleOrigin.x,
+                y: bounds.midY + titleOrigin.y
+            ),
+            anchor: .leading,
+            proposal: ProposedViewSize(width: bounds.width, height: bounds.height)
+        )
+        guard subviews.count > 1 else { return }
+        subviews[1].place(
+            at: CGPoint(x: bounds.maxX, y: bounds.midY),
+            anchor: .trailing,
+            proposal: ProposedViewSize(width: 10, height: bounds.height)
+        )
+    }
+}
+
+enum MessageOptionsPresentation: Equatable {
+    case standard
+    case padSheet
+    case padNewSession
+
+    var opensModelMenuAbove: Bool {
+        self == .padSheet
+    }
+}
+
 struct MessageOptionsView: View {
     @ObservedObject var model: ComposerModel
     var showsTitle = true
     var showsDoneButton = false
     var showsHelpText = true
+    var presentation: MessageOptionsPresentation = .standard
     var titleFontSize: CGFloat = 20
+    var optionSpacing: CGFloat = 12
+    var titleToFieldsInset: CGFloat = 0
     var usesFullWidthDoneButton = false
+    var reservesOpenMenuBottomSpace = false
     var onDone: (() -> Void)?
 
     @Environment(\.skinPalette) private var palette
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @State private var openField: ComposerModel.SelectorField?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        Group {
+            if presentation == .padNewSession {
+                optionsContent
+                    .padding(.leading, ComposerLayout.padNewSessionOptionsLeadingInset)
+                    .padding(.trailing, ComposerLayout.padNewSessionOptionsTrailingInset)
+                    .padding(.vertical, 24)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            } else if presentation == .padSheet {
+                optionsContent
+                    .padding(.leading, ComposerLayout.padOptionsLeadingInset)
+                    .padding(.trailing, ComposerLayout.padOptionsTrailingInset)
+                    .padding(.top, ComposerLayout.padOptionsTopInset)
+                    .padding(.bottom, ComposerLayout.padOptionsBottomInset)
+                    .overlay(alignment: .top) {
+                        Capsule()
+                            .fill(palette.color(.messageOptionsDragIndicator))
+                            .frame(
+                                width: ComposerLayout.padOptionsDragIndicatorWidth,
+                                height: ComposerLayout.padOptionsDragIndicatorHeight
+                            )
+                            .padding(.top, ComposerLayout.padOptionsDragIndicatorTopInset)
+                    }
+            } else {
+                optionsContent
+            }
+        }
+        .task {
+            await model.loadPickersIfNeeded()
+            #if DEBUG
+                if ProcessInfo.processInfo.arguments.contains("--fixed-manual-choices") {
+                    model.selectTemplate(nil)
+                    model.selectProvider("opencode")
+                    model.selectAgent("review")
+                    model.selectThoughtLevel("high")
+                    model.selectModel("m_1")
+                }
+            #endif
+        }
+    }
+
+    private var optionsContent: some View {
+        VStack(alignment: .leading, spacing: resolvedOptionSpacing) {
             if showsTitle {
-                HStack {
-                    Text("Message options")
-                        .font(.system(size: titleFontSize, weight: .semibold))
-                        .foregroundStyle(palette.color(.primaryText))
-                    Spacer()
-                    if let onDone {
-                        Button(action: onDone) {
-                            Image(systemName: "xmark")
-                                .frame(
-                                    width: ComposerLayout.trailingOptionsControlWidth,
-                                    height: 44
-                                )
+                Group {
+                    if presentation == .padSheet {
+                        MessageOptionsPadHeaderLayout {
+                            optionsTitle
+                            if let onDone {
+                                closeOptionsButton(action: onDone, width: 10)
+                            }
                         }
-                        .buttonStyle(.plain)
-                        .contentShape(.interaction, ComposerTrailingOptionsHitShape())
-                        .accessibilityLabel("Close message options")
+                    } else {
+                        HStack {
+                            optionsTitle
+                            Spacer()
+                            if let onDone {
+                                closeOptionsButton(
+                                    action: onDone,
+                                    width: ComposerLayout.trailingOptionsControlWidth
+                                )
+                            }
+                        }
                     }
                 }
+                .padding(.top, resolvedTitleTopInset)
+                .padding(.bottom, resolvedTitleBottomInset)
             }
 
             optionMenu(
+                field: .template,
                 title: "Template",
                 value: model.draft.template,
                 placeholder: "None",
-                options: model.templates.map(\.name),
+                options: model.templates.map {
+                    MessageOptionChoice(value: $0.name, label: $0.name)
+                },
                 disabled: false
             ) { model.selectTemplate($0) }
 
@@ -214,51 +488,38 @@ struct MessageOptionsView: View {
             }
 
             if model.draft.template == nil {
-                optionMenu(
+                manualOptions
+            } else {
+                templateValue(
+                    field: .provider,
                     title: "Provider",
                     value: model.draft.provider,
-                    placeholder: "None",
-                    options: model.providers.filter(\.ok).map(\.provider),
-                    disabled: false
-                ) { model.selectProvider($0) }
-                optionMenu(
+                    placeholder: "None"
+                )
+                templateValue(
+                    field: .agent,
                     title: "Agent",
                     value: model.draft.agent,
-                    placeholder: "None",
-                    options: model.selectedProvider?.primaryAgents.map(\.id) ?? [],
-                    disabled: model.isSelectorDisabled(.agent)
-                ) { model.draft.agent = $0 }
-                optionMenu(
+                    placeholder: "None"
+                )
+                templateValue(
+                    field: .thought,
                     title: "Thought",
                     value: model.draft.thoughtLevel,
-                    placeholder: "Default",
-                    options: model.selectedProvider?.thoughtLevels?.map(\.value) ?? [],
-                    disabled: model.isSelectorDisabled(.thought)
-                ) { model.draft.thoughtLevel = $0 }
-                optionMenu(
+                    placeholder: "Default"
+                )
+                templateValue(
+                    field: .model,
                     title: "Model",
                     value: model.draft.model,
-                    placeholder: "Default",
-                    options: model.selectedProvider?.models?.map(\.id) ?? [],
-                    disabled: model.isSelectorDisabled(.model)
-                ) { model.draft.model = $0 }
-            } else {
-                templateValue(title: "Provider", value: model.draft.provider, placeholder: "None")
-                templateValue(title: "Agent", value: model.draft.agent, placeholder: "None")
-                templateValue(title: "Thought", value: model.draft.thoughtLevel, placeholder: "Default")
-                templateValue(title: "Model", value: model.draft.model, placeholder: "Default")
+                    placeholder: "Default"
+                )
             }
 
             if showsHelpText {
-                if model.draft.template == nil {
-                    Text("Choose a template to let its steps provide these values.")
-                        .font(.system(size: 12))
-                        .foregroundStyle(palette.color(.secondaryText))
-                } else {
-                    Text("Clear the template to choose a provider, agent, thought level or model.")
-                        .font(.system(size: 12))
-                        .foregroundStyle(palette.color(.secondaryText))
-                }
+                helpText
+                    .padding(.top, resolvedHelpTopInset)
+                    .padding(.bottom, resolvedHelpBottomInset)
             }
 
             if showsDoneButton, let onDone {
@@ -269,90 +530,522 @@ struct MessageOptionsView: View {
                     }
                     Button("Done", action: onDone)
                         .buttonStyle(.plain)
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(palette.color(.primaryActionText))
+                        .font(
+                            .system(
+                                size: presentation == .padSheet ? 12.8 : 13,
+                                weight: .medium
+                            )
+                        )
+                        .foregroundStyle(palette.color(.messageOptionsActionText))
                         .frame(
                             maxWidth: usesFullWidthDoneButton ? .infinity : nil,
                             minHeight: usesFullWidthDoneButton ? 44 : 34
                         )
                         .frame(width: usesFullWidthDoneButton ? nil : 132)
                         .background(
-                            palette.color(.primaryActionBottom),
+                            palette.color(.messageOptionsActionBackground),
                             in: RoundedRectangle(cornerRadius: 8)
                         )
                         .offset(y: usesFullWidthDoneButton ? ComposerLayout.phoneDoneButtonOffset : 0)
                 }
             }
         }
-        .task {
-            await model.loadPickersIfNeeded()
+        .padding(.bottom, openMenuBottomReserve)
+    }
+
+    @ViewBuilder
+    private var optionsTitle: some View {
+        if presentation == .padSheet,
+           MessageOptionsArtwork.canRender(
+               palette: palette,
+               dynamicTypeSize: dynamicTypeSize
+           ),
+           let image = MessageOptionsArtwork.titleImage
+        {
+            Image(uiImage: image)
+                .resizable()
+                .interpolation(.none)
+                .frame(
+                    width: MessageOptionsArtwork.titleSize.width,
+                    height: MessageOptionsArtwork.titleSize.height
+                )
+                .accessibilityLabel("Message options")
+        } else {
+            Text("Message options")
+                .font(.system(size: resolvedTitleFontSize, weight: .semibold))
+                .foregroundStyle(palette.color(.primaryText))
         }
+    }
+
+    @ViewBuilder
+    private var helpText: some View {
+        let defaultCopy = "Choose a template to let its steps provide these values."
+        if presentation == .padSheet,
+           model.draft.template == nil,
+           MessageOptionsArtwork.canRender(
+               palette: palette,
+               dynamicTypeSize: dynamicTypeSize
+           ),
+           let image = MessageOptionsArtwork.helpImage
+        {
+            Image(uiImage: image)
+                .resizable()
+                .interpolation(.none)
+                .frame(
+                    width: MessageOptionsArtwork.helpSize.width,
+                    height: MessageOptionsArtwork.helpSize.height
+                )
+                .accessibilityLabel(defaultCopy)
+        } else {
+            Text(
+                model.draft.template == nil
+                    ? defaultCopy
+                    : "Clear the template to choose a provider, agent, thought level or model."
+            )
+            .font(.system(size: 12))
+            .foregroundStyle(palette.color(.messageOptionsSecondaryText))
+        }
+    }
+
+    private func closeOptionsButton(action: @escaping () -> Void, width: CGFloat) -> some View {
+        Button(action: action) {
+            DesignIcon("DesignSymbolXmark", size: presentation == .padSheet ? 13 : 17)
+                .frame(width: width, height: 44)
+        }
+        .buttonStyle(.plain)
+        .contentShape(.interaction, ComposerTrailingOptionsHitShape())
+        .accessibilityLabel("Close message options")
+    }
+
+    private var openMenuBottomReserve: CGFloat {
+        guard reservesOpenMenuBottomSpace else { return 0 }
+        return ComposerLayout.choiceMenuBottomReserve(
+            isAccessibilitySize: dynamicTypeSize.isAccessibilitySize,
+            isOpen: openField != nil
+        )
+    }
+
+    private var manualOptions: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Color.clear.frame(height: resolvedManualOptionsTopInset)
+            VStack(alignment: .leading, spacing: resolvedManualOptionSpacing) {
+                optionMenu(
+                    field: .provider,
+                    title: "Provider",
+                    value: model.draft.provider,
+                    placeholder: "None",
+                    options: providerOptions,
+                    disabled: false
+                ) { model.selectProvider($0) }
+                optionMenu(
+                    field: .agent,
+                    title: "Agent",
+                    value: model.draft.agent,
+                    placeholder: "auto",
+                    options: debugChoices(
+                        field: .agent,
+                        live: model.selectedProvider?.primaryAgents.map {
+                            MessageOptionChoice(value: $0.id, label: $0.name)
+                        } ?? []
+                    ),
+                    disabled: model.isSelectorDisabled(.agent),
+                    includesEmptyChoice: model.selectedProvider?.automaticPrimaryAgent == nil
+                ) { model.selectAgent($0) }
+                optionMenu(
+                    field: .thought,
+                    title: "Thought",
+                    value: model.draft.thoughtLevel,
+                    placeholder: "Default",
+                    options: debugChoices(
+                        field: .thought,
+                        live: model.selectedProvider?.thoughtLevels?.map {
+                            MessageOptionChoice(value: $0.value, label: $0.name)
+                        } ?? []
+                    ),
+                    disabled: model.isSelectorDisabled(.thought)
+                ) { model.selectThoughtLevel($0) }
+                optionMenu(
+                    field: .model,
+                    title: "Model",
+                    value: model.draft.model,
+                    placeholder: "Default",
+                    options: debugChoices(
+                        field: .model,
+                        live: model.selectedProvider?.models?.map {
+                            MessageOptionChoice(value: $0.id, label: $0.name)
+                        } ?? []
+                    ),
+                    disabled: model.isSelectorDisabled(.model)
+                ) { model.selectModel($0) }
+            }
+        }
+        .zIndex(openField?.belongsToManualOptions == true ? 20 : 0)
+    }
+
+    private var providerOptions: [MessageOptionChoice] {
+        #if DEBUG
+            if ProcessInfo.processInfo.arguments.contains("--fixed-provider-choices") {
+                return ["opencode", "claude"].map {
+                    MessageOptionChoice(value: $0, label: $0)
+                }
+            }
+        #endif
+        return model.providers.map {
+            MessageOptionChoice(
+                value: $0.provider,
+                label: $0.provider,
+                disabled: !$0.ok
+            )
+        }
+    }
+
+    private func debugChoices(
+        field: ComposerModel.SelectorField,
+        live: [MessageOptionChoice]
+    ) -> [MessageOptionChoice] {
+        #if DEBUG
+            if ProcessInfo.processInfo.arguments.contains("--fixed-manual-choices") {
+                switch field {
+                case .agent:
+                    return ["build", "review"].map {
+                        MessageOptionChoice(value: $0, label: $0)
+                    }
+                case .thought:
+                    return ["medium", "high", "xhigh"].map {
+                        MessageOptionChoice(value: $0, label: $0)
+                    }
+                case .model:
+                    return ["m_1", "m_2"].map {
+                        MessageOptionChoice(value: $0, label: $0)
+                    }
+                case .template, .provider:
+                    break
+                }
+            }
+        #endif
+        return live
+    }
+
+    private var resolvedTitleFontSize: CGFloat {
+        presentation == .padNewSession ? 18 : titleFontSize
+    }
+
+    private var resolvedOptionSpacing: CGFloat {
+        presentation == .padNewSession
+            ? ComposerLayout.padNewSessionOptionsSpacing
+            : optionSpacing
+    }
+
+    private var resolvedTitleTopInset: CGFloat {
+        presentation == .padNewSession ? ComposerLayout.padNewSessionTitleTopInset : 0
+    }
+
+    private var resolvedTitleBottomInset: CGFloat {
+        presentation == .padNewSession
+            ? ComposerLayout.padNewSessionTitleToFieldsInset
+                - ComposerLayout.padNewSessionTitleTopInset
+            : titleToFieldsInset
+    }
+
+    private var resolvedManualOptionsTopInset: CGFloat {
+        switch presentation {
+        case .padNewSession:
+            ComposerLayout.padNewSessionManualOptionsTopInset
+        case .padSheet:
+            ComposerLayout.padOptionsManualTopInset
+        case .standard:
+            0
+        }
+    }
+
+    private var resolvedManualOptionSpacing: CGFloat {
+        presentation == .padSheet
+            ? ComposerLayout.padOptionsFieldSpacing
+            : resolvedOptionSpacing
+    }
+
+    private var resolvedHelpTopInset: CGFloat {
+        presentation == .padSheet ? ComposerLayout.padOptionsHelpTopInset : 0
+    }
+
+    private var resolvedHelpBottomInset: CGFloat {
+        presentation == .padSheet ? ComposerLayout.padOptionsHelpBottomInset : 0
     }
 
     private func optionMenu(
+        field: ComposerModel.SelectorField,
         title: String,
         value: String?,
         placeholder: String,
-        options: [String],
+        options: [MessageOptionChoice],
         disabled: Bool,
+        includesEmptyChoice: Bool = true,
         onSelect: @escaping (String?) -> Void
     ) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text(title)
-                .font(.system(size: 11))
-                .foregroundStyle(palette.color(.secondaryText))
-            Menu {
-                Button {
-                    onSelect(nil)
-                } label: {
-                    if value == nil {
-                        Label("None", systemImage: "checkmark")
-                    } else {
-                        Text("None")
-                    }
-                }
-                ForEach(options, id: \.self) { option in
-                    Button {
-                        onSelect(option)
-                    } label: {
-                        if option == value {
-                            Label(option, systemImage: "checkmark")
-                        } else {
-                            Text(option)
-                        }
-                    }
-                }
+        let selectorText = options.first { $0.value == value }?.label
+            ?? model.selectorLabel(field, value: value)
+            ?? placeholder
+        let selectorFieldImage = presentation == .padSheet
+            && MessageOptionsArtwork.canRender(
+                palette: palette,
+                dynamicTypeSize: dynamicTypeSize
+            )
+            ? MessageOptionsArtwork.selectorFieldContentImage(
+                field: field,
+                value: selectorText
+            )
+            : nil
+
+        return CampusField(
+            title: title,
+            monospaced: true,
+            reservesTouchInsets: true,
+            labelSpacing: presentation == .padNewSession
+                ? ComposerLayout.padNewSessionOptionLabelSpacing
+                : CampusControlMetrics.fieldLabelSpacing,
+            backgroundRole: .codeBackground,
+            labelColorRole: presentation == .padSheet
+                ? .messageOptionsSecondaryText
+                : .secondaryText,
+            fieldTextRole: presentation == .padSheet ? .choiceText : .fieldText,
+            fieldHorizontalPadding: presentation == .padSheet
+                ? ComposerLayout.padOptionsFieldHorizontalPadding
+                : CampusControlMetrics.fieldHorizontalPadding,
+            minimumSurfaceHeight: presentation == .padSheet
+                ? ComposerLayout.padOptionsFieldSurfaceHeight
+                : nil,
+            placement: presentation == .padSheet ? .messageOptions : .standard
+        ) {
+            Button {
+                guard !disabled else { return }
+                openField = openField == field ? nil : field
             } label: {
-                HStack(spacing: 8) {
-                    Text(value ?? placeholder)
-                        .font(.system(size: 13, design: .monospaced))
-                        .foregroundStyle(palette.color(.fieldText))
-                        .lineLimit(1)
-                    Spacer()
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 10, weight: .medium))
-                        .foregroundStyle(palette.color(.secondaryText))
+                if let selectorFieldImage {
+                    Image(uiImage: selectorFieldImage)
+                        .resizable()
+                        .interpolation(.none)
+                        .frame(
+                            width: MessageOptionsArtwork.providerFieldContentSize.width,
+                            height: MessageOptionsArtwork.providerFieldContentSize.height
+                        )
+                } else {
+                    HStack(spacing: 8) {
+                        Text(selectorText)
+                            .foregroundStyle(
+                                palette.color(
+                                    presentation == .padSheet ? .choiceText : .fieldText
+                                )
+                            )
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer()
+                        DesignIcon("DesignSymbolChevronDown", size: 10)
+                            .foregroundStyle(
+                                palette.color(
+                                    presentation == .padSheet
+                                        ? .messageOptionsSecondaryText
+                                        : .secondaryText
+                                )
+                            )
+                    }
                 }
-                .padding(.horizontal, 12)
-                .frame(height: ComposerLayout.optionFieldHeight)
-                .background(
-                    palette.color(.fieldBackground),
-                    in: RoundedRectangle(cornerRadius: 7)
-                )
-                .contentShape(Rectangle())
             }
+            .frame(maxWidth: .infinity, minHeight: CampusControlMetrics.touchTarget)
+            .contentShape(Rectangle())
             .buttonStyle(.plain)
+            .accessibilityLabel("\(title), \(selectorText)")
             .disabled(disabled)
             .opacity(disabled ? 0.55 : 1)
         }
+        .overlay(alignment: .topLeading) {
+            if openField == field {
+                GeometryReader { proxy in
+                    let menuWidth = min(278, max(247, proxy.size.width * 0.68))
+                    let emptyChoiceLabel = ComposerLayout.emptyChoiceLabel(
+                        field: field,
+                        placeholder: placeholder
+                    )
+                    let menuTitles = (includesEmptyChoice ? [emptyChoiceLabel] : [])
+                        + options.map(\.label)
+                    let menuHeight = ComposerLayout.choiceMenuHeight(
+                        titles: menuTitles,
+                        availableTextWidth: menuWidth - 45 - ComposerLayout.choiceTitleWrapInset
+                    )
+                    choiceMenu(
+                        field: field,
+                        selectedValue: model.selectorSelectionValue(field, value: value),
+                        emptyLabel: emptyChoiceLabel,
+                        options: options,
+                        menuWidth: menuWidth,
+                        menuHeight: menuHeight,
+                        includesEmptyChoice: includesEmptyChoice,
+                        onSelect: onSelect
+                    )
+                    .frame(width: menuWidth, height: menuHeight)
+                    .offset(
+                        y: ComposerLayout.choiceMenuYOffset(
+                            opensAbove: presentation.opensModelMenuAbove && field == .model,
+                            fieldHeight: proxy.size.height,
+                            menuHeight: menuHeight
+                        )
+                    )
+                }
+            }
+        }
+        .zIndex(openField == field ? 20 : 0)
     }
 
-    private func templateValue(title: String, value: String?, placeholder: String) -> some View {
+    private func choiceMenu(
+        field: ComposerModel.SelectorField,
+        selectedValue: String?,
+        emptyLabel: String,
+        options: [MessageOptionChoice],
+        menuWidth: CGFloat,
+        menuHeight: CGFloat,
+        includesEmptyChoice: Bool,
+        onSelect: @escaping (String?) -> Void
+    ) -> some View {
+        ScrollView {
+            LazyVStack(spacing: ComposerLayout.choiceRowSpacing) {
+                if includesEmptyChoice {
+                    choiceRow(
+                        field: field,
+                        title: emptyLabel,
+                        selected: ComposerLayout.marksEmptyChoiceSelected(
+                            field: field,
+                            selectedValue: selectedValue
+                        ),
+                        disabled: false,
+                        monospaced: false,
+                        rowWidth: menuWidth - 10
+                    ) {
+                        openField = nil
+                        onSelect(nil)
+                    }
+                }
+                ForEach(options) { option in
+                    choiceRow(
+                        field: field,
+                        title: option.label,
+                        selected: selectedValue == option.value,
+                        disabled: option.disabled,
+                        monospaced: true,
+                        rowWidth: menuWidth - 10
+                    ) {
+                        openField = nil
+                        onSelect(option.value)
+                    }
+                }
+            }
+            .padding(.horizontal, ComposerLayout.choiceMenuHorizontalInset)
+            .padding(.top, ComposerLayout.choiceMenuTopInset)
+            .padding(.bottom, ComposerLayout.choiceMenuBottomInset)
+        }
+        .scrollIndicators(.visible)
+        .frame(height: menuHeight)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(palette.color(ComposerLayout.choiceMenuBackgroundRole))
+        )
+    }
+
+    private func choiceRow(
+        field: ComposerModel.SelectorField,
+        title: String,
+        selected: Bool,
+        disabled: Bool,
+        monospaced: Bool,
+        rowWidth: CGFloat,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                choiceLabel(
+                    field: field,
+                    title: title,
+                    selected: selected,
+                    monospaced: monospaced,
+                    width: max(0, rowWidth - 35)
+                )
+                DesignIcon("DesignSymbolCheckmark", size: 11)
+                    .foregroundStyle(palette.color(.choiceSelectedText))
+                    .frame(width: 11, height: 13)
+                    .offset(x: -4, y: 1)
+                    .opacity(selected ? 1 : 0)
+                    .accessibilityHidden(true)
+            }
+            .padding(.horizontal, 8)
+            .frame(width: rowWidth)
+            .frame(minHeight: ComposerLayout.choiceRowHeight)
+            .background(
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .fill(selected ? palette.color(.selectedBackground) : Color.clear)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .disabled(disabled)
+        .opacity(disabled ? CampusControlMetrics.disabledOpacity : 1)
+    }
+
+    @ViewBuilder
+    private func choiceLabel(
+        field: ComposerModel.SelectorField,
+        title: String,
+        selected: Bool,
+        monospaced: Bool,
+        width: CGFloat
+    ) -> some View {
+        if ChoiceLabelArtwork.canRender(
+            palette: palette,
+            dynamicTypeSize: dynamicTypeSize
+        ),
+           let image = ChoiceLabelArtwork.image(
+               field: field,
+               title: title,
+               selected: selected
+           )
+        {
+            Image(uiImage: image)
+                .resizable()
+                .interpolation(.none)
+                .frame(width: ChoiceLabelArtwork.width, height: ChoiceLabelArtwork.height)
+                .frame(
+                    width: ChoiceLabelArtwork.visibleWidth(availableWidth: width),
+                    alignment: .leading
+                )
+                .clipped()
+                .frame(width: width, alignment: .leading)
+                .accessibilityHidden(true)
+        } else {
+            Text(
+                ComposerLayout.wrappedChoiceTitle(
+                    title,
+                    availableWidth: max(0, width - ComposerLayout.choiceTitleWrapInset)
+                )
+            )
+                .campusTextStyle(.choice)
+                .foregroundStyle(palette.color(.choiceText))
+                .offset(x: monospaced ? ComposerLayout.choiceMonospacedTextHorizontalOffset : 0)
+                .frame(width: width, alignment: .leading)
+                .lineLimit(nil)
+                .fixedSize(horizontal: false, vertical: true)
+                .multilineTextAlignment(.leading)
+                .accessibilityLabel(title)
+        }
+    }
+
+    private func templateValue(
+        field: ComposerModel.SelectorField,
+        title: String,
+        value: String?,
+        placeholder: String
+    ) -> some View {
         HStack(alignment: .firstTextBaseline) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
                     .font(.system(size: 14, weight: .medium))
-                Text(value ?? placeholder)
+                Text(model.selectorLabel(field, value: value) ?? placeholder)
                     .font(.system(size: 11))
             }
             .foregroundStyle(palette.color(.secondaryText))
@@ -376,8 +1069,10 @@ struct ComposerOptionsSummary: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: model.draft.template == nil ? "shippingbox" : "square.stack.3d.up")
-                .font(.system(size: 11))
+            DesignIcon(
+                model.draft.template == nil ? "DesignSymbolCpu" : "DesignSymbolSquareStack3dUp",
+                size: 11
+            )
                 .foregroundStyle(palette.color(.metadataText))
             HStack(spacing: 4) {
                 Text(model.draft.template ?? model.draft.provider ?? "Message options")
@@ -385,8 +1080,7 @@ struct ComposerOptionsSummary: View {
                     .foregroundStyle(palette.color(.secondaryText))
                     .lineLimit(1)
                 if model.draft.template != nil {
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 7, weight: .medium))
+                    DesignIcon("DesignSymbolChevronDown", size: 7)
                         .foregroundStyle(palette.color(.metadataText))
                 }
             }
@@ -401,8 +1095,7 @@ struct ComposerOptionsSummary: View {
             }
             Spacer(minLength: 0)
             Button(action: onOpen) {
-                Image(systemName: "slider.horizontal.3")
-                    .font(.system(size: 12))
+                DesignIcon("DesignSymbolSliderHorizontal3", size: 12)
                     .frame(
                         width: ComposerLayout.trailingOptionsControlWidth,
                         height: ComposerLayout.optionsHeight
@@ -444,7 +1137,7 @@ struct ComposerAttachmentList: View {
                     .foregroundStyle(palette.color(.secondaryText))
                 Spacer()
                 Button(action: onClose) {
-                    Image(systemName: "xmark")
+                    DesignIcon("DesignSymbolXmark", size: 14)
                         .frame(width: 44, height: 44)
                         .overlay {
                             if isPhone {
@@ -466,7 +1159,10 @@ struct ComposerAttachmentList: View {
                 }
             }
             Button(action: onAddFiles) {
-                Label("Add Files", systemImage: "plus")
+                HStack(spacing: 6) {
+                    DesignIcon("DesignSymbolPlus", size: 15)
+                    Text("Add Files")
+                }
                     .font(.system(size: 15, weight: .medium))
                     .frame(maxWidth: .infinity, minHeight: 44)
                     .background(
@@ -487,12 +1183,16 @@ struct ComposerAttachmentList: View {
 
     private func attachmentRow(_ attachment: DraftAttachment) -> some View {
         HStack(spacing: 10) {
-            Image(systemName: attachment.name.lowercased().hasSuffix(".png") ? "photo" : "doc.text")
+            DesignIcon(
+                attachment.name.lowercased().hasSuffix(".png")
+                    ? "DesignSymbolPhoto" : "DesignSymbolDocText",
+                size: 16
+            )
                 .foregroundStyle(palette.color(.secondaryText))
             VStack(alignment: .leading, spacing: 4) {
                 Text(attachment.name)
                     .font(.system(size: 12, weight: .medium, design: .monospaced))
-                    .lineLimit(1)
+                    .fixedSize(horizontal: false, vertical: true)
                 if let progress = model.progress(for: attachment) {
                     Text("Uploading  \(Int(progress * 100))%")
                         .font(.system(size: 10))
@@ -509,6 +1209,7 @@ struct ComposerAttachmentList: View {
                         .foregroundStyle(palette.color(.failure))
                 }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             Spacer()
             Button {
                 if attachment.isPendingUpload, model.progress(for: attachment) == nil {
@@ -517,7 +1218,11 @@ struct ComposerAttachmentList: View {
                     model.cancelAttachment(attachment)
                 }
             } label: {
-                Image(systemName: attachment.isPendingUpload && model.progress(for: attachment) == nil ? "arrow.clockwise" : "xmark")
+                DesignIcon(
+                    attachment.isPendingUpload && model.progress(for: attachment) == nil
+                        ? "DesignSymbolArrowClockwise" : "DesignSymbolXmark",
+                    size: 14
+                )
                     .frame(width: 44, height: 44)
                     .overlay {
                         if isPhone {
@@ -555,7 +1260,10 @@ struct ComposerSelectorMenu: View {
                     onSelect(option)
                 } label: {
                     if option == value {
-                        Label(option, systemImage: "checkmark")
+                        HStack {
+                            DesignIcon("DesignSymbolCheckmark", size: 12)
+                            Text(option)
+                        }
                     } else {
                         Text(option)
                     }
@@ -652,12 +1360,11 @@ struct ComposerAttachmentRow: View {
     var body: some View {
         ForEach(model.draft.attachments) { attachment in
             HStack(spacing: 6) {
-                Image(systemName: "paperclip")
-                    .font(.caption)
+                DesignIcon("DesignSymbolPaperclip", size: 12)
                     .foregroundStyle(palette.color(.textSecondary))
                 Text(attachment.name)
                     .font(.caption)
-                    .lineLimit(1)
+                    .fixedSize(horizontal: false, vertical: true)
                 if let fraction = model.progress(for: attachment) {
                     ProgressView(value: fraction)
                         .frame(width: 50)
@@ -667,18 +1374,30 @@ struct ComposerAttachmentRow: View {
                     Button {
                         model.cancelAttachment(attachment)
                     } label: {
-                        Image(systemName: "xmark.circle.fill")
+                        ZStack {
+                            Circle().fill(palette.color(.warn).opacity(0.14))
+                            DesignIcon("DesignSymbolXmark", size: 9)
+                        }
+                        .frame(width: 16, height: 16)
                     }
                     .accessibilityLabel("Cancel uploading \(attachment.name)")
                 } else if attachment.isUploaded {
-                    Image(systemName: "checkmark.circle.fill")
+                    ZStack {
+                        Circle().fill(palette.color(.ok).opacity(0.14))
+                        DesignIcon("DesignSymbolCheckmark", size: 9)
+                    }
+                        .frame(width: 16, height: 16)
                         .foregroundStyle(palette.color(.ok))
                 } else {
                     // Failed or never started: retry keeps the same item.
                     Button {
                         model.startUpload(attachment)
                     } label: {
-                        Image(systemName: "arrow.clockwise.circle.fill")
+                        ZStack {
+                            Circle().fill(palette.color(.warn).opacity(0.14))
+                            DesignIcon("DesignSymbolArrowClockwise", size: 10)
+                        }
+                            .frame(width: 16, height: 16)
                             .foregroundStyle(palette.color(.warn))
                     }
                     .accessibilityLabel("Retry uploading \(attachment.name)")
@@ -698,77 +1417,70 @@ struct ComposerActionButtons: View {
     @ObservedObject var model: ComposerModel
     @State private var confirmingStop = false
 
-    @Environment(\.skinPalette) private var palette
-
     private var isPhone: Bool {
         UIDevice.current.userInterfaceIdiom == .phone
     }
 
     var body: some View {
         let state = model.inputState
-        HStack(spacing: 8) {
+        CampusWrappingActionGroup {
             if state.showStop {
-                Button(role: .destructive) {
+                composerAction(
+                    title: "Stop",
+                    image: "stop.fill",
+                    role: .destructive,
+                    disabled: model.consoleStopping
+                ) {
                     confirmingStop = true
-                } label: {
-                    actionLabel(title: "Stop", image: "stop.fill")
                 }
-                .buttonStyle(.plain)
-                .foregroundStyle(palette.color(.failure))
-                .disabled(model.consoleStopping)
             }
             switch state.primary {
             case .disabled:
-                Button {} label: {
-                    actionLabel(title: "Send", image: "paperplane.fill")
-                }
-                .buttonStyle(.plain)
-                .disabled(true)
+                composerAction(title: "Send", disabled: true) {}
             case .send:
-                Button {
+                composerAction(
+                    title: "Send",
+                    disabled: model.isSending || !state.primaryEnabled
+                ) {
                     Task { await model.send() }
-                } label: {
-                    actionLabel(title: "Send", image: "paperplane.fill")
                 }
-                .buttonStyle(.plain)
-                .disabled(model.isSending || !state.primaryEnabled)
                 // External keyboard: Command+Return sends; plain Return
                 // keeps inserting a newline (design §3.4).
                 .keyboardShortcut(.return, modifiers: .command)
             case .queue:
-                Button {
+                composerAction(
+                    title: "Queue",
+                    image: "arrow.turn.down.left",
+                    disabled: model.isSending || !state.primaryEnabled
+                ) {
                     Task { await model.send() }
-                } label: {
-                    actionLabel(title: "Queue", image: "paperplane.fill")
                 }
-                .buttonStyle(.plain)
-                .disabled(model.isSending || !state.primaryEnabled)
                 .keyboardShortcut(.return, modifiers: .command)
             case .stop:
-                Button(role: .destructive) {
+                composerAction(
+                    title: "Stop",
+                    image: "stop.fill",
+                    role: .destructive,
+                    disabled: model.consoleStopping
+                ) {
                     confirmingStop = true
-                } label: {
-                    actionLabel(title: "Stop", image: "stop.fill")
                 }
-                .buttonStyle(.plain)
-                .foregroundStyle(palette.color(.failure))
-                .disabled(model.consoleStopping)
             case .submit:
-                Button {
+                composerAction(
+                    title: "Submit",
+                    image: "checkmark",
+                    disabled: model.isSending || !state.primaryEnabled
+                ) {
                     Task { await model.submitAnswer() }
-                } label: {
-                    actionLabel(title: "Submit", image: "checkmark")
                 }
-                .buttonStyle(.plain)
-                .disabled(model.isSending || !state.primaryEnabled)
-                Button(role: .destructive) {
+                composerAction(
+                    title: "Interrupt",
+                    image: "stop.fill",
+                    role: .destructive,
+                    disabled: model.consoleStopping
+                ) {
                     Task { await model.interrupt() }
-                } label: {
-                    actionLabel(title: "Interrupt", image: "stop.fill")
                 }
-                .buttonStyle(.plain)
-                .foregroundStyle(palette.color(.failure))
-                .disabled(model.consoleStopping)
             }
         }
         .confirmationDialog(
@@ -785,31 +1497,45 @@ struct ComposerActionButtons: View {
         }
     }
 
-    private func actionLabel(title: String, image: String) -> some View {
-        Group {
-            if isPhone {
-                Image(systemName: image)
-                    .font(.system(size: 16, weight: .semibold))
-                    .frame(width: 44, height: 44)
-            } else {
-                Text(title)
-                    .font(.system(size: 13, weight: .medium))
-                    .padding(.horizontal, 12)
-                    .frame(minHeight: ComposerLayout.padActionSurfaceHeight)
-                    .background(
-                        palette.color(.primaryActionBottom),
-                        in: RoundedRectangle(cornerRadius: 8)
-                    )
-                    .frame(minHeight: 44)
-            }
+    @ViewBuilder
+    private func composerAction(
+        title: String,
+        image: String? = nil,
+        role: CampusButton.Role = .regular,
+        disabled: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        if isPhone, title != "Queue", let image {
+            CampusIconButton(
+                systemImage: image,
+                accessibilityLabel: title,
+                fontSize: 16,
+                style: .primary,
+                role: role,
+                action: action
+            )
+            .disabled(disabled)
+        } else if title == "Stop" {
+            CampusButton(
+                title: title,
+                systemImage: image,
+                role: .regular,
+                style: .secondary,
+                action: action
+            )
+            .fixedSize(horizontal: true, vertical: false)
+            .disabled(disabled)
+        } else {
+            CampusButton(
+                title: title,
+                systemImage: image,
+                role: role,
+                style: .primary,
+                action: action
+            )
+            .fixedSize(horizontal: true, vertical: false)
+            .disabled(disabled)
         }
-        .foregroundStyle(palette.color(.primaryActionText))
-        .background {
-            if isPhone {
-                Circle().fill(palette.color(.primaryActionBottom))
-            }
-        }
-        .contentShape(Rectangle())
     }
 }
 
@@ -821,10 +1547,16 @@ struct ComposerActionButtons: View {
 /// neither the caret position nor the input method's composing state, and
 /// both drive the `/` skill candidates. The editor reports the caret as a
 /// UTF-16 offset and the composing flag through `onCursorChanged`.
+enum ComposerTextViewPresentation: Equatable {
+    case standard
+    case padNewSession
+}
+
 struct ComposerTextView: UIViewRepresentable {
     @Binding var text: String
     var prompt: String
     @Binding var focused: Bool
+    var presentation: ComposerTextViewPresentation = .standard
     /// The caret position (UTF-16 offset) to apply after a programmatic
     /// text change — the draft's saved cursor.
     var restoreCursor: Int?
@@ -833,16 +1565,19 @@ struct ComposerTextView: UIViewRepresentable {
     /// Height where the editor stops growing and starts scrolling.
     func makeUIView(context: Context) -> UITextView {
         let view = UITextView()
-        view.font = .preferredFont(forTextStyle: .body)
+        let inputFont = CampusTypography.body.scaledUIFont()
+        let topInset: CGFloat = presentation == .padNewSession ? 14 : 10
+        view.font = inputFont
+        view.textColor = UIColor(context.environment.skinPalette.color(.fieldText))
         view.adjustsFontForContentSizeCategory = true
         view.backgroundColor = .clear
-        view.textContainerInset = UIEdgeInsets(top: 10, left: 8, bottom: 10, right: 8)
+        view.textContainerInset = UIEdgeInsets(top: topInset, left: 6, bottom: 10, right: 6)
         view.isScrollEnabled = false
         view.delegate = context.coordinator
         view.accessibilityLabel = prompt
         let placeholder = UILabel()
         placeholder.text = prompt
-        placeholder.font = .preferredFont(forTextStyle: .body)
+        placeholder.font = inputFont
         placeholder.adjustsFontForContentSizeCategory = true
         placeholder.textColor = UIColor(context.environment.skinPalette.color(.textDim))
         placeholder.tag = ComposerTextView.placeholderTag
@@ -851,7 +1586,7 @@ struct ComposerTextView: UIViewRepresentable {
         view.addSubview(placeholder)
         NSLayoutConstraint.activate([
             placeholder.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 12),
-            placeholder.topAnchor.constraint(equalTo: view.topAnchor, constant: 10),
+            placeholder.topAnchor.constraint(equalTo: view.topAnchor, constant: topInset),
         ])
         return view
     }
@@ -859,21 +1594,15 @@ struct ComposerTextView: UIViewRepresentable {
     func updateUIView(_ view: UITextView, context: Context) {
         context.coordinator.parent = self
         view.accessibilityLabel = prompt
+        view.textColor = UIColor(context.environment.skinPalette.color(.fieldText))
         view.placeholder(tag: ComposerTextView.placeholderTag)?.text = prompt
-        if view.text != text {
-            // Programmatic text changes (draft restore, queue refill, a
-            // picked skill, a cleared field): apply the text and move the
-            // caret to the saved position, or the end. The delegate
-            // callbacks fired by these changes are suppressed — they run
-            // inside this view update and must not write state.
-            let units = (text as NSString).length
-            let location = min(max(restoreCursor ?? units, 0), units)
-            context.coordinator.suppressDelegateReports = true
-            view.text = text
-            view.selectedRange = NSRange(location: location, length: 0)
-            DispatchQueue.main.async { context.coordinator.suppressDelegateReports = false }
-        }
-        view.placeholder(tag: ComposerTextView.placeholderTag)?.isHidden = !text.isEmpty
+        context.coordinator.reconcileText(
+            in: view,
+            text: text,
+            restoreCursor: restoreCursor,
+            markedRange: view.markedNSRange
+        )
+        view.placeholder(tag: ComposerTextView.placeholderTag)?.isHidden = !view.text.isEmpty
         // Keep the placeholder on the active skin's dim text color across
         // appearance switches.
         view.placeholder(tag: ComposerTextView.placeholderTag)?.textColor =
@@ -882,11 +1611,7 @@ struct ComposerTextView: UIViewRepresentable {
         if view.isScrollEnabled != grows {
             view.isScrollEnabled = grows
         }
-        if focused, !view.isFirstResponder {
-            view.becomeFirstResponder()
-        } else if !focused, view.isFirstResponder {
-            view.resignFirstResponder()
-        }
+        context.coordinator.applyFocusRequest(to: view, focused: focused)
     }
 
     static let placeholderTag = 7_351
@@ -914,33 +1639,328 @@ struct ComposerTextView: UIViewRepresentable {
     }
 
     final class Coordinator: NSObject, UITextViewDelegate {
+        private struct PendingTextUpdate {
+            var text: String
+            var cursor: Int?
+            var baseText: String
+        }
+
+        private struct TextEdit {
+            var range: NSRange
+            var replacement: String
+        }
+
+        struct TextMergeResult: Equatable {
+            var text: String
+            var selection: NSRange
+        }
+
         var parent: ComposerTextView
         /// True while the programmatic text change applies; delegate
         /// reports are dropped so no state is written mid view update.
         var suppressDelegateReports = false
+        private var lastFocusRequest: Bool?
+        private var pendingTextUpdate: PendingTextUpdate?
+        private var latestUserText: String?
 
         init(_ parent: ComposerTextView) {
             self.parent = parent
         }
 
+        /// Focus state is both a report from UITextView and a request from a
+        /// user action. A changed true value may request focus. UIKit owns
+        /// ending edits and reports that change through the delegate.
+        func applyFocusRequest(to view: UITextView, focused: Bool) {
+            guard lastFocusRequest != focused else { return }
+            defer { lastFocusRequest = focused }
+
+            if focused, !view.isFirstResponder {
+                view.becomeFirstResponder()
+            }
+        }
+
+        /// Applies an external draft change without replacing active marked
+        /// text. The latest external value waits until the input method has
+        /// committed or cancelled its candidate.
+        func reconcileText(
+            in view: UITextView,
+            text: String,
+            restoreCursor: Int?,
+            markedRange: NSRange?
+        ) {
+            if view.text == text {
+                if pendingTextUpdate == nil || latestUserText != text {
+                    pendingTextUpdate = nil
+                }
+                return
+            }
+            if let markedRange {
+                let editor = view.text as NSString
+                let safeLocation = min(max(markedRange.location, 0), editor.length)
+                let safeRange = NSRange(
+                    location: safeLocation,
+                    length: min(max(markedRange.length, 0), editor.length - safeLocation)
+                )
+                pendingTextUpdate = PendingTextUpdate(
+                    text: text,
+                    cursor: restoreCursor,
+                    baseText: editor.replacingCharacters(in: safeRange, with: "")
+                )
+                latestUserText = nil
+                return
+            }
+
+            pendingTextUpdate = nil
+            latestUserText = nil
+            applyText(text, cursor: restoreCursor, to: view, updateBinding: false)
+        }
+
+        func textViewDidBeginEditing(_ view: UITextView) {
+            lastFocusRequest = true
+            if !parent.focused {
+                parent.focused = true
+            }
+        }
+
         func textViewDidChange(_ view: UITextView) {
             guard !suppressDelegateReports else { return }
+            latestUserText = view.text
             parent.text = view.text
             reportCursor(view)
-            let grows = view.contentSize.height > ComposerLayout.textMaximumHeight
-            if view.isScrollEnabled != grows {
-                view.isScrollEnabled = grows
-            }
+            updateScrolling(in: view)
         }
 
         func textViewDidChangeSelection(_ view: UITextView) {
             guard !suppressDelegateReports else { return }
+            if finishPendingTextUpdate(in: view) {
+                return
+            }
             reportCursor(view)
         }
 
         func textViewDidEndEditing(_ view: UITextView) {
+            _ = finishPendingTextUpdate(in: view)
+            lastFocusRequest = false
             if parent.focused {
                 parent.focused = false
+            }
+        }
+
+        @discardableResult
+        func finishPendingTextUpdate(in view: UITextView) -> Bool {
+            guard view.markedTextRange == nil, let update = pendingTextUpdate else {
+                return false
+            }
+            pendingTextUpdate = nil
+            let bindingMatchesUserText = latestUserText.map {
+                parent.text == $0 && view.text == $0
+            } ?? false
+            guard parent.text == update.text || bindingMatchesUserText else {
+                latestUserText = nil
+                return false
+            }
+            latestUserText = nil
+            if update.baseText == view.text {
+                applyText(
+                    update.text,
+                    cursor: update.cursor,
+                    to: view,
+                    updateBinding: true
+                )
+                return true
+            }
+            let merged = Self.mergeText(
+                base: update.baseText,
+                external: update.text,
+                current: view.text,
+                currentSelection: view.selectedRange
+            )
+            applyText(
+                merged.text,
+                selection: merged.selection,
+                to: view,
+                updateBinding: true
+            )
+            return true
+        }
+
+        static func mergeText(
+            base: String,
+            external: String,
+            current: String,
+            currentSelection: NSRange
+        ) -> TextMergeResult {
+            let externalEdit = edit(from: base, to: external)
+            let localEdit = edit(from: base, to: current)
+            if base == current {
+                let selectionStart = mapBaseOffset(
+                    currentSelection.location,
+                    through: externalEdit
+                )
+                let selectionEnd = mapBaseOffset(
+                    NSMaxRange(currentSelection),
+                    through: externalEdit
+                )
+                let externalLength = (external as NSString).length
+                let safeStart = min(max(selectionStart, 0), externalLength)
+                let safeEnd = min(max(selectionEnd, safeStart), externalLength)
+                let selection = NSRange(
+                    location: safeStart,
+                    length: safeEnd - safeStart
+                )
+                return TextMergeResult(text: external, selection: selection)
+            }
+
+            let target = external as NSString
+            let mappedStart = mapBaseOffset(localEdit.range.location, through: externalEdit)
+            let localEnd = NSMaxRange(localEdit.range)
+            let mappedEnd = mapBaseOffset(localEnd, through: externalEdit)
+            let safeStart = min(max(mappedStart, 0), target.length)
+            let safeEnd = min(max(mappedEnd, safeStart), target.length)
+            let mappedRange = NSRange(location: safeStart, length: safeEnd - safeStart)
+            let merged = target.replacingCharacters(
+                in: mappedRange,
+                with: localEdit.replacement
+            )
+            let selectionStart = mapCurrentOffset(
+                currentSelection.location,
+                localEdit: localEdit,
+                externalEdit: externalEdit,
+                mappedLocalRange: mappedRange
+            )
+            let selectionEnd = mapCurrentOffset(
+                NSMaxRange(currentSelection),
+                localEdit: localEdit,
+                externalEdit: externalEdit,
+                mappedLocalRange: mappedRange
+            )
+            let mergedLength = (merged as NSString).length
+            let safeSelectionStart = min(max(selectionStart, 0), mergedLength)
+            let safeSelectionEnd = min(max(selectionEnd, safeSelectionStart), mergedLength)
+            return TextMergeResult(
+                text: merged,
+                selection: NSRange(
+                    location: safeSelectionStart,
+                    length: safeSelectionEnd - safeSelectionStart
+                )
+            )
+        }
+
+        private static func edit(from base: String, to changed: String) -> TextEdit {
+            let baseCharacters = Array(base)
+            let changedCharacters = Array(changed)
+            let sharedCount = min(baseCharacters.count, changedCharacters.count)
+            var prefix = 0
+            while prefix < sharedCount,
+                  baseCharacters[prefix] == changedCharacters[prefix] {
+                prefix += 1
+            }
+
+            var suffix = 0
+            while suffix < baseCharacters.count - prefix,
+                  suffix < changedCharacters.count - prefix,
+                  baseCharacters[baseCharacters.count - suffix - 1]
+                    == changedCharacters[changedCharacters.count - suffix - 1] {
+                suffix += 1
+            }
+
+            let baseStart = base.index(base.startIndex, offsetBy: prefix)
+            let baseEnd = base.index(base.endIndex, offsetBy: -suffix)
+            let changedStart = changed.index(changed.startIndex, offsetBy: prefix)
+            let changedEnd = changed.index(changed.endIndex, offsetBy: -suffix)
+            return TextEdit(
+                range: NSRange(
+                    location: base[..<baseStart].utf16.count,
+                    length: base[baseStart..<baseEnd].utf16.count
+                ),
+                replacement: String(changed[changedStart..<changedEnd])
+            )
+        }
+
+        private static func mapBaseOffset(_ offset: Int, through edit: TextEdit) -> Int {
+            let start = edit.range.location
+            let end = NSMaxRange(edit.range)
+            let replacementLength = (edit.replacement as NSString).length
+            if offset <= start {
+                return offset
+            }
+            if offset >= end {
+                return start + replacementLength + offset - end
+            }
+            return start + min(offset - start, replacementLength)
+        }
+
+        private static func mapCurrentOffset(
+            _ offset: Int,
+            localEdit: TextEdit,
+            externalEdit: TextEdit,
+            mappedLocalRange: NSRange
+        ) -> Int {
+            let localStart = localEdit.range.location
+            let localEnd = NSMaxRange(localEdit.range)
+            let replacementLength = (localEdit.replacement as NSString).length
+            let currentLocalEnd = localStart + replacementLength
+            if offset >= localStart, offset <= currentLocalEnd {
+                return mappedLocalRange.location + offset - localStart
+            }
+
+            let baseOffset: Int
+            if offset < localStart {
+                baseOffset = offset
+            } else {
+                baseOffset = localEnd + offset - currentLocalEnd
+            }
+            let targetOffset = mapBaseOffset(baseOffset, through: externalEdit)
+            if targetOffset <= mappedLocalRange.location {
+                return targetOffset
+            }
+            if targetOffset >= NSMaxRange(mappedLocalRange) {
+                return targetOffset + replacementLength - mappedLocalRange.length
+            }
+            return mappedLocalRange.location
+        }
+
+        private func applyText(
+            _ text: String,
+            cursor: Int?,
+            to view: UITextView,
+            updateBinding: Bool
+        ) {
+            let units = (text as NSString).length
+            let location = min(max(cursor ?? units, 0), units)
+            applyText(
+                text,
+                selection: NSRange(location: location, length: 0),
+                to: view,
+                updateBinding: updateBinding
+            )
+        }
+
+        private func applyText(
+            _ text: String,
+            selection: NSRange,
+            to view: UITextView,
+            updateBinding: Bool
+        ) {
+            let units = (text as NSString).length
+            let location = min(max(selection.location, 0), units)
+            let length = min(max(selection.length, 0), units - location)
+            suppressDelegateReports = true
+            view.text = text
+            view.selectedRange = NSRange(location: location, length: length)
+            suppressDelegateReports = false
+
+            if updateBinding {
+                parent.text = text
+                reportCursor(view)
+            }
+            updateScrolling(in: view)
+        }
+
+        private func updateScrolling(in view: UITextView) {
+            let grows = view.contentSize.height > ComposerLayout.textMaximumHeight
+            if view.isScrollEnabled != grows {
+                view.isScrollEnabled = grows
             }
         }
 
@@ -951,6 +1971,13 @@ struct ComposerTextView: UIViewRepresentable {
 }
 
 private extension UITextView {
+    var markedNSRange: NSRange? {
+        guard let markedTextRange else { return nil }
+        let location = offset(from: beginningOfDocument, to: markedTextRange.start)
+        let length = offset(from: markedTextRange.start, to: markedTextRange.end)
+        return NSRange(location: location, length: length)
+    }
+
     /// The placeholder label this editor installs, by tag.
     func placeholder(tag: Int) -> UILabel? {
         viewWithTag(tag) as? UILabel
@@ -993,8 +2020,7 @@ struct ComposerSkillMenu: View {
                                 model.pickSkill(candidate)
                             } label: {
                                 HStack(alignment: .top, spacing: 9) {
-                                    Image(systemName: "sparkles")
-                                        .font(.system(size: 11))
+                                    DesignIcon("DesignSymbolSquareStack3dUp", size: 11)
                                         .foregroundStyle(index == 0
                                             ? palette.color(.activeText)
                                             : palette.color(.secondaryText))
@@ -1013,7 +2039,7 @@ struct ComposerSkillMenu: View {
                                             Text(candidate.description)
                                                 .font(.system(size: 11))
                                                 .foregroundStyle(palette.color(.textSecondary))
-                                                .lineLimit(1)
+                                                .fixedSize(horizontal: false, vertical: true)
                                         }
                                     }
                                 }

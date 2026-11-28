@@ -28,18 +28,25 @@ struct PadRootView: View {
     @State private var fileDrawerTargets: [String: PadFileDrawerTarget] = [:]
     @State private var showingTerminalPanel = false
     @State private var showingSettings = false
-    @State private var settingsSection: SettingsShellView.Section = .appearance
+    @State private var settingsSection: SettingsShellView.Section = .servers
     @State private var inspectorSelection = PadInspectorSelection()
     @StateObject private var consoleHolder = PadConsoleHolder()
+    private let usesFixedSettingsAppearance: Bool
 
     init(services: AppServices) {
+        let fixedSection = Self.fixedSettingsSection(
+            arguments: ProcessInfo.processInfo.arguments
+        )
+        usesFixedSettingsAppearance = fixedSection != nil || SettingsVisualFixture.isEnabled
         _manager = ObservedObject(wrappedValue: services.manager)
         _appearanceModel = ObservedObject(wrappedValue: services.appearanceModel)
         _preferences = ObservedObject(wrappedValue: services.padPreferences)
+        _showingSettings = State(initialValue: fixedSection != nil)
+        _settingsSection = State(initialValue: fixedSection ?? .servers)
     }
 
     private var rootPalette: SkinPalette {
-        if manager.servers.isEmpty {
+        if usesFixedSettingsAppearance || manager.servers.isEmpty {
             return SkinPalette(.silver)
         }
         return preferences.palette(
@@ -114,11 +121,14 @@ struct PadRootView: View {
                 services: services,
                 preferences: preferences,
                 appearanceModel: appearanceModel,
-                palette: preferences.palette(
-                    for: manager.activeServer?.id,
-                    customSkins: appearanceModel.skins
-                ),
-                section: $settingsSection
+                palette: usesFixedSettingsAppearance
+                    ? SkinPalette(.silver)
+                    : preferences.palette(
+                        for: manager.activeServer?.id,
+                        customSkins: appearanceModel.skins
+                    ),
+                section: $settingsSection,
+                opensCompactDetailInitially: usesFixedSettingsAppearance
             )
         }
         .onReceive(NotificationCenter.default.publisher(for: .openCreatedSession)) { notification in
@@ -144,5 +154,20 @@ struct PadRootView: View {
             totalWidth: width,
             horizontalSizeClassIsCompact: horizontalSizeClass == .compact
         )
+    }
+
+    static func fixedSettingsSection(
+        arguments: [String]
+    ) -> SettingsShellView.Section? {
+        if arguments.contains("--fixed-settings-about") {
+            return .about
+        }
+        guard
+            let optionIndex = arguments.firstIndex(of: "--fixed-settings-section"),
+            arguments.indices.contains(optionIndex + 1)
+        else {
+            return nil
+        }
+        return SettingsShellView.Section(rawValue: arguments[optionIndex + 1])
     }
 }

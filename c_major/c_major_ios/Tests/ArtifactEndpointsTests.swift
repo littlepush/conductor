@@ -81,6 +81,29 @@ final class ArtifactEndpointsTests: XCTestCase {
         XCTAssertNil(artifact.previewText)
     }
 
+    func testTransitionsUseTheTurnEndpointAndDecodeInOrder() async throws {
+        MockURLProtocol.handler = MockURLProtocol.jsonHandler(
+            for: "/api/sessions/cs_1/turns/tn_2/transitions", status: 200,
+            body: """
+            {"items": [
+              {"id": 4, "from_job_id": "jb_1", "step_id": "write", "matched": 0,
+               "detail": {"rules": [{"index": 0, "when": {"status": "completed"}, "to": "review"}]},
+               "next_step_id": "review", "created_at": "2026-11-01T10:01:00.000Z"},
+              {"id": 5, "from_job_id": "jb_2", "step_id": "review", "matched": null,
+               "detail": {"tables": []}, "next_step_id": null,
+               "created_at": "2026-11-01T10:02:00.000Z"}
+            ], "total": 2}
+            """
+        )
+
+        let items = try await makeRepository().transitions(sessionID: "cs_1", turnID: "tn_2")
+        XCTAssertEqual(try recordedPath(), "/api/sessions/cs_1/turns/tn_2/transitions")
+        XCTAssertEqual(items.map(\.id), [4, 5])
+        XCTAssertEqual(items.first?.fromJobID, "jb_1")
+        XCTAssertEqual(items.first?.nextStepID, "review")
+        XCTAssertNil(items.last?.matched)
+    }
+
     func testPreviewTextAndMarkdownDecision() throws {
         func item(content: String?, formatted: Bool, format: JSONValue?) throws -> ArtifactItem {
             let formatJSON: String

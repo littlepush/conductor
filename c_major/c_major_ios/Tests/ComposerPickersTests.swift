@@ -6,6 +6,14 @@ import XCTest
 /// other four, but the TEMPLATE menu stays usable).
 @MainActor
 final class ComposerPickersTests: XCTestCase {
+    func testSelectorFieldIdentifiesManualOptions() {
+        XCTAssertFalse(ComposerModel.SelectorField.template.belongsToManualOptions)
+        XCTAssertTrue(ComposerModel.SelectorField.provider.belongsToManualOptions)
+        XCTAssertTrue(ComposerModel.SelectorField.agent.belongsToManualOptions)
+        XCTAssertTrue(ComposerModel.SelectorField.thought.belongsToManualOptions)
+        XCTAssertTrue(ComposerModel.SelectorField.model.belongsToManualOptions)
+    }
+
     private var server: ServerConnection!
     private var directory: URL!
     private var draftStore: DraftStore!
@@ -113,7 +121,7 @@ final class ComposerPickersTests: XCTestCase {
         XCTAssertTrue(composer.isSelectorDisabled(.model))
     }
 
-    func testChangingProviderClearsDependentSelections() {
+    func testChangingProviderWithoutMetadataClearsDependentSelections() {
         let composer = makeComposer()
         composer.draft.provider = "opencode"
         composer.draft.agent = "build"
@@ -126,6 +134,72 @@ final class ComposerPickersTests: XCTestCase {
         XCTAssertNil(composer.draft.agent)
         XCTAssertNil(composer.draft.thoughtLevel)
         XCTAssertNil(composer.draft.model)
+    }
+
+    func testChangingProviderAppliesDesktopDefaultsAndDisplayNames() async {
+        MockURLProtocol.handler = { request in
+            let response = HTTPURLResponse(
+                url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1",
+                headerFields: ["Content-Type": "application/json"]
+            )!
+            switch request.url?.path {
+            case "/api/templates":
+                return (response, Data(#"{"items": [], "total": 0}"#.utf8))
+            case "/api/providers/metadata":
+                let body = #"{"providers":[{"provider":"opencode","ok":true,"agents":[{"id":"build","name":"Build agent","kind":"primary","default":true}],"thought_levels":[{"value":"high","name":"High reasoning","default":true}],"models":[{"id":"opencode/k2","name":"K2","default":true}]}],"generated_at":null,"collecting":[]}"#
+                return (response, Data(body.utf8))
+            default:
+                throw URLError(.unsupportedURL)
+            }
+        }
+        let composer = makeComposer()
+        await composer.loadPickersIfNeeded()
+
+        composer.selectProvider("opencode")
+
+        XCTAssertEqual(composer.draft.provider, "opencode")
+        XCTAssertEqual(composer.draft.agent, "build")
+        XCTAssertEqual(composer.draft.thoughtLevel, "high")
+        XCTAssertEqual(composer.draft.model, "opencode/k2")
+        XCTAssertEqual(composer.selectorLabel(.agent, value: "build"), "Build agent")
+        XCTAssertEqual(composer.selectorLabel(.thought, value: "high"), "High reasoning")
+        XCTAssertEqual(composer.selectorLabel(.model, value: "opencode/k2"), "K2")
+    }
+
+    func testEmptyAgentUsesProviderAutomaticEntryOnlyForDisplay() async {
+        MockURLProtocol.handler = { request in
+            let response = HTTPURLResponse(
+                url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1",
+                headerFields: ["Content-Type": "application/json"]
+            )!
+            switch request.url?.path {
+            case "/api/templates":
+                return (response, Data(#"{"items": [], "total": 0}"#.utf8))
+            case "/api/providers/metadata":
+                let body = #"{"providers":[{"provider":"kimi","ok":true,"agents":[{"id":"automatic","name":"AUTO","kind":"primary","default":false},{"id":"build","name":"Build","kind":"primary","default":false}],"thought_levels":[],"models":[]}],"generated_at":null,"collecting":[]}"#
+                return (response, Data(body.utf8))
+            default:
+                throw URLError(.unsupportedURL)
+            }
+        }
+        let composer = makeComposer()
+        await composer.loadPickersIfNeeded()
+        composer.selectProvider("kimi")
+
+        XCTAssertNil(composer.draft.agent)
+        XCTAssertEqual(composer.selectorLabel(.agent, value: nil), "AUTO")
+        XCTAssertEqual(
+            composer.selectorSelectionValue(.agent, value: nil),
+            "automatic"
+        )
+    }
+
+    func testEmptyAgentWithoutProviderAutomaticEntryDisplaysAuto() {
+        let composer = makeComposer()
+
+        XCTAssertNil(composer.draft.agent)
+        XCTAssertEqual(composer.selectorLabel(.agent, value: nil), "auto")
+        XCTAssertNil(composer.selectorSelectionValue(.agent, value: nil))
     }
 
     func testChoosingCurrentProviderKeepsDependentSelections() {

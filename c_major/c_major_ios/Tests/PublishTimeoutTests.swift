@@ -174,6 +174,33 @@ final class PublishTimeoutTests: XCTestCase {
 
     // MARK: - Publish
 
+    func testQueuedPublishRefreshesTheQueueWithoutFollowingANewTurn() async throws {
+        var bodies = historyBodies()
+        bodies["/api/sessions/\(sessionID)/turns"] = [
+            turnsPage([]),
+            #"{"status":"queued","queue_id":"q_2"}"#,
+        ]
+        bodies["/api/sessions/\(sessionID)/queue"] = [
+            queuePage([]),
+            queuePage([queueItem(id: "q_2", text: "queued input")]),
+        ]
+        installHandler(bodies: bodies)
+        let console = makeConsole()
+        try await waitUntilLive(console)
+
+        let accepted = await console.publish(
+            PublishModels.TurnPublishBody(text: "queued input")
+        )
+
+        XCTAssertTrue(accepted)
+        XCTAssertEqual(console.state.queue.map(\.queueID), ["q_2"])
+        XCTAssertEqual(
+            console.timelineFollowRequestID,
+            0,
+            "an accepted queue item does not create a turn until it is dispatched"
+        )
+    }
+
     func testTimedOutSendStaysUnknownEvenWhenATurnAppears() async throws {
         // The protocol has no field that attributes a turn to the request
         // that created it (and stored attachment uris are rewritten

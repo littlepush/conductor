@@ -226,6 +226,9 @@ final class NewSessionModelTests: XCTestCase {
         )
         let sessionID = await model.send()
         XCTAssertEqual(sessionID, "cs_new")
+        XCTAssertTrue(TimelineFollowRequestStore.consume(
+            serverID: server.id, sessionID: "cs_new"
+        ))
         let bodyObject = try XCTUnwrap(try JSONSerialization.jsonObject(with: createBody ?? Data()) as? [String: Any])
         XCTAssertEqual(bodyObject["provider"] as? String, "opencode")
         XCTAssertEqual(bodyObject["workdir"] as? String, "/proj")

@@ -105,29 +105,21 @@ struct ArtifactsPage: View {
                 selectedArtifactName = artifact.name
             }
         } label: {
-            HStack(spacing: 12) {
-                Image(systemName: "cylinder")
-                    .foregroundStyle(palette.color(.textSecondary))
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(artifact.name)
-                        .font(.subheadline.monospaced().weight(.semibold))
-                    HStack(spacing: 6) {
-                        Text(artifact.jobID)
-                            .font(.caption.monospaced())
-                            .foregroundStyle(palette.color(.textSecondary))
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                        if jobStatus(artifact.jobID) == "running" || artifact.previewText == nil {
-                            Text("Pending")
-                                .font(.caption)
-                                .foregroundStyle(palette.color(.warn))
-                        }
-                    }
+            CampusDataRow(
+                title: artifact.name,
+                detail: artifact.jobID,
+                systemImage: "cylinder",
+                titleStyle: .command
+            ) {
+                if jobStatus(artifact.jobID) == "running" || artifact.previewText == nil {
+                    Text("Pending")
+                        .font(.caption)
+                        .foregroundStyle(palette.color(.warn))
+                } else {
+                    Image(systemName: "eye")
+                        .font(.subheadline)
+                        .foregroundStyle(palette.color(.textSecondary))
                 }
-                Spacer()
-                Image(systemName: "eye")
-                    .font(.subheadline)
-                    .foregroundStyle(palette.color(.textSecondary))
             }
         }
         .buttonStyle(.plain)

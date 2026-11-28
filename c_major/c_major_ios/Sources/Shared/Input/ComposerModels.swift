@@ -91,7 +91,12 @@ struct InputState: Equatable {
     /// Waiting questions keep the ordinary draft available for queueing.
     /// The prompt makes that destination clear even before text is entered.
     var draftPrompt: String {
-        humanEntryWaiting ? "Add to queue..." : "Message"
+        switch primary {
+        case .queue, .stop:
+            "Add to queue..."
+        case .disabled, .send, .submit:
+            humanEntryWaiting ? "Add to queue..." : "Message"
+        }
     }
 
     /// Computes the state from the active turn, the waiting request and the

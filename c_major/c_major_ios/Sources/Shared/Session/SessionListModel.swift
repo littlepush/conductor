@@ -99,6 +99,9 @@ final class SessionListModel: ObservableObject {
                 SessionChannel(server: server, credential: credential, target: .server)
             }
         }
+        if SettingsVisualFixture.usesMessageData {
+            loadMessageVisualFixture()
+        }
     }
 
     deinit {
@@ -109,6 +112,9 @@ final class SessionListModel: ObservableObject {
 
     /// Starts the server-scope subscription and loads the lists.
     func start() {
+        if SettingsVisualFixture.usesMessageData {
+            return
+        }
         guard channel == nil else { return }
         let channel = channelFactory()
         self.channel = channel
@@ -155,6 +161,9 @@ final class SessionListModel: ObservableObject {
     /// re-read. The reads interleave on the network; each applies under its
     /// own generation guard.
     func reload() async {
+        if SettingsVisualFixture.usesMessageData {
+            return
+        }
         async let sessions: Void = refreshSessions()
         async let opened: Void = refreshOpened()
         _ = await (sessions, opened)
@@ -356,12 +365,169 @@ final class SessionListModel: ObservableObject {
     }
 
     private func scheduleSearchReload() {
+        if SettingsVisualFixture.usesMessageData {
+            return
+        }
         searchTask?.cancel()
         searchTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 300_000_000)
             guard !Task.isCancelled else { return }
             await self?.reload()
         }
+    }
+
+    /// Keeps Message screenshot tests on the board's connected Local group
+    /// without replacing navigation with a test-only page.
+    private func loadMessageVisualFixture() {
+        if SettingsVisualFixture.usesSessionsEmptyData {
+            rows = []
+            total = 0
+            connected = true
+            isLoading = false
+            error = nil
+            return
+        }
+
+        func row(
+            id: String,
+            title: String,
+            provider: String?,
+            template: String? = nil,
+            status: String = "completed",
+            workdir: String? = nil,
+            isOpened: Bool = true,
+            updatedAt: String
+        ) -> Row {
+            let activeTurn: Turn? = if status == "running" || status == "waiting_human" {
+                Turn(
+                    turnID: "\(id)-active-turn",
+                    sessionID: id,
+                    provider: provider,
+                    agent: nil,
+                    thoughtLevel: nil,
+                    model: nil,
+                    workdir: workdir ?? "",
+                    status: status,
+                    stopReason: nil,
+                    errorCode: nil,
+                    errorMessage: nil,
+                    createdAt: updatedAt,
+                    startedAt: updatedAt,
+                    finishedAt: nil,
+                    usage: nil,
+                    response: nil,
+                    resumedFrom: nil,
+                    waitKind: status == "waiting_human" ? "declared" : nil,
+                    waitingRequest: nil,
+                    stepsTotal: 1,
+                    templateName: template
+                )
+            } else {
+                nil
+            }
+            return Row(
+                session: SessionItem(
+                    sessionID: id,
+                    title: title,
+                    defaultProvider: provider,
+                    defaultWorkdir: workdir,
+                    createdAt: updatedAt,
+                    updatedAt: updatedAt,
+                    activeTurn: activeTurn,
+                    lastTurnStatus: status,
+                    lastTurnCreatedAt: updatedAt,
+                    waitingHuman: status == "waiting_human",
+                    firstTemplateName: template
+                ),
+                openedAt: isOpened ? updatedAt : nil
+            )
+        }
+
+        if SettingsVisualFixture.usesOpenSessionData {
+            rows = [
+                row(
+                    id: "campus-payment-storage-history",
+                    title: "支付模块重构",
+                    provider: "conductor",
+                    workdir: "~/projects/dev-pipeline",
+                    isOpened: false,
+                    updatedAt: "2026-10-25T11:59:30Z"
+                ),
+                row(
+                    id: "campus-migration-backup",
+                    title: "迁移前备份计划",
+                    provider: "conductor",
+                    workdir: "~/projects/opencode",
+                    isOpened: false,
+                    updatedAt: "2026-10-24T11:55:00Z"
+                ),
+                row(
+                    id: "campus-protocol-compatibility",
+                    title: "协议兼容性检查",
+                    provider: "baton",
+                    workdir: "~/projects/claude",
+                    isOpened: false,
+                    updatedAt: "2026-10-22T11:55:00Z"
+                ),
+                row(
+                    id: "campus-build-dependencies",
+                    title: "同步构建依赖",
+                    provider: "musical",
+                    workdir: "~/projects/kimi",
+                    isOpened: false,
+                    updatedAt: "2026-10-18T11:55:00Z"
+                ),
+            ]
+            total = rows.count
+            connected = true
+            isLoading = false
+            error = nil
+            return
+        }
+        rows = [
+            row(
+                id: "campus-payment-storage",
+                title: "支付模块重构",
+                provider: nil,
+                template: "dev-pipeline",
+                status: "running",
+                workdir: SettingsVisualFixture.usesSessionsOpenedData
+                    ? "~/projects/conductor" : nil,
+                updatedAt: "2026-10-25T11:59:30Z"
+            ),
+            row(
+                id: "campus-websocket-reconnect",
+                title: "修复 podium WS 断线重连",
+                provider: "opencode",
+                status: SettingsVisualFixture.usesSessionsOpenedData
+                    ? "waiting_human" : "completed",
+                workdir: SettingsVisualFixture.usesSessionsOpenedData
+                    ? "~/projects/podium" : nil,
+                updatedAt: "2026-10-25T10:55:00Z"
+            ),
+            row(
+                id: "campus-baton-reporting",
+                title: "review baton 上报协议实现",
+                provider: "claude",
+                workdir: SettingsVisualFixture.usesSessionsOpenedData
+                    ? "~/projects/baton" : nil,
+                updatedAt: "2026-10-25T08:55:00Z"
+            ),
+            row(
+                id: "campus-release-checklist",
+                title: "整理发布 checklist v0.2",
+                provider: "kimi",
+                status: SettingsVisualFixture.usesSessionsOpenedData
+                    ? "failed" : "completed",
+                workdir: SettingsVisualFixture.usesSessionsOpenedData
+                    ? "~/projects/conductor" : nil,
+                updatedAt: "2026-10-24T11:55:00Z"
+            ),
+        ]
+        total = rows.count
+        connected = true
+        isLoading = false
+        error = nil
     }
 }
 

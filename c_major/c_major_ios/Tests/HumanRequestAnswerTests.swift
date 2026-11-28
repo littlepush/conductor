@@ -298,6 +298,36 @@ final class HumanRequestAnswerTests: XCTestCase {
         XCTAssertTrue(reset.texts.allSatisfy(\.isEmpty))
     }
 
+    func testDraftIsKeptWhenTheWaitingJobArrivesAfterTheTurn() {
+        let request = WaitingRequest(
+            kind: "question", title: "Review", description: "",
+            options: ["Approve"], questions: nil, inputs: nil,
+            phase: nil, requestID: "hr_1"
+        )
+        let questions = HumanRequestAnswer.questions(of: request)
+        let fallbackKey = HumanRequestDraftKey(
+            turnID: "tn_1", jobID: nil,
+            waitKind: "agent_question", request: request
+        )
+        var draft = HumanRequestDraft.prepared(
+            key: fallbackKey, questions: questions, existing: nil
+        )
+        draft.selections[0] = ["Approve"]
+        draft.texts[0] = "keep this note"
+        let jobKey = HumanRequestDraftKey(
+            turnID: "tn_1", jobID: "jb_1",
+            waitKind: "agent_question", request: request
+        )
+
+        let promoted = HumanRequestDraft.prepared(
+            key: jobKey, questions: questions, existing: draft
+        )
+
+        XCTAssertEqual(promoted.key, jobKey)
+        XCTAssertEqual(promoted.selections[0], ["Approve"])
+        XCTAssertEqual(promoted.texts[0], "keep this note")
+    }
+
     func testPermissionQuestionRequiresADeclaredOption() {
         let permission = question(options: ["Allow", "Deny"])
 
@@ -321,7 +351,7 @@ final class HumanRequestAnswerTests: XCTestCase {
         ))
     }
 
-    func testLegacyRequestContentChangesTheDraftKeyWithoutARequestID() {
+    func testJobIdentityChangesTheDraftKeyWithoutARequestID() {
         let first = WaitingRequest(
             kind: "question", title: "First", description: "Pick one",
             options: ["a"], questions: nil, inputs: nil, phase: nil, requestID: nil
@@ -333,12 +363,69 @@ final class HumanRequestAnswerTests: XCTestCase {
 
         XCTAssertNotEqual(
             HumanRequestDraftKey(
-                turnID: "tn_1", waitKind: "agent_question", request: first
+                turnID: "tn_1", jobID: "jb_1",
+                waitKind: "agent_question", request: first
             ),
             HumanRequestDraftKey(
-                turnID: "tn_1", waitKind: "agent_question", request: second
+                turnID: "tn_1", jobID: "jb_2",
+                waitKind: "agent_question", request: second
             )
         )
+    }
+
+    func testRepeatedRequestUpdateKeepsTheSameDraftKey() {
+        let first = WaitingRequest(
+            kind: "question", title: "First title", description: "Pick one",
+            options: ["a"], questions: nil, inputs: nil, phase: nil, requestID: "hr_1"
+        )
+        let updated = WaitingRequest(
+            kind: "question", title: "Updated title", description: "Pick one now",
+            options: ["a", "b"], questions: nil, inputs: nil, phase: nil, requestID: "hr_1"
+        )
+
+        XCTAssertEqual(
+            HumanRequestDraftKey(
+                turnID: "tn_1", jobID: "jb_1",
+                waitKind: "agent_question", request: first
+            ),
+            HumanRequestDraftKey(
+                turnID: "tn_1", jobID: "jb_1",
+                waitKind: "agent_question", request: updated
+            )
+        )
+    }
+
+    func testDeclaredFallbackKeysUseContentWhenRequestIDsAreEmpty() {
+        let first = WaitingRequest(
+            kind: "input", title: "First", description: "",
+            options: [], questions: nil, inputs: nil,
+            phase: "input", requestID: ""
+        )
+        let second = WaitingRequest(
+            kind: "input", title: "Second", description: "",
+            options: [], questions: nil, inputs: nil,
+            phase: "input", requestID: ""
+        )
+        let firstFallback = HumanRequestDraftKey(
+            turnID: "tn_1", jobID: nil,
+            waitKind: "declared", request: first
+        )
+        let secondFallback = HumanRequestDraftKey(
+            turnID: "tn_1", jobID: nil,
+            waitKind: "declared", request: second
+        )
+        let firstJob = HumanRequestDraftKey(
+            turnID: "tn_1", jobID: "jb_1",
+            waitKind: "declared", request: first
+        )
+        let updatedSameJob = HumanRequestDraftKey(
+            turnID: "tn_1", jobID: "jb_1",
+            waitKind: "declared", request: second
+        )
+
+        XCTAssertNotEqual(firstFallback, secondFallback)
+        XCTAssertTrue(firstFallback.canPromote(to: firstJob))
+        XCTAssertEqual(firstJob, updatedSameJob)
     }
 
     func testDeclaredVerdictPhaseAndRequestBody() throws {

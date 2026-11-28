@@ -41,7 +41,12 @@ final class ExtensionsModel: ObservableObject {
 
     /// Loads everything. A section that fails keeps its previous content.
     func reload() async {
-        guard let repository = repository(), let server = manager.activeServer else { return }
+        guard let server = manager.activeServer else { return }
+        if SettingsVisualFixture.isEnabled {
+            loadVisualFixture(serverID: server.id)
+            return
+        }
+        guard let repository = repository() else { return }
         if serverID != server.id {
             serverID = server.id
             sync = nil
@@ -72,6 +77,109 @@ final class ExtensionsModel: ObservableObject {
         } catch {
             failureText = error.requestMessage
         }
+    }
+
+    /// Applies the finalized board data without issuing network requests.
+    /// UI tests opt into this fixture explicitly and still exercise the
+    /// regular app, Settings, section, and subpage navigation controls.
+    private func loadVisualFixture(serverID: UUID) {
+        self.serverID = serverID
+        failureText = nil
+        isLoading = false
+        sync = SyncStatusResponse(
+            running: false,
+            currentRunID: nil,
+            lastRun: SyncStatusResponse.Run(
+                id: "settings-visual-sync",
+                trigger: "manual",
+                status: "Partial",
+                startedAt: "Today, 09:34",
+                finishedAt: "Today, 09:34",
+                result: .object([
+                    "providers": .array([
+                        .object(["provider": .string("opencode"), "ok": .bool(true)]),
+                        .object(["provider": .string("kimi"), "ok": .bool(true)]),
+                        .object([
+                            "provider": .string("zcode"),
+                            "ok": .bool(false),
+                            "targets": .array([
+                                .object([
+                                    "action": .string("failed"),
+                                    "detail": .string("Provider unavailable"),
+                                ]),
+                            ]),
+                        ]),
+                    ]),
+                ])
+            ),
+            history: []
+        )
+        agentsMD = AgentsMDResponse(
+            global: AgentsMDResponse.Section(content: "", updatedAt: nil),
+            providers: [
+                "opencode": AgentsMDResponse.Section(
+                    content: """
+                    # Project instructions
+
+                    Use the existing test suite for the changed module.
+                    Preserve user input and agent output verbatim.
+                    """,
+                    updatedAt: "2026-10-25T09:34:00Z"
+                ),
+                "kimi": AgentsMDResponse.Section(content: "", updatedAt: nil),
+                "zcode": AgentsMDResponse.Section(content: "", updatedAt: nil),
+            ]
+        )
+        mcpServers = [
+            MCPServer(
+                id: "design-tools",
+                name: "Design tools",
+                base: MCPEntryValue(kind: .http, url: "https://tools.example/mcp"),
+                overrides: [
+                    "opencode": MCPEntryValue(kind: .http, url: "https://tools.example/mcp"),
+                    "kimi": MCPEntryValue(kind: .http, url: "https://tools.example/mcp"),
+                ],
+                enabled: true,
+                createdAt: "2026-10-25T09:34:00Z",
+                updatedAt: "2026-10-25T09:34:00Z"
+            ),
+            MCPServer(
+                id: "workspace-files",
+                name: "Workspace files",
+                base: MCPEntryValue(kind: .stdio, command: ["workspace-tools", "--workspace", "."]),
+                overrides: [
+                    "opencode": MCPEntryValue(
+                        kind: .stdio,
+                        command: ["workspace-tools", "--workspace", "."]
+                    ),
+                    "zcode": MCPEntryValue(
+                        kind: .stdio,
+                        command: ["workspace-tools", "--workspace", "."]
+                    ),
+                ],
+                enabled: true,
+                createdAt: "2026-10-25T09:34:00Z",
+                updatedAt: "2026-10-25T09:34:00Z"
+            ),
+        ]
+        skills = [
+            SkillSummary(
+                id: "migration-review",
+                name: "migration-review",
+                description: "Review migrations and rollback plans.",
+                fileCount: 1,
+                createdAt: "2026-10-25T09:34:00Z",
+                updatedAt: "2026-10-25T09:34:00Z"
+            ),
+            SkillSummary(
+                id: "release-notes",
+                name: "release-notes",
+                description: "Summarize changes for release notes.",
+                fileCount: 1,
+                createdAt: "2026-10-25T09:34:00Z",
+                updatedAt: "2026-10-25T09:34:00Z"
+            ),
+        ]
     }
 
     // MARK: - Sync
@@ -214,6 +322,17 @@ final class ExtensionsModel: ObservableObject {
 
     /// Reads the current SKILL.md for the editor.
     func skillMD(skillID: String) async -> String? {
+        if SettingsVisualFixture.isEnabled, skillID == "migration-review" {
+            return """
+            ---
+            name: migration-review
+            description: Review migrations and rollback plans.
+            ---
+
+            Inspect the migration and its rollback steps.
+            Report gaps in verification.
+            """
+        }
         guard let repository = repository() else { return nil }
         do {
             return try await repository.skillMD(skillID: skillID).content

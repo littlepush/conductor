@@ -96,10 +96,9 @@ struct FileTreeListView: View {
                     Label(loadError, systemImage: "exclamationmark.triangle")
                         .font(.footnote)
                         .foregroundStyle(palette.color(.err))
-                    Button("Retry") {
+                    CampusButton(title: "Retry", systemImage: "arrow.clockwise") {
                         Task { await load() }
                     }
-                    .buttonStyle(.bordered)
                 }
             } else if loading {
                 HStack {
@@ -125,8 +124,7 @@ struct FileTreeListView: View {
             if !currentPath.isEmpty {
                 Text(currentPath)
                     .font(.caption2.monospaced())
-                    .lineLimit(1)
-                    .truncationMode(.head)
+                    .fixedSize(horizontal: false, vertical: true)
                     .foregroundStyle(palette.color(.textSecondary))
                     .padding(.horizontal, 10)
                     .padding(.vertical, 6)

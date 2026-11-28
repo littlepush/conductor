@@ -12,11 +12,24 @@ struct CMajorApp: App {
     var body: some Scene {
         WindowGroup {
             Group {
+                #if DEBUG
+                if ComponentCatalog.isRequested {
+                    // Debug-only component catalog: replaces the product roots
+                    // so UI tests and developers can inspect the real Campus
+                    // components with fixed data (no server, no user storage).
+                    ComponentCatalogView()
+                } else if UIDevice.current.userInterfaceIdiom == .pad {
+                    PadRootView(services: services)
+                } else {
+                    PhoneRootView(services: services)
+                }
+                #else
                 if UIDevice.current.userInterfaceIdiom == .pad {
                     PadRootView(services: services)
                 } else {
                     PhoneRootView(services: services)
                 }
+                #endif
             }
             .environmentObject(services)
             // The in-app web container overlays the window root, so both

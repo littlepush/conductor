@@ -8,6 +8,79 @@ import XCTest
 final class SettingsModelsTests: XCTestCase {
     private let decoder = JSONDecoder()
 
+    @MainActor
+    private func makeHealthModel() -> SettingsActiveServerHealthModel {
+        SettingsActiveServerHealthModel(session: MockURLProtocol.makeSession())
+    }
+
+    private func makeHealthServer() -> ServerConnection {
+        ServerConnection(
+            id: UUID(),
+            name: "Studio",
+            baseURL: "http://127.0.0.1:4099",
+            authKind: .none,
+            username: "",
+            createdAt: Date()
+        )
+    }
+
+    @MainActor
+    func testSettingsHealthUsesTheHealthEndpointForConnectedStatus() async {
+        MockURLProtocol.reset()
+        defer { MockURLProtocol.reset() }
+        MockURLProtocol.handler = MockURLProtocol.jsonHandler(
+            for: "/api/health",
+            status: 200,
+            body: #"{"status":"ok","version":"0.1.0","protocol":1,"baton_version":"1.0.0"}"#
+        )
+        let model = makeHealthModel()
+
+        await model.refresh(server: makeHealthServer())
+
+        XCTAssertEqual(model.status, .connected)
+        XCTAssertEqual(
+            MockURLProtocol.recordedRequests.compactMap { $0.url?.path },
+            ["/api/health"]
+        )
+        XCTAssertNil(
+            MockURLProtocol.recordedRequests.first?.value(forHTTPHeaderField: "Authorization")
+        )
+    }
+
+    @MainActor
+    func testSettingsHealthReportsDisconnectedWhenTheHealthRequestFails() async {
+        MockURLProtocol.reset()
+        defer { MockURLProtocol.reset() }
+        MockURLProtocol.handler = { _ in throw URLError(.cannotConnectToHost) }
+        let model = makeHealthModel()
+
+        await model.refresh(server: makeHealthServer())
+
+        XCTAssertEqual(model.status, .disconnected)
+    }
+
+    func testSettingsHealthTargetChangesWhenTheAddressChanges() {
+        let server = makeHealthServer()
+        var edited = server
+        edited.baseURL = "http://127.0.0.1:4100"
+
+        XCTAssertNotEqual(
+            SettingsServerHealthTarget(server),
+            SettingsServerHealthTarget(edited)
+        )
+    }
+
+    func testSettingsHealthTargetDoesNotChangeForARename() {
+        let server = makeHealthServer()
+        var renamed = server
+        renamed.name = "Production"
+
+        XCTAssertEqual(
+            SettingsServerHealthTarget(server),
+            SettingsServerHealthTarget(renamed)
+        )
+    }
+
     func testTemplateRecordDecodesBodyAndCanvas() throws {
         let json = """
         {
@@ -263,20 +336,31 @@ final class SettingsModelsTests: XCTestCase {
     }
 
     @MainActor
-    func testSettingsListsTheEightCampusCategoriesInOrder() {
+    func testSettingsListsTheSixCampusCategoriesInOrder() {
+        // Appearance and Storage are gone: skins live in the shell's own
+        // quick switcher and web localStorage cleanup has no native form.
         XCTAssertEqual(
             SettingsShellView.Section.allCases.map(\.title),
             [
-                "Appearance",
                 "Servers",
                 "Templates",
                 "Providers",
                 "Extensions",
-                "Storage",
                 "Statistics",
                 "About",
             ]
         )
+    }
+
+    @MainActor
+    func testSettingsOnlyWrapsPagesWithoutTheirOwnScroller() {
+        XCTAssertTrue(SettingsShellView.Section.statistics.managesOwnScrolling)
+        XCTAssertTrue(SettingsShellView.Section.about.managesOwnScrolling)
+
+        XCTAssertFalse(SettingsShellView.Section.servers.managesOwnScrolling)
+        XCTAssertFalse(SettingsShellView.Section.templates.managesOwnScrolling)
+        XCTAssertFalse(SettingsShellView.Section.providers.managesOwnScrolling)
+        XCTAssertFalse(SettingsShellView.Section.extensions.managesOwnScrolling)
     }
 
     @MainActor
@@ -286,19 +370,63 @@ final class SettingsModelsTests: XCTestCase {
         XCTAssertEqual(SettingsLayoutMetrics.contentWidth, 882)
         XCTAssertEqual(SettingsLayoutMetrics.sectionTopInset, 32)
         XCTAssertEqual(SettingsLayoutMetrics.categoryRowHeight, 46)
-        XCTAssertEqual(SettingsLayoutMetrics.categorySurfaceHeight, 40)
+        XCTAssertEqual(SettingsLayoutMetrics.categorySurfaceHeight, 39.5)
+        XCTAssertEqual(SettingsLayoutMetrics.categoryFontSize, 13)
+        XCTAssertEqual(SettingsLayoutMetrics.selectedCategoryFontSize, 13)
+        XCTAssertEqual(SettingsLayoutMetrics.categoryContentOffset, CGSize(width: 1, height: -1))
+        XCTAssertEqual(SettingsLayoutMetrics.serverNameFontSize, 13)
         XCTAssertEqual(SettingsLayoutMetrics.secondaryActionSurfaceHeight, 34)
-        XCTAssertEqual(SettingsLayoutMetrics.appearanceCardWidth, 294)
-        XCTAssertEqual(SettingsLayoutMetrics.appearanceCardHeight, 121)
         XCTAssertEqual(SettingsLayoutMetrics.statisticsWidth, 872)
         XCTAssertEqual(SettingsLayoutMetrics.statisticsCardHeight, 102)
     }
 
+    @MainActor
+    func testSettingsNavigationGrowsForAccessibilityText() {
+        XCTAssertEqual(SettingsAdaptiveMetrics.sidebarWidth(dynamicTypeSize: .medium), 224)
+        XCTAssertEqual(
+            SettingsAdaptiveMetrics.categoryRowHeight(dynamicTypeSize: .medium),
+            46
+        )
+        XCTAssertEqual(
+            SettingsAdaptiveMetrics.categorySurfaceHeight(dynamicTypeSize: .medium),
+            39.5
+        )
+        XCTAssertEqual(
+            SettingsAdaptiveMetrics.actionSurfaceHeight(dynamicTypeSize: .medium),
+            34
+        )
+        XCTAssertEqual(
+            SettingsAdaptiveMetrics.headerHeight(dynamicTypeSize: .medium),
+            64
+        )
+
+        XCTAssertEqual(
+            SettingsAdaptiveMetrics.sidebarWidth(dynamicTypeSize: .accessibility5),
+            320
+        )
+        XCTAssertGreaterThan(
+            SettingsAdaptiveMetrics.categoryRowHeight(dynamicTypeSize: .accessibility5),
+            46
+        )
+        XCTAssertGreaterThan(
+            SettingsAdaptiveMetrics.categorySurfaceHeight(dynamicTypeSize: .accessibility5),
+            39.5
+        )
+        XCTAssertGreaterThan(
+            SettingsAdaptiveMetrics.actionSurfaceHeight(dynamicTypeSize: .accessibility5),
+            34
+        )
+        XCTAssertGreaterThan(
+            SettingsAdaptiveMetrics.headerHeight(dynamicTypeSize: .accessibility5),
+            64
+        )
+    }
+
     func testStatisticsChartUsesMeasuredWidthsForBothPeriods() {
         let sevenDays = StatisticsChartLayout.measured(for: 7)
-        XCTAssertEqual(sevenDays.barWidth, 28)
-        XCTAssertEqual(sevenDays.spacing, 92)
-        XCTAssertEqual(sevenDays.width(for: 7), 748)
+        XCTAssertEqual(sevenDays.barWidth, 30)
+        XCTAssertEqual(sevenDays.spacing, 90.5)
+        XCTAssertEqual(sevenDays.width(for: 7), 753)
 
         let thirtyDays = StatisticsChartLayout.measured(for: 30)
         XCTAssertEqual(thirtyDays.barWidth, 14)
@@ -307,27 +435,38 @@ final class SettingsModelsTests: XCTestCase {
         XCTAssertLessThanOrEqual(thirtyDays.width(for: 30), 852)
     }
 
-    func testStorageUsesMeasuredCampusLayout() {
-        XCTAssertEqual(StorageLayoutMetrics.headerBottomInset, 47)
-        XCTAssertEqual(StorageLayoutMetrics.rowTopInset, 50)
-        XCTAssertEqual(StorageLayoutMetrics.clearButtonWidth, 112)
-        XCTAssertEqual(StorageLayoutMetrics.clearButtonTrailingInset, 26)
-        XCTAssertEqual(StorageLayoutMetrics.deleteButtonTopInset, 105)
+    func testProviderListKeepsPerProviderCollectionTimes() throws {
+        let data = Data(
+            #"{"items":[{"provider":"opencode","ok":true,"collected_at":"2026-11-26T14:00:00Z"},{"provider":"zcode","ok":false,"collected_at":null}]}"#.utf8
+        )
+        let response = try JSONDecoder().decode(ProviderListResponse.self, from: data)
+
+        XCTAssertEqual(response.items.count, 2)
+        XCTAssertEqual(response.items[0].collectedAt, "2026-11-26T14:00:00Z")
+        XCTAssertNil(response.items[1].collectedAt)
+    }
+
+    func testProviderCollectionTimeUsesTheDesignRelativeLabels() throws {
+        let now = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-11-26T14:03:20Z"))
+
+        XCTAssertEqual(
+            ProvidersPage.collectedLabel(timestamp: "2026-11-26T14:01:00.000Z", now: now),
+            "2 min ago"
+        )
+        XCTAssertEqual(ProvidersPage.collectedLabel(timestamp: nil, now: now), "—")
     }
 
     @MainActor
-    func testSettingsUsesCampusCategorySymbols() {
+    func testSettingsUsesExportedCategoryIcons() {
         XCTAssertEqual(
-            SettingsShellView.Section.allCases.map(\.systemImage),
+            SettingsShellView.Section.allCases.map(\.assetName),
             [
-                "paintpalette",
-                "server.rack",
-                "archivebox",
-                "cpu",
-                "square.stack.3d.up",
-                "archivebox",
-                "waveform.path.ecg",
-                "questionmark.bubble",
+                "SettingsServersIcon",
+                "SettingsTemplatesIcon",
+                "SettingsProvidersIcon",
+                "SettingsExtensionsIcon",
+                "SettingsStatisticsIcon",
+                "SettingsAboutIcon",
             ]
         )
     }

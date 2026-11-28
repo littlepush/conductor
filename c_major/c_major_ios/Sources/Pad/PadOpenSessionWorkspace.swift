@@ -328,22 +328,11 @@ private struct PadOpenSessionRow: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 10) {
-                Image(systemName: "archivebox")
-                    .font(.system(size: 14))
-                    .foregroundStyle(palette.color(.secondaryText))
-                    .frame(width: 16)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(row.session.title.isEmpty ? "(untitled)" : row.session.title)
-                        .campusTextStyle(.body)
-                        .foregroundStyle(palette.color(.primaryText))
-                        .lineLimit(1)
-                    Text(metadata)
-                        .campusTextStyle(.caption)
-                        .foregroundStyle(palette.color(.secondaryText))
-                        .lineLimit(1)
-                }
-                Spacer(minLength: 8)
+            CampusDataRow(
+                title: row.session.title.isEmpty ? "(untitled)" : row.session.title,
+                detail: metadata,
+                systemImage: "archivebox"
+            ) {
                 Text(historyDate)
                     .campusTextStyle(.caption)
                     .foregroundStyle(palette.color(.secondaryText))

@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 
 /// The Servers section (settings/03–05 of the 2026-11 boards): the saved
@@ -117,19 +118,20 @@ struct ServersPage: View {
                 subPage = .edit(server.id)
             } label: {
                 HStack(spacing: 14) {
-                    Image(systemName: "server.rack")
-                        .font(.system(size: 15))
+                    DesignIcon("DesignSymbolServerRack", size: 15)
                         .foregroundStyle(palette.color(.textSecondary))
                         .frame(width: 22)
                     VStack(alignment: .leading, spacing: 3) {
                         Text(server.displayName)
                             .font(.system(size: 15, weight: .bold))
                             .foregroundStyle(palette.color(.textPrimary))
+                            .fixedSize(horizontal: false, vertical: true)
                         Text(server.baseURL)
                             .font(.system(size: 13, design: .monospaced))
                             .foregroundStyle(palette.color(.textSecondary))
+                            .fixedSize(horizontal: false, vertical: true)
                     }
-                    Spacer()
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .frame(minHeight: 44)
                 .contentShape(Rectangle())
@@ -139,6 +141,7 @@ struct ServersPage: View {
             Text(server.authKind.label)
                 .font(.system(size: 13))
                 .foregroundStyle(palette.color(.textSecondary))
+                .fixedSize(horizontal: true, vertical: false)
             CampusButton(
                 title: isActive ? "Active" : "Use server",
                 systemImage: nil,
@@ -289,15 +292,15 @@ struct ServerConnectionForm: View {
             HStack(spacing: 10) {
                 switch state {
                 case .passed:
-                    Image(systemName: "checkmark")
-                        .font(.system(size: 13, weight: .semibold))
+                    DesignIcon("DesignSymbolCheckmark", size: 13)
                         .foregroundStyle(palette.color(.ok))
                 case .running:
                     ProgressView()
                         .controlSize(.small)
                 case .pending:
-                    Image(systemName: "circle")
-                        .font(.system(size: 12))
+                    Circle()
+                        .strokeBorder(palette.color(.textDim), lineWidth: 1)
+                        .frame(width: 12, height: 12)
                         .foregroundStyle(palette.color(.textDim))
                 }
                 Text(title)
@@ -319,7 +322,7 @@ struct ServerConnectionForm: View {
     private var footer: some View {
         HStack {
             if existing != nil {
-                GlassPillButton(title: "Remove from device", systemImage: "trash", role: .destructive) {
+                GlassPillButton(title: "Remove from device", systemImage: nil, role: .destructive) {
                     onRemove?()
                 }
                 // The confirmation page owns the actual deletion; this
@@ -372,7 +375,7 @@ struct RemoveServerPage: View {
                 }
                 GlassPillButton(
                     title: "Remove server",
-                    systemImage: "trash",
+                    systemImage: nil,
                     role: .destructive,
                     isLoading: isRemoving
                 ) {
@@ -399,16 +402,184 @@ struct RemoveServerPage: View {
 /// The Providers section (settings/16): the collected provider metadata
 /// table and the forced re-collect button. The list shows name, health, the
 /// last collection time and the option counts.
-struct ProvidersPage: View {
-    @ObservedObject var manager: ConnectionManager
+struct ProvidersLoadResult: Sendable {
+    let metadata: ProvidersMetadataResponse
+    let providerList: ProviderListResponse?
+}
 
-    @State private var providers: [ProviderMetadata] = []
-    @State private var generatedAt: String?
-    @State private var collecting: [String] = []
-    @State private var isLoading = false
-    @State private var failureText: String?
+typealias ProvidersLoader = @Sendable (
+    _ server: ServerConnection,
+    _ credential: PodiumCredential,
+    _ refresh: Bool
+) async throws -> ProvidersLoadResult
+
+@MainActor
+final class ProvidersModel: ObservableObject {
+    @Published private(set) var providers: [ProviderMetadata] = []
+    @Published private(set) var collectedAtByProvider: [String: String?] = [:]
+    @Published private(set) var collecting: [String] = []
+    @Published private(set) var isLoading = false
+    @Published private(set) var failureText: String?
+
+    private let manager: ConnectionManager
+    private let loader: ProvidersLoader
+    private let channelFactory: ((ServerConnection, PodiumCredential) -> SessionChannel)?
+    private var boundServerID: UUID?
+    private var channel: SessionChannel?
+    private var consumeTask: Task<Void, Never>?
+    private var serverChangeSubscription: AnyCancellable?
+    private var reloadAfterSubscription = false
+    private var loadGeneration = 0
+
+    init(
+        manager: ConnectionManager,
+        session: URLSession = .shared,
+        loader: ProvidersLoader? = nil,
+        channelFactory: ((ServerConnection, PodiumCredential) -> SessionChannel)? = nil
+    ) {
+        self.manager = manager
+        self.loader = loader ?? { server, credential, refresh in
+            let base = URL(string: server.baseURL) ?? URL(string: "http://invalid.local")!
+            let client = PodiumClient(
+                baseURL: base,
+                auth: credential,
+                timeout: 15,
+                session: session
+            )
+            var query: [String: String] = [:]
+            if refresh {
+                query["refresh"] = "true"
+            }
+            let metadata: ProvidersMetadataResponse = try await client.get(
+                "/api/providers/metadata", query: query
+            )
+            let providerList: ProviderListResponse? = try? await client.get("/api/providers")
+            return ProvidersLoadResult(metadata: metadata, providerList: providerList)
+        }
+        self.channelFactory = channelFactory
+        serverChangeSubscription = manager.objectWillChange.sink { [weak self] _ in
+            DispatchQueue.main.async { [weak self] in
+                self?.rebindIfNeeded()
+            }
+        }
+        rebindIfNeeded()
+    }
+
+    deinit {
+        consumeTask?.cancel()
+        channel?.stop()
+        serverChangeSubscription?.cancel()
+    }
+
+    private func rebindIfNeeded() {
+        let server = manager.activeServer
+        guard boundServerID != server?.id else { return }
+        consumeTask?.cancel()
+        consumeTask = nil
+        channel?.stop()
+        channel = nil
+        loadGeneration += 1
+        reloadAfterSubscription = false
+        boundServerID = server?.id
+        providers = []
+        collectedAtByProvider = [:]
+        collecting = []
+        isLoading = false
+        failureText = nil
+
+        guard let server else { return }
+        let credential = manager.credential(for: server)
+        let newChannel = channelFactory.map { $0(server, credential) }
+            ?? SessionChannel(server: server, credential: credential, target: .server)
+        channel = newChannel
+        consumeTask = Task { [weak self] in
+            let stream = newChannel.events()
+            for await event in stream {
+                await self?.handle(event)
+            }
+        }
+        Task { await reload() }
+    }
+
+    private func handle(_ event: SessionChannelEvent) async {
+        switch event {
+        case .subscribed:
+            guard reloadAfterSubscription else { return }
+            reloadAfterSubscription = false
+            // A notification may have arrived while the connection was
+            // unavailable, so reconnecting always reads the current data.
+            await reload()
+        case .frame(let frame):
+            if case .metadataUpdated = frame {
+                // The notification contains no capability data. Both endpoints
+                // are reread so the table and per-provider time advance together.
+                await reload()
+            }
+        case .disconnected:
+            reloadAfterSubscription = true
+        case .serverError:
+            break
+        }
+    }
+
+    func reload() async {
+        await load(refresh: false)
+    }
+
+    func refresh() async {
+        await load(refresh: true)
+    }
+
+    /// `refresh=true` starts the server's background collection and returns
+    /// the current data immediately. Later `metadata_updated` notifications
+    /// call this method again with `refresh=false` as each provider finishes.
+    private func load(refresh: Bool) async {
+        guard let server = manager.activeServer else { return }
+        let serverID = server.id
+        loadGeneration += 1
+        let generation = loadGeneration
+        isLoading = true
+        failureText = nil
+        defer {
+            if generation == loadGeneration {
+                isLoading = false
+            }
+        }
+        let credential = manager.credential(for: server)
+        do {
+            let result = try await loader(server, credential, refresh)
+            guard boundServerID == serverID, generation == loadGeneration else { return }
+            providers = result.metadata.providers
+            collectedAtByProvider = Dictionary(
+                uniqueKeysWithValues: (result.providerList?.items ?? []).map {
+                    ($0.provider, $0.collectedAt)
+                }
+            )
+            collecting = result.metadata.collecting ?? []
+        } catch {
+            guard boundServerID == serverID, generation == loadGeneration else { return }
+            failureText = error.requestMessage
+        }
+    }
+}
+
+struct ProvidersPage: View {
+    private static let fractionalTimestampFormatter: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter
+    }()
+    private static let timestampFormatter = ISO8601DateFormatter()
+
+    @ObservedObject var manager: ConnectionManager
+    @StateObject private var model: ProvidersModel
 
     @Environment(\.skinPalette) private var palette
+
+    init(manager: ConnectionManager) {
+        self.manager = manager
+        _model = StateObject(wrappedValue: ProvidersModel(manager: manager))
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -421,28 +592,28 @@ struct ProvidersPage: View {
                 }
                 Spacer()
                 CampusButton(
-                    title: "Refresh",
+                    title: model.collecting.isEmpty ? "Refresh" : "Collecting…",
                     systemImage: nil,
                     style: .primary
                 ) {
-                    Task { await load(refresh: true) }
+                    Task { await model.refresh() }
                 }
                 .frame(width: 130)
-                .disabled(isLoading || manager.activeServer == nil)
+                .disabled(model.isLoading || !model.collecting.isEmpty || manager.activeServer == nil)
             }
-            if let failureText {
+            if let failureText = model.failureText {
                 GlassErrorBanner(title: failureText)
             }
-            if providers.isEmpty && isLoading {
+            if model.providers.isEmpty && model.isLoading {
                 ProgressView().frame(maxWidth: .infinity, minHeight: 80)
-            } else if providers.isEmpty {
+            } else if model.providers.isEmpty {
                 Text("No provider metadata collected yet. Refresh to collect.")
                     .font(.system(size: 13))
                     .foregroundStyle(palette.color(.textSecondary))
             } else {
                 table
-                if !collecting.isEmpty {
-                    Text("Re-collecting in the background: \(collecting.joined(separator: ", "))")
+                if !model.collecting.isEmpty {
+                    Text("Re-collecting in the background: \(model.collecting.joined(separator: ", "))")
                         .font(.system(size: 13))
                         .foregroundStyle(palette.color(.textSecondary))
                 }
@@ -450,9 +621,6 @@ struct ProvidersPage: View {
             Spacer()
         }
         .padding(.top, 8)
-        .task {
-            await load(refresh: false)
-        }
     }
 
     private var table: some View {
@@ -464,7 +632,7 @@ struct ProvidersPage: View {
                     Text("Collected").head
                     Text("Models / Agents / Skills").head
                 }
-                ForEach(providers) { provider in
+                ForEach(model.providers) { provider in
                     GridRow {
                         Text(provider.provider)
                             .font(.system(size: 14, design: .monospaced))
@@ -487,41 +655,38 @@ struct ProvidersPage: View {
     }
 
     private func providerMetadataTimestamp(_ provider: ProviderMetadata) -> String {
-        generatedAt ?? "—"
+        Self.collectedLabel(
+            timestamp: model.collectedAtByProvider[provider.provider] ?? nil,
+            now: Date()
+        )
+    }
+
+    static func collectedLabel(timestamp: String?, now: Date) -> String {
+        guard
+            let timestamp,
+            let date = fractionalTimestampFormatter.date(from: timestamp)
+                ?? timestampFormatter.date(from: timestamp)
+        else {
+            return "—"
+        }
+        let seconds = max(0, now.timeIntervalSince(date))
+        if seconds < 3_600 {
+            return "\(max(1, Int(seconds / 60))) min ago"
+        }
+        if seconds < 86_400 {
+            return "\(max(1, Int(seconds / 3_600))) hr ago"
+        }
+        return "\(max(1, Int(seconds / 86_400))) day ago"
     }
 
     private func optionCounts(_ provider: ProviderMetadata) -> String {
+        guard provider.ok else { return "—" }
         let models = provider.models?.count ?? 0
         let agents = provider.agents?.count ?? 0
         let skills = provider.skills?.count ?? 0
         return "\(models) / \(agents) / \(skills)"
     }
 
-    /// `refresh=true` triggers the server's background re-collect and still
-    /// returns the current assembled data; fresh data arrives via frames.
-    private func load(refresh: Bool) async {
-        guard let server = manager.activeServer else { return }
-        isLoading = true
-        failureText = nil
-        defer { isLoading = false }
-        let base = URL(string: server.baseURL) ?? URL(string: "http://invalid.local")!
-        let credential = manager.credential(for: server)
-        let client = PodiumClient(baseURL: base, auth: credential, timeout: 15)
-        do {
-            var query: [String: String] = [:]
-            if refresh {
-                query["refresh"] = "true"
-            }
-            let response: ProvidersMetadataResponse = try await client.get(
-                "/api/providers/metadata", query: query
-            )
-            providers = response.providers
-            generatedAt = response.generatedAt
-            collecting = response.collecting ?? []
-        } catch {
-            failureText = error.requestMessage
-        }
-    }
 }
 
 extension Text {

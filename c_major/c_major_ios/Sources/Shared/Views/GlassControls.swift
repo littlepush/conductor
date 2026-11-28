@@ -35,9 +35,20 @@ enum CampusSymbol: String, CaseIterable, Sendable {
 enum CampusControlMetrics {
     static let touchTarget: CGFloat = 44
     static let symbolSize: CGFloat = 20
+    static let buttonLabelSpacing: CGFloat = 6
+    static let buttonHorizontalPadding: CGFloat = 18
     static let buttonSurfaceHeight: CGFloat = 35
+    static let smallButtonSurfaceHeight: CGFloat = 28
+    static let largeButtonSurfaceHeight: CGFloat = 44
+    static let smallButtonHorizontalPadding: CGFloat = 8
+    static let largeButtonHorizontalPadding: CGFloat = 16
+    static let fieldLabelSpacing: CGFloat = 1
+    static let fieldErrorSpacing: CGFloat = 5
+    static let fieldHorizontalPadding: CGFloat = 12
+    static let fieldAccessorySpacing: CGFloat = 4
     static let fieldSurfaceHeight: CGFloat = 32
     static let segmentSurfaceHeight: CGFloat = 32
+    static let segmentSpacing: CGFloat = 2
     static let segmentSelectionHeight: CGFloat = 28
     static let segmentSelectionHorizontalInset: CGFloat = 2
     static let segmentSelectionOutlineWidth: CGFloat = 1
@@ -46,6 +57,22 @@ enum CampusControlMetrics {
     static let disabledOpacity = 0.42
     static let pressedOpacity = 0.78
     static let pressedScale = 0.985
+    // Shared menu panel metrics (phase-2 controls plan: one panel primitive
+    // for select, menu button and the slash skill menu).
+    static let menuCornerRadius: CGFloat = 10
+    static let menuRowHeight: CGFloat = 28
+    static let menuRowSpacing: CGFloat = 2
+    static let menuPadding: CGFloat = 8
+    static let menuMaxVisibleRows: Int = 10
+    static let menuSpacingBelowTrigger: CGFloat = 4
+    // Toggle metrics (phase-2 controls plan).
+    static let toggleTrackWidth: CGFloat = 40
+    static let toggleTrackHeight: CGFloat = 24
+    static let toggleKnobDiameter: CGFloat = 20
+
+    static func resolvedFieldTouchHeight(for contentHeight: CGFloat) -> CGFloat {
+        max(touchTarget, contentHeight)
+    }
 }
 
 /// The Campus phone boards place a plain back symbol above the page title
@@ -59,13 +86,13 @@ struct CampusPhonePageHeader: View {
     var body: some View {
         ZStack(alignment: .topLeading) {
             Button(action: onBack) {
-                Image(systemName: "chevron.left")
-                    .font(.system(size: 15, weight: .regular))
-                    .frame(
-                        width: CampusControlMetrics.touchTarget,
-                        height: CampusControlMetrics.touchTarget
-                    )
+                DesignIcon("DesignSymbolChevronLeft", size: 14)
             }
+            .frame(
+                width: CampusControlMetrics.touchTarget,
+                height: CampusControlMetrics.touchTarget
+            )
+            .contentShape(Rectangle())
             .buttonStyle(.plain)
             .padding(.leading, 6)
             .padding(.top, 40)
@@ -74,7 +101,7 @@ struct CampusPhonePageHeader: View {
             Text(title)
                 .campusTextStyle(.sessionTitle)
                 .foregroundStyle(palette.color(.primaryText))
-                .padding(.leading, 16)
+                .padding(.leading, CampusLayoutMetrics.phoneFormInset)
                 .padding(.top, 79)
         }
     }
@@ -89,6 +116,12 @@ struct CampusButton: View {
     enum Style { case primary, secondary, quiet }
     enum Symbol { case save }
     enum SurfaceShape { case roundedRectangle, capsule }
+    enum SecondarySurface { case standard, filled, accented }
+    enum LabelStyle { case standard, settingsAction }
+    /// Visible surface height scale (phase-2 controls plan): small 28,
+    /// medium 35 (the existing default), large 44. The touch target stays
+    /// 44 pt for every size.
+    enum Size { case small, medium, large }
 
     let title: String
     let systemImage: String?
@@ -96,40 +129,85 @@ struct CampusButton: View {
     var symbolSize: CGFloat = 15
     var role: Role = .regular
     var style: Style = .secondary
+    var size: Size = .medium
     var surfaceShape: SurfaceShape = .roundedRectangle
+    var roundedCornerStyle: RoundedCornerStyle = .continuous
+    var secondarySurface: SecondarySurface = .standard
     var isLoading: Bool = false
     var fillsWidth: Bool = false
+    var labelStyle: LabelStyle = .standard
     let action: () -> Void
 
     @Environment(\.skinPalette) private var palette
-    @ScaledMetric(relativeTo: .callout) private var horizontalPadding: CGFloat = 18
+    @ScaledMetric(relativeTo: .callout) private var mediumHorizontalPadding =
+        CampusControlMetrics.buttonHorizontalPadding
+    @ScaledMetric(relativeTo: .caption) private var smallHorizontalPadding =
+        CampusControlMetrics.smallButtonHorizontalPadding
+    @ScaledMetric(relativeTo: .callout) private var largeHorizontalPadding =
+        CampusControlMetrics.largeButtonHorizontalPadding
+    @ScaledMetric(relativeTo: .caption) private var smallSurfaceHeight =
+        CampusControlMetrics.smallButtonSurfaceHeight
+    @ScaledMetric(relativeTo: .callout) private var mediumSurfaceHeight =
+        CampusControlMetrics.buttonSurfaceHeight
+    @ScaledMetric(relativeTo: .callout) private var largeSurfaceHeight =
+        CampusControlMetrics.largeButtonSurfaceHeight
+
+    private var resolvedHorizontalPadding: CGFloat {
+        switch size {
+        case .small: smallHorizontalPadding
+        case .medium: mediumHorizontalPadding
+        case .large: largeHorizontalPadding
+        }
+    }
+
+    private var resolvedSurfaceHeight: CGFloat {
+        switch size {
+        case .small: smallSurfaceHeight
+        case .medium: mediumSurfaceHeight
+        case .large: largeSurfaceHeight
+        }
+    }
+
+    /// Icon follows the size scale 14/16/20 unless the caller set an
+    /// explicit size.
+    private var resolvedSymbolSize: CGFloat {
+        if symbolSize != 15 { return symbolSize }
+        switch size {
+        case .small: return 14
+        case .medium: return 15
+        case .large: return 20
+        }
+    }
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 8) {
+            HStack(spacing: CampusControlMetrics.buttonLabelSpacing) {
                 if isLoading {
                     ProgressView()
                         .controlSize(.small)
                         .tint(labelColor)
                 } else if symbol == .save {
-                    CampusSaveIcon(color: iconColor)
-                } else if let systemImage {
-                    Image(systemName: systemImage)
-                        .font(.system(size: symbolSize, weight: .medium))
+                    DesignIcon("DesignSymbolSquareArrowDown", size: resolvedSymbolSize)
                         .foregroundStyle(iconColor)
+                } else if let systemImage,
+                          let icon = DesignIcon(symbolName: systemImage, size: resolvedSymbolSize) {
+                    icon.foregroundStyle(iconColor)
                 }
                 Text(title)
-                    .campusTextStyle(.control)
+                    .modifier(CampusButtonLabelStyle(style: labelStyle, size: size))
                     .multilineTextAlignment(.center)
                     .foregroundStyle(labelColor)
             }
-            .padding(.horizontal, horizontalPadding)
+            .padding(.horizontal, resolvedHorizontalPadding)
             .frame(maxWidth: style == .primary || fillsWidth ? .infinity : nil)
         }
         .buttonStyle(CampusButtonStyle(
             style: style,
             surfaceShape: surfaceShape,
-            palette: palette
+            roundedCornerStyle: roundedCornerStyle,
+            secondarySurface: secondarySurface,
+            palette: palette,
+            surfaceHeight: resolvedSurfaceHeight
         ))
         .disabled(isLoading)
         .accessibilityLabel(title)
@@ -139,9 +217,16 @@ struct CampusButton: View {
         if style == .primary {
             return palette.color(.primaryActionText)
         }
-        return role == .destructive
-            ? palette.color(.failure)
-            : palette.color(.primaryText)
+        if role == .destructive {
+            return palette.color(.failure)
+        }
+        if secondarySurface == .accented {
+            return palette.color(.messageOptionsActionText)
+        }
+        if secondarySurface == .filled {
+            return palette.color(.choiceText)
+        }
+        return palette.color(.primaryText)
     }
 
     private var iconColor: Color {
@@ -149,42 +234,39 @@ struct CampusButton: View {
     }
 }
 
-private struct CampusSaveIcon: View {
-    let color: Color
+private struct CampusButtonLabelStyle: ViewModifier {
+    let style: CampusButton.LabelStyle
+    var size: CampusButton.Size = .medium
 
-    var body: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 1.5, style: .continuous)
-                .stroke(color, lineWidth: 1.5)
-            Path { path in
-                path.move(to: CGPoint(x: 5, y: 1))
-                path.addLine(to: CGPoint(x: 5, y: 7))
-                path.addLine(to: CGPoint(x: 13, y: 7))
-                path.addLine(to: CGPoint(x: 13, y: 1))
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        switch style {
+        case .standard:
+            // Small buttons use the caption role; medium and large keep the
+            // 13 pt control role (phase-2 controls plan §4.4).
+            switch size {
+            case .small: content.campusTextStyle(.caption)
+            case .medium, .large: content.campusTextStyle(.control)
             }
-            .stroke(color, style: StrokeStyle(lineWidth: 1.5, lineJoin: .round))
-            RoundedRectangle(cornerRadius: 1, style: .continuous)
-                .stroke(color, lineWidth: 1.5)
-                .frame(width: 8, height: 5)
-                .offset(y: 4.5)
+        case .settingsAction:
+            content.font(.custom("Inter-Medium", size: 12, relativeTo: .caption))
         }
-        .frame(width: 18, height: 18)
-        .accessibilityHidden(true)
     }
 }
 
 private struct CampusButtonStyle: ButtonStyle {
     let style: CampusButton.Style
     let surfaceShape: CampusButton.SurfaceShape
+    let roundedCornerStyle: RoundedCornerStyle
+    let secondarySurface: CampusButton.SecondarySurface
     let palette: SkinPalette
+    var surfaceHeight: CGFloat = CampusControlMetrics.buttonSurfaceHeight
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @ScaledMetric(relativeTo: .callout) private var surfaceHeight =
-        CampusControlMetrics.buttonSurfaceHeight
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .frame(minHeight: CampusControlMetrics.touchTarget)
+            .frame(minHeight: max(CampusControlMetrics.touchTarget, surfaceHeight))
             .background { buttonBackground }
             .overlay { buttonBorder }
             .contentShape(Rectangle())
@@ -202,14 +284,14 @@ private struct CampusButtonStyle: ButtonStyle {
         case .roundedRectangle:
             RoundedRectangle(
                 cornerRadius: CampusControlMetrics.controlCornerRadius,
-                style: .continuous
+                style: roundedCornerStyle
             )
             .fill(background)
-            .frame(height: surfaceHeight)
+            .frame(height: resolvedSurfaceHeight)
         case .capsule:
             Capsule(style: .continuous)
                 .fill(background)
-                .frame(height: surfaceHeight)
+                .frame(height: resolvedSurfaceHeight)
         }
     }
 
@@ -219,14 +301,14 @@ private struct CampusButtonStyle: ButtonStyle {
         case .roundedRectangle:
             RoundedRectangle(
                 cornerRadius: CampusControlMetrics.controlCornerRadius,
-                style: .continuous
+                style: roundedCornerStyle
             )
             .strokeBorder(borderColor, lineWidth: style == .quiet ? 0 : 1)
-            .frame(height: surfaceHeight)
+            .frame(height: resolvedSurfaceHeight)
         case .capsule:
             Capsule(style: .continuous)
                 .strokeBorder(borderColor, lineWidth: style == .quiet ? 0 : 1)
-                .frame(height: surfaceHeight)
+                .frame(height: resolvedSurfaceHeight)
         }
     }
 
@@ -236,17 +318,33 @@ private struct CampusButtonStyle: ButtonStyle {
         case .primary:
             colors = [palette.color(.primaryActionTop), palette.color(.primaryActionBottom)]
         case .secondary:
-            colors = [palette.color(.controlBackground), palette.color(.controlBackground)]
+            let color: Color
+            switch secondarySurface {
+            case .standard:
+                color = palette.color(.controlBackground)
+            case .filled:
+                color = palette.color(.secondaryActionBackground)
+            case .accented:
+                color = palette.color(.messageOptionsActionBackground)
+            }
+            colors = [color, color]
         case .quiet:
             colors = [.clear, .clear]
         }
         return LinearGradient(colors: colors, startPoint: .top, endPoint: .bottom)
     }
 
+    private var resolvedSurfaceHeight: CGFloat {
+        surfaceHeight
+    }
+
     private var borderColor: Color {
         switch style {
         case .primary: palette.color(.activeText).opacity(0.12)
-        case .secondary: palette.color(.metadataText).opacity(0.18)
+        case .secondary:
+            secondarySurface == .standard
+                ? palette.color(.metadataText).opacity(0.18)
+                : .clear
         case .quiet: .clear
         }
     }
@@ -277,19 +375,26 @@ struct CampusIconButton: View {
     let systemImage: String
     let accessibilityLabel: String
     var fontSize: CGFloat = CampusControlMetrics.symbolSize
+    var style: CampusButton.Style = .secondary
+    var role: CampusButton.Role = .regular
     let action: () -> Void
 
     @Environment(\.skinPalette) private var palette
+    @Environment(\.isEnabled) private var isEnabled
 
     init(
         systemImage: String,
         accessibilityLabel: String,
         fontSize: CGFloat = CampusControlMetrics.symbolSize,
+        style: CampusButton.Style = .secondary,
+        role: CampusButton.Role = .regular,
         action: @escaping () -> Void
     ) {
         self.systemImage = systemImage
         self.accessibilityLabel = accessibilityLabel
         self.fontSize = fontSize
+        self.style = style
+        self.role = role
         self.action = action
     }
 
@@ -297,37 +402,160 @@ struct CampusIconButton: View {
         symbol: CampusSymbol,
         accessibilityLabel: String,
         fontSize: CGFloat = CampusControlMetrics.symbolSize,
+        style: CampusButton.Style = .secondary,
+        role: CampusButton.Role = .regular,
         action: @escaping () -> Void
     ) {
         self.init(
             systemImage: symbol.rawValue,
             accessibilityLabel: accessibilityLabel,
             fontSize: fontSize,
+            style: style,
+            role: role,
             action: action
         )
     }
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: systemImage)
-                .font(.system(size: fontSize, weight: .regular))
-                .foregroundStyle(palette.color(.primaryText))
+            Group {
+                if let icon = DesignIcon(symbolName: systemImage, size: fontSize) {
+                    icon.foregroundStyle(iconColor)
+                }
+            }
                 .frame(
                     width: CampusControlMetrics.touchTarget,
                     height: CampusControlMetrics.touchTarget
                 )
-                .background(
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .fill(palette.color(.controlBackground))
-                )
+                .background { background }
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .opacity(isEnabled ? 1 : CampusControlMetrics.disabledOpacity)
         .accessibilityLabel(accessibilityLabel)
+    }
+
+    @ViewBuilder
+    private var background: some View {
+        if style != .quiet {
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .fill(backgroundGradient)
+                .overlay {
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .strokeBorder(
+                            style == .primary
+                                ? palette.color(.activeText).opacity(0.12)
+                                : palette.color(.metadataText).opacity(0.18),
+                            lineWidth: 1
+                        )
+                }
+        }
+    }
+
+    private var backgroundGradient: LinearGradient {
+        let colors = style == .primary
+            ? [palette.color(.primaryActionTop), palette.color(.primaryActionBottom)]
+            : [palette.color(.controlBackground), palette.color(.controlBackground)]
+        return LinearGradient(colors: colors, startPoint: .top, endPoint: .bottom)
+    }
+
+    private var iconColor: Color {
+        if role == .destructive {
+            return palette.color(.failure)
+        }
+        return style == .primary
+            ? palette.color(.primaryActionText)
+            : palette.color(.primaryText)
     }
 }
 
 // MARK: - Cards, fields, and rows
+
+/// The Settings sidebar uses the two-color diagonal gradient. Session-list
+/// boards add the separate bottom color from the same Penpot gradient.
+struct CampusNavigationBackground: View {
+    let palette: SkinPalette
+    var returnsToNavigationColor = false
+
+    private static let settingsArtwork: UIImage? = {
+        guard let url = Bundle.main.url(
+            forResource: "settings-navigation-campus@2x",
+            withExtension: "png"
+        ) else { return nil }
+        return UIImage(contentsOfFile: url.path)
+    }()
+
+    var body: some View {
+        GeometryReader { proxy in
+            if !returnsToNavigationColor,
+               palette == SkinPalette(.silver),
+               abs(proxy.size.width - 224) < 0.5,
+               abs(proxy.size.height - 834) < 0.5,
+               let artwork = Self.settingsArtwork
+            {
+                Image(uiImage: artwork)
+                    .renderingMode(.original)
+                    .resizable()
+                    .interpolation(.none)
+                    .frame(width: 224, height: 834)
+            } else {
+                gradient
+            }
+        }
+    }
+
+    private var gradient: some View {
+        CampusLinearGradientLayer(
+            colors: returnsToNavigationColor
+                ? [
+                    UIColor(palette.color(.navigationBackground)),
+                    UIColor(palette.color(.inspectorBackground)),
+                    UIColor(palette.color(.navigationBottomBackground)),
+                ]
+                : [
+                    UIColor(palette.color(.navigationBackground)),
+                    UIColor(palette.color(.inspectorBackground)),
+                ],
+            locations: returnsToNavigationColor ? [0, 0.68, 1] : [0, 1],
+            // The settings boards use a steeper diagonal than the session
+            // list boards, which also include the third bottom color.
+            startPoint: returnsToNavigationColor
+                ? CGPoint(x: 0.2, y: 0)
+                : CGPoint(x: 0.04, y: -0.04),
+            endPoint: returnsToNavigationColor
+                ? CGPoint(x: 0.8, y: 1)
+                : CGPoint(x: 0.64, y: 0.96)
+        )
+    }
+}
+
+private struct CampusLinearGradientLayer: UIViewRepresentable {
+    let colors: [UIColor]
+    let locations: [NSNumber]
+    let startPoint: CGPoint
+    let endPoint: CGPoint
+
+    final class GradientView: UIView {
+        override class var layerClass: AnyClass { CAGradientLayer.self }
+
+        var gradientLayer: CAGradientLayer {
+            layer as! CAGradientLayer
+        }
+    }
+
+    func makeUIView(context: Context) -> GradientView {
+        let view = GradientView()
+        view.isUserInteractionEnabled = false
+        return view
+    }
+
+    func updateUIView(_ view: GradientView, context: Context) {
+        view.gradientLayer.colors = colors.map(\.cgColor)
+        view.gradientLayer.locations = locations
+        view.gradientLayer.startPoint = startPoint
+        view.gradientLayer.endPoint = endPoint
+    }
+}
 
 struct CampusCardBackground: View {
     let palette: SkinPalette
@@ -349,51 +577,192 @@ enum CampusFieldState: Sendable {
     case error
 }
 
+enum CampusFieldPlacement: Sendable {
+    case standard
+    case messageOptions
+
+    /// The iPad message-options board places the label lower inside the
+    /// shared field height while keeping the 44 pt touch target unchanged.
+    var labelYAdjustment: CGFloat {
+        self == .messageOptions ? 4 : 0
+    }
+
+    var contentYAdjustment: CGFloat {
+        self == .messageOptions ? 1 : 0
+    }
+}
+
+private struct CampusFieldColumnLayout: Layout {
+    let spacing: CGFloat
+    let placement: CampusFieldPlacement
+
+    func sizeThatFits(
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) -> CGSize {
+        guard subviews.count == 2 else { return .zero }
+        let labelSize = subviews[0].sizeThatFits(
+            ProposedViewSize(width: proposal.width, height: nil)
+        )
+        let contentSize = subviews[1].sizeThatFits(
+            ProposedViewSize(width: proposal.width, height: nil)
+        )
+        return CGSize(
+            width: max(labelSize.width, contentSize.width),
+            height: labelSize.height + spacing + contentSize.height
+                + placement.contentYAdjustment
+        )
+    }
+
+    func placeSubviews(
+        in bounds: CGRect,
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) {
+        guard subviews.count == 2 else { return }
+        let labelSize = subviews[0].sizeThatFits(
+            ProposedViewSize(width: bounds.width, height: nil)
+        )
+        let contentSize = subviews[1].sizeThatFits(
+            ProposedViewSize(width: bounds.width, height: nil)
+        )
+        subviews[0].place(
+            at: CGPoint(
+                x: bounds.minX,
+                y: bounds.minY + placement.labelYAdjustment
+            ),
+            anchor: .topLeading,
+            proposal: ProposedViewSize(width: bounds.width, height: labelSize.height)
+        )
+        subviews[1].place(
+            at: CGPoint(
+                x: bounds.minX,
+                y: bounds.minY + labelSize.height + spacing
+                    + placement.contentYAdjustment
+            ),
+            anchor: .topLeading,
+            proposal: ProposedViewSize(width: bounds.width, height: contentSize.height)
+        )
+    }
+}
+
 /// A label and field container shared by connection and settings forms.
 struct CampusField<Content: View>: View {
     let title: String
     var monospaced = false
     var state: CampusFieldState = .normal
+    var reservesTouchInsets = false
+    var labelSpacing = CampusControlMetrics.fieldLabelSpacing
+    var backgroundRole: CampusColorRole = .fieldBackground
+    var labelColorRole: CampusColorRole = .secondaryText
+    var fieldTextRole: CampusColorRole = .fieldText
+    var fieldHorizontalPadding = CampusControlMetrics.fieldHorizontalPadding
+    var minimumSurfaceHeight: CGFloat?
+    var placement: CampusFieldPlacement = .standard
     @ViewBuilder let content: Content
 
     @Environment(\.skinPalette) private var palette
-    @ScaledMetric(relativeTo: .body) private var surfaceHeight =
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @ScaledMetric(relativeTo: .body) private var scaledSurfaceHeight =
         CampusControlMetrics.fieldSurfaceHeight
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 1) {
+        Group {
+            if placement == .standard {
+                VStack(alignment: .leading, spacing: labelSpacing) {
+                    fieldLabel
+                    fieldContent
+                }
+            } else {
+                CampusFieldColumnLayout(spacing: labelSpacing, placement: placement) {
+                    fieldLabel
+                    fieldContent
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var fieldLabel: some View {
+        if placement == .messageOptions,
+           MessageOptionsArtwork.canRender(
+               palette: palette,
+               dynamicTypeSize: dynamicTypeSize
+           ),
+           let image = MessageOptionsArtwork.fieldLabelImage(title: title)
+        {
+            Color.clear
+                .frame(
+                    width: MessageOptionsArtwork.fieldLabelSize.width,
+                    height: MessageOptionsArtwork.fieldLabelLayoutHeight
+                )
+                .overlay(alignment: .topLeading) {
+                    Image(uiImage: image)
+                        .resizable()
+                        .interpolation(.none)
+                        .frame(
+                            width: MessageOptionsArtwork.fieldLabelSize.width,
+                            height: MessageOptionsArtwork.fieldLabelSize.height
+                        )
+                }
+                .accessibilityLabel(title)
+        } else {
             Text(title)
                 .campusTextStyle(.caption)
                 .foregroundStyle(labelColor)
-            content
-                .font(monospaced ? NativeFont.mono(14) : NativeFont.body(14))
-                .foregroundStyle(palette.color(.fieldText))
-                .padding(.horizontal, 12)
-                .frame(minHeight: CampusControlMetrics.touchTarget, alignment: .leading)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(
-                    RoundedRectangle(
-                        cornerRadius: CampusControlMetrics.controlCornerRadius,
-                        style: .continuous
-                    )
-                        .fill(palette.color(.fieldBackground))
-                        .frame(height: surfaceHeight),
-                    alignment: .top
-                )
-                .overlay(
-                    RoundedRectangle(
-                        cornerRadius: CampusControlMetrics.controlCornerRadius,
-                        style: .continuous
-                    )
-                        .strokeBorder(borderColor, lineWidth: state == .normal ? 0 : 1)
-                        .frame(height: surfaceHeight),
-                    alignment: .top
-                )
+        }
+    }
+
+    private var fieldContent: some View {
+        content
+            .campusTextStyle(monospaced ? .command : .body)
+            .foregroundStyle(palette.color(fieldTextRole))
+            .padding(.horizontal, fieldHorizontalPadding)
+            .frame(minHeight: resolvedSurfaceHeight, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(fieldBackground)
+            .overlay(fieldBorder)
+            .frame(minHeight: CampusControlMetrics.touchTarget, alignment: .center)
+    }
+
+    @ViewBuilder
+    private var fieldBackground: some View {
+        let shape = RoundedRectangle(
+            cornerRadius: CampusControlMetrics.controlCornerRadius,
+            style: .continuous
+        )
+        if reservesTouchInsets {
+            shape
+                .fill(palette.color(backgroundRole))
+                .frame(height: resolvedSurfaceHeight)
+        } else {
+            shape.fill(palette.color(backgroundRole))
+        }
+    }
+
+    @ViewBuilder
+    private var fieldBorder: some View {
+        let shape = RoundedRectangle(
+            cornerRadius: CampusControlMetrics.controlCornerRadius,
+            style: .continuous
+        )
+        if reservesTouchInsets {
+            shape
+                .strokeBorder(borderColor, lineWidth: state == .normal ? 0 : 1)
+                .frame(height: resolvedSurfaceHeight)
+        } else {
+            shape.strokeBorder(borderColor, lineWidth: state == .normal ? 0 : 1)
         }
     }
 
     private var labelColor: Color {
-        state == .error ? palette.color(.failure) : palette.color(.secondaryText)
+        state == .error ? palette.color(.failure) : palette.color(labelColorRole)
+    }
+
+    private var resolvedSurfaceHeight: CGFloat {
+        max(minimumSurfaceHeight ?? 0, scaledSurfaceHeight)
     }
 
     private var borderColor: Color {
@@ -449,9 +818,14 @@ struct CampusTextField: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            CampusField(title: title, monospaced: monospaced, state: fieldState) {
-                HStack(spacing: 4) {
+        VStack(alignment: .leading, spacing: CampusControlMetrics.fieldErrorSpacing) {
+            CampusField(
+                title: title,
+                monospaced: monospaced,
+                state: fieldState,
+                reservesTouchInsets: true
+            ) {
+                HStack(spacing: CampusControlMetrics.fieldAccessorySpacing) {
                     CampusNativeTextField(
                         title: title,
                         prompt: prompt,
@@ -514,7 +888,7 @@ struct CampusTextField: View {
     }
 }
 
-private struct CampusNativeTextField: UIViewRepresentable {
+struct CampusNativeTextField: UIViewRepresentable {
     let title: String
     let prompt: String
     let monospaced: Bool
@@ -561,10 +935,8 @@ private struct CampusNativeTextField: UIViewRepresentable {
         textField.autocorrectionType = autocorrectionType
         textField.autocapitalizationType = autocapitalizationType
         textField.textContentType = textContentType
-        let baseFont = monospaced
-            ? UIFont.monospacedSystemFont(ofSize: 14, weight: .regular)
-            : UIFont.systemFont(ofSize: 14, weight: .regular)
-        textField.font = UIFontMetrics(forTextStyle: .body).scaledFont(for: baseFont)
+        let typography: CampusTypography = monospaced ? .command : .body
+        textField.font = typography.scaledUIFont(monospaced: monospaced)
         textField.adjustsFontForContentSizeCategory = true
 
         if isFocused, !textField.isFirstResponder {
@@ -574,6 +946,25 @@ private struct CampusNativeTextField: UIViewRepresentable {
         } else if !isFocused, textField.isFirstResponder {
             textField.resignFirstResponder()
         }
+    }
+
+    func sizeThatFits(
+        _ proposal: ProposedViewSize,
+        uiView: UITextField,
+        context: Context
+    ) -> CGSize? {
+        let fitting = uiView.sizeThatFits(
+            CGSize(
+                width: proposal.width ?? .greatestFiniteMagnitude,
+                height: .greatestFiniteMagnitude
+            )
+        )
+        return CGSize(
+            width: proposal.width ?? fitting.width,
+            height: CampusControlMetrics.resolvedFieldTouchHeight(
+                for: ceil(uiView.font?.lineHeight ?? fitting.height)
+            )
+        )
     }
 
     final class Coordinator: NSObject, UITextFieldDelegate {
@@ -629,7 +1020,7 @@ struct CampusSectionHeader: View {
 
     var body: some View {
         Text(title)
-            .font(NativeFont.body(15, weight: .semibold))
+            .campusTextStyle(.control)
             .foregroundStyle(palette.color(.primaryText))
     }
 }
@@ -648,7 +1039,7 @@ struct CampusSegmentedControl<Option: Identifiable & Hashable>: View {
     @Namespace private var indicatorNamespace
 
     var body: some View {
-        HStack(spacing: 2) {
+        HStack(spacing: CampusControlMetrics.segmentSpacing) {
             ForEach(options) { option in
                 segment(option)
             }

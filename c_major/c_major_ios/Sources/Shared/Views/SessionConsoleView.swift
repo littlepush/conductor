@@ -370,13 +370,18 @@ struct ConsoleBodyView: View {
             onOpenFile: handleFileAction,
             onOpenWebLink: { url in services.webPages.open(url: url) },
             artifactsByTurn: model.artifactsByTurn,
+            transitionsByTurn: model.transitionsByTurn,
             artifactsLoadKey: { entry in model.artifactsLoadKey(for: entry) },
             onLoadArtifacts: { turnID, loadKey in
                 await model.loadArtifactsIfStale(turnID: turnID, loadKey: loadKey)
             },
+            onLoadTransitions: { turnID, loadKey in
+                await model.loadTransitionsIfStale(turnID: turnID, loadKey: loadKey)
+            },
             onOpenArtifact: routeArtifactPreview,
             onOpenArtifacts: routeArtifactsList,
             onOpenTurnDetails: routeTurnDetails,
+            followRequestID: model.timelineFollowRequestID,
             savedReadingPosition: savedReadingPosition,
             onReadingPositionChanged: onReadingPositionChanged
         )
@@ -393,7 +398,10 @@ struct ConsoleBodyView: View {
                     },
                     onCollapse: collapseDeck,
                     onRun: { item in Task { await model.runQueuedNow(item) } },
-                    onEdit: { item in Task { await model.withdrawQueued(item, refill: true) } },
+                    onEdit: { item in
+                        collapseDeck()
+                        Task { await model.withdrawQueued(item, refill: true) }
+                    },
                     onRemove: { item in Task { await model.withdrawQueued(item, refill: false) } }
                 )
                 .padding(.horizontal, 12)
@@ -416,7 +424,7 @@ struct ConsoleBodyView: View {
     }
 
     private func humanRequestAnswerView(
-        for waiting: (turn: Turn, request: WaitingRequest)
+        for waiting: SessionConsoleModel.WaitingContext
     ) -> some View {
         let key = humanRequestDraftKey(for: waiting)
         return HumanRequestSheet(
@@ -456,17 +464,18 @@ struct ConsoleBodyView: View {
     }
 
     private func humanRequestDraftKey(
-        for waiting: (turn: Turn, request: WaitingRequest)
+        for waiting: SessionConsoleModel.WaitingContext
     ) -> HumanRequestDraftKey {
         HumanRequestDraftKey(
             turnID: waiting.turn.turnID,
+            jobID: waiting.jobID,
             waitKind: waiting.turn.waitKind,
             request: waiting.request
         )
     }
 
     private func preparedHumanAnswerDraft(
-        for waiting: (turn: Turn, request: WaitingRequest)
+        for waiting: SessionConsoleModel.WaitingContext
     ) -> HumanRequestDraft {
         let questions = HumanRequestAnswer.questions(of: waiting.request)
         return HumanRequestDraft.prepared(
@@ -477,7 +486,7 @@ struct ConsoleBodyView: View {
     }
 
     private func humanAnswerDraftBinding(
-        for waiting: (turn: Turn, request: WaitingRequest)
+        for waiting: SessionConsoleModel.WaitingContext
     ) -> Binding<HumanRequestDraft> {
         let questions = HumanRequestAnswer.questions(of: waiting.request)
         let key = humanRequestDraftKey(for: waiting)
@@ -709,51 +718,37 @@ struct ConsoleBodyView: View {
     private var compactPadSessionHeader: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 0) {
-                Button {
-                    dismiss()
-                } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: "chevron.left")
-                        Text("Sessions")
-                    }
-                    .campusTextStyle(.body)
-                    .frame(minHeight: CampusControlMetrics.touchTarget)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(palette.color(.textPrimary))
+                CampusButton(
+                    title: "Sessions",
+                    systemImage: "chevron.left",
+                    style: .quiet,
+                    action: dismiss.callAsFunction
+                )
 
                 Spacer(minLength: 8)
 
-                Button {
+                CampusIconButton(
+                    symbol: .files,
+                    accessibilityLabel: "Files changed in this session",
+                    style: .quiet
+                ) {
                     showingFiles = true
-                } label: {
-                    Image(systemName: "folder")
-                        .frame(
-                            width: CampusControlMetrics.touchTarget,
-                            height: CampusControlMetrics.touchTarget
-                        )
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Files changed in this session")
 
                 if let compactPadSettingsAction {
-                    Button(action: compactPadSettingsAction) {
-                        Image(systemName: "gearshape")
-                            .frame(
-                                width: CampusControlMetrics.touchTarget,
-                                height: CampusControlMetrics.touchTarget
-                            )
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Open Settings")
+                    CampusIconButton(
+                        symbol: .settings,
+                        accessibilityLabel: "Open Settings",
+                        style: .quiet,
+                        action: compactPadSettingsAction
+                    )
                 }
             }
 
             Text(model.title ?? "Session")
                 .campusTextStyle(.sessionTitle)
                 .foregroundStyle(palette.color(.textPrimary))
-                .lineLimit(1)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .padding(.horizontal, CampusSessionLayoutMetrics.compactPadHeaderHorizontalInset)
         .padding(.top, CampusSessionLayoutMetrics.compactPadWindowTopInset)
@@ -762,56 +757,39 @@ struct ConsoleBodyView: View {
     private var phoneSessionHeader: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 0) {
-                Button {
-                    dismiss()
-                } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: "chevron.left")
-                        Text("Sessions")
-                    }
-                    .campusTextStyle(.body)
-                    .frame(minHeight: 44)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(palette.color(.textPrimary))
+                CampusButton(
+                    title: "Sessions",
+                    systemImage: "chevron.left",
+                    style: .quiet,
+                    action: dismiss.callAsFunction
+                )
 
                 Spacer(minLength: 8)
 
-                Button {
+                CampusIconButton(
+                    symbol: .files,
+                    accessibilityLabel: "Files changed in this session",
+                    style: .quiet
+                ) {
                     showingFiles = true
-                } label: {
-                    Image(systemName: "folder")
-                        .frame(width: 44, height: 44)
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Files changed in this session")
 
-                Button {
+                CampusIconButton(
+                    symbol: .terminal,
+                    accessibilityLabel: "Open the server terminal",
+                    style: .quiet
+                ) {
                     showingTerminal = true
-                } label: {
-                    Image(systemName: "terminal")
-                        .frame(width: 44, height: 44)
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Open the server terminal")
 
                 if let turnID = currentTurnID {
-                    Button {
+                    CampusButton(
+                        title: "Turn details",
+                        systemImage: "chevron.right",
+                        style: .quiet
+                    ) {
                         routeTurnDetails(turnID: turnID)
-                    } label: {
-                        HStack(spacing: 3) {
-                            Text("Turn details")
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 9, weight: .semibold))
-                        }
-                        .campusTextStyle(.body)
-                        .frame(minHeight: 44)
-                        .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(palette.color(.activeText))
-                    .accessibilityLabel("Open turn details")
                 }
             }
 
@@ -820,12 +798,12 @@ struct ConsoleBodyView: View {
                     Text(location)
                         .campusTextStyle(.caption)
                         .foregroundStyle(palette.color(.textSecondary))
-                        .lineLimit(1)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 Text(model.title ?? "Session")
                     .campusTextStyle(.sessionTitle)
                     .foregroundStyle(palette.color(.textPrimary))
-                    .lineLimit(1)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .padding(.horizontal, CampusSessionLayoutMetrics.phoneTimelineInset)
@@ -902,7 +880,7 @@ struct ConsoleBodyView: View {
                 Text(error)
                     .font(.caption)
                     .foregroundStyle(palette.color(.err))
-                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: 280, alignment: .trailing)
             }
         }
@@ -956,10 +934,9 @@ struct ConsoleBodyView: View {
             Label(error, systemImage: "exclamationmark.triangle")
                 .font(.footnote)
                 .foregroundStyle(palette.color(.err))
-            Button("Retry") {
+            CampusButton(title: "Retry", systemImage: "arrow.clockwise") {
                 model.retryLoad()
             }
-            .buttonStyle(.bordered)
         }
         .padding(10)
         .background(palette.color(.errSoft), in: RoundedRectangle(cornerRadius: 10))

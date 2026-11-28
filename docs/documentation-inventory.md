@@ -77,6 +77,7 @@ Current repository documentation must be written in formal English. Historical c
 
 | Path | Purpose |
 | --- | --- |
+| `designs/mobile/icon-assets.md` | Maps every iOS design icon asset to its Penpot layer; the icon consistency check reads it. |
 | `docs/documentation-inventory.md` | Records the disposition of all baseline documents and the rule for later additions. |
 
 Every later repository-owned Markdown document must be added to this section. The repository language test verifies this list, checks that retained and removed baseline documents match the current tree, and rejects unexplained non-English project text before a documentation change is accepted.

@@ -8,11 +8,11 @@ import Foundation
 enum PadShellMetrics {
     /// Each column owns its header. There is no workspace-wide top bar.
     static let columnHeaderHeight: CGFloat = 48
-    static let leftBarExpanded: CGFloat = 200
+    static let sessionSidebarHeaderHeight: CGFloat = 48
+    static let leftBarExpanded = CampusLayoutMetrics.padLeftColumnWidth
     static let leftBarCollapsed: CGFloat = 52
-    static let rightBarExpanded: CGFloat = 238
+    static let rightBarExpanded = CampusLayoutMetrics.padRightColumnWidth
     static let rightBarCollapsed: CGFloat = 48
-    static let contentMaxWidth: CGFloat = 800
     /// Bar collapse/expand duration in seconds (design: 180 ms).
     static let barAnimationDuration: TimeInterval = 0.18
     /// The file drawer's width (web S2.6); capped by the shell width.
@@ -25,12 +25,11 @@ enum PadShellMetrics {
     static let settingsNavWidth: CGFloat = 224
 
     /// The center column's content width. It is always computed against
-    /// BOTH bars expanded, so collapsing a bar only adds whitespace and the
-    /// reading position never moves (design §3.3 / web: collapsing side
-    /// panels never resizes the content column).
+    /// The message area fills the whole middle region between the two side
+    /// columns; collapsing a bar widens it naturally (three-column layout
+    /// in one controller, no floating fixed-width card).
     static func centerColumnWidth(totalWidth: CGFloat) -> CGFloat {
-        let expandedMain = totalWidth - leftBarExpanded - rightBarExpanded
-        return min(contentMaxWidth, max(0, expandedMain))
+        max(0, totalWidth - leftBarExpanded - rightBarExpanded)
     }
 
     struct ReadingFrame: Equatable {
@@ -49,16 +48,14 @@ enum PadShellMetrics {
     ) -> ReadingFrame {
         let leftWidth = leftCollapsed ? leftBarCollapsed : leftBarExpanded
         let rightWidth = rightCollapsed ? rightBarCollapsed : rightBarExpanded
-        let availableWidth = max(0, totalWidth - leftWidth - rightWidth)
-        let width = min(centerColumnWidth(totalWidth: totalWidth), availableWidth)
-        let inset = max(0, (availableWidth - width) / 2)
-        return ReadingFrame(minX: leftWidth + inset, width: width)
+        let width = max(0, totalWidth - leftWidth - rightWidth)
+        return ReadingFrame(minX: leftWidth, width: width)
     }
 
     /// Minimum main-area width that still keeps the three columns readable.
     /// Below it (Split View slide-over, a tiny Stage Manager window) the
     /// shell hands over to the iPhone page navigation (design §3.3).
-    static let threeColumnMinimumTotalWidth: CGFloat = 740
+    static let threeColumnMinimumTotalWidth = CampusLayoutMetrics.padThreeColumnMinimumWidth
 
     /// The layout policy for narrow windows: under the minimum width the
     /// three-column shell is replaced by the iPhone navigation structure.

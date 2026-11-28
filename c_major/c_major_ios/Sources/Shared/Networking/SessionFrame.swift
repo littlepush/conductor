@@ -26,6 +26,10 @@ enum SessionFrame: Equatable, Sendable {
     /// updated or deleted. The frame carries no snapshot — the Appearance
     /// page refetches the list.
     case customSkinsChanged(action: String, skinID: String)
+    /// Server-scope notification (api.md §7): one provider metadata
+    /// collection finished. The frame carries status only, so consumers
+    /// refetch the metadata envelope and provider list.
+    case metadataUpdated(provider: String, ok: Bool, collectedAt: String)
     case unrecognized
 
     /// Decodes one text message. Nil means the text carried no `frame`
@@ -108,6 +112,12 @@ enum SessionFrame: Equatable, Sendable {
             return .customSkinsChanged(
                 action: object["action"] as? String ?? "",
                 skinID: object["id"] as? String ?? ""
+            )
+        case "metadata_updated":
+            return .metadataUpdated(
+                provider: object["provider"] as? String ?? "",
+                ok: object["ok"] as? Bool ?? false,
+                collectedAt: object["collected_at"] as? String ?? ""
             )
         default:
             return .unrecognized

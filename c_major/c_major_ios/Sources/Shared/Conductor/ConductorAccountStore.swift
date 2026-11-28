@@ -74,6 +74,25 @@ final class ConductorAccountStore: ObservableObject {
         self.session = session
         let base = directory ?? Self.defaultDirectory()
         self.fileURL = base.appendingPathComponent("conductor-account.json")
+        if directory == nil, SettingsVisualFixture.usesConductorSignInData {
+            self.account = nil
+            return
+        }
+        if directory == nil, SettingsVisualFixture.usesConductorAccountData {
+            self.account = ConductorAccount(
+                userID: "campus-user",
+                email: "ada@example.com",
+                serverBaseURL: "https://conductor.example",
+                tokenExpiresAt: Date(timeIntervalSince1970: 1_797_998_400)
+            )
+            if SettingsVisualFixture.usesConductorAccountNightData
+                || SettingsVisualFixture.usesConductorServicesNightData
+                || SettingsVisualFixture.usesConductorServicesExpiredNightData {
+                self.services = Self.visualServices
+            }
+            self.sessionExpired = SettingsVisualFixture.usesConductorServicesExpiredNightData
+            return
+        }
         self.account = Self.load(from: fileURL)
     }
 
@@ -298,6 +317,14 @@ final class ConductorAccountStore: ObservableObject {
     /// keeps the previously fetched rows (N3.2); other failures set
     /// `loadError` and keep them as well.
     func loadServices() async {
+        if SettingsVisualFixture.usesConductorAccountData {
+            services = SettingsVisualFixture.usesConductorServicesEmptyNightData
+                || SettingsVisualFixture.usesPhoneHeaderAccountData
+                ? [] : Self.visualServices
+            loadError = nil
+            sessionExpired = SettingsVisualFixture.usesConductorServicesExpiredNightData
+            return
+        }
         guard let account else { return }
         guard let token else {
             // Without a stored token nothing can work: treat it as expired.
@@ -321,6 +348,27 @@ final class ConductorAccountStore: ObservableObject {
             loadError = error.requestMessage
         }
     }
+
+    private static let visualServices = [
+        ConductorService(
+            id: "studio",
+            deviceID: "campus-studio",
+            name: "Studio",
+            online: true,
+            lastSeenAt: "2026-11-22T06:02:00Z",
+            webURL: "https://conductor.example/services/studio",
+            appBaseURL: "https://conductor.example/p/studio"
+        ),
+        ConductorService(
+            id: "build-box",
+            deviceID: "campus-build-box",
+            name: "build-box",
+            online: false,
+            lastSeenAt: "2026-11-20T01:41:00Z",
+            webURL: "https://conductor.example/services/build-box",
+            appBaseURL: "https://conductor.example/p/build-box"
+        ),
+    ]
 
     /// Writes the account file atomically. Failures propagate so `signIn`
     /// can roll the Keychain write back.

@@ -2,6 +2,56 @@ import XCTest
 @testable import c_major_ios
 
 final class TimelineReadingPositionTests: XCTestCase {
+    func testInitialScrollTargetStartsNewSessionsAtTop() {
+        XCTAssertEqual(TimelineReadingPosition.initialScrollTarget(for: nil), .top)
+        XCTAssertEqual(
+            TimelineReadingPosition.initialScrollTarget(
+                for: nil, followRequested: true
+            ),
+            .bottom
+        )
+        XCTAssertEqual(
+            TimelineReadingPosition.initialScrollTarget(
+                for: TimelineReadingPosition(anchorRowID: "tn_1/m1", atBottom: false)
+            ),
+            .row("tn_1/m1")
+        )
+        XCTAssertEqual(
+            TimelineReadingPosition.initialScrollTarget(
+                for: TimelineReadingPosition(anchorRowID: "tn_1/m1", atBottom: true)
+            ),
+            .bottom
+        )
+    }
+
+    func testInitialTopDoesNotStartFollowingWhileHistoryIsShort() {
+        var state = TimelineFollowState()
+        state.settle(at: .top)
+
+        state.update(distanceToBottom: -120, threshold: 40)
+
+        XCTAssertFalse(state.isNearBottom)
+        XCTAssertTrue(state.preservesInitialPosition)
+
+        state.update(distanceToBottom: 120, threshold: 40)
+
+        XCTAssertFalse(state.isNearBottom)
+        XCTAssertFalse(state.preservesInitialPosition)
+
+        state.update(distanceToBottom: 0, threshold: 40)
+        XCTAssertTrue(state.isNearBottom)
+    }
+
+    func testSendRequestStopsPreservingInitialTop() {
+        var state = TimelineFollowState()
+        state.settle(at: .top)
+
+        state.requestBottomFollow()
+
+        XCTAssertTrue(state.isNearBottom)
+        XCTAssertFalse(state.preservesInitialPosition)
+    }
+
     func testNearestAnchorDoesNotDependOnDictionaryOrder() {
         let frames = [
             "first": CGRect(x: 0, y: 20, width: 100, height: 20),

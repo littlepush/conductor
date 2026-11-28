@@ -37,12 +37,18 @@ struct ConductorSignInView: View {
         self.onSignedIn = onSignedIn
         // Re-sign-in starts from the saved origin. First sign-in reuses the
         // address the user already entered on the connection page.
-        _server = State(initialValue: Self.initialServerBaseURL(
-            savedServerBaseURL: account.account?.serverBaseURL,
-            suggestedServerBaseURL: suggestedServerBaseURL
-        ))
-        _email = State(initialValue: account.account?.email ?? "")
-        _password = State(initialValue: "")
+        if SettingsVisualFixture.usesConductorSignInData {
+            _server = State(initialValue: "https://conductor.example.com")
+            _email = State(initialValue: "ada@example.com")
+            _password = State(initialValue: SettingsVisualFixture.visualSensitiveInput)
+        } else {
+            _server = State(initialValue: Self.initialServerBaseURL(
+                savedServerBaseURL: account.account?.serverBaseURL,
+                suggestedServerBaseURL: suggestedServerBaseURL
+            ))
+            _email = State(initialValue: account.account?.email ?? "")
+            _password = State(initialValue: "")
+        }
     }
 
     /// The register page link, when the typed server address is a usable

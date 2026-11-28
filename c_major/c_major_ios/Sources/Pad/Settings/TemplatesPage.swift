@@ -24,7 +24,8 @@ struct TemplatesPage: View {
                 ) {
                     creatingTemplate = true
                 }
-                .frame(width: 165)
+                .frame(minWidth: 165)
+                .fixedSize(horizontal: true, vertical: true)
                 .disabled(manager.activeServer == nil)
             }
             .padding(.top, 8)
@@ -82,17 +83,19 @@ struct TemplatesPage: View {
             editingTemplate = record
         } label: {
             HStack(alignment: .center, spacing: 14) {
-                Image(systemName: "doc.text")
-                    .font(.system(size: 14))
+                DesignIcon("DesignSymbolDocText", size: 14)
                     .foregroundStyle(palette.color(.textSecondary))
                     .frame(width: 22)
                 Text(record.name)
                     .font(.system(size: 14.5, weight: .semibold, design: .monospaced))
                     .foregroundStyle(palette.color(.textPrimary))
-                Spacer()
+                    .fixedSize(horizontal: false, vertical: true)
+                    .layoutPriority(1)
+                Spacer(minLength: 12)
                 Text("\(record.body.objectValue?["steps"]?.objectValue?.count ?? 0) steps")
                     .font(.system(size: 13))
                     .foregroundStyle(palette.color(.textSecondary))
+                    .fixedSize(horizontal: true, vertical: false)
             }
             .padding(.vertical, 14)
             .contentShape(Rectangle())
@@ -102,6 +105,11 @@ struct TemplatesPage: View {
     }
 
     private func reload() async {
+        if SettingsVisualFixture.isEnabled {
+            templates = [Self.visualFixtureTemplate]
+            failureText = nil
+            return
+        }
         guard let server = manager.activeServer else { return }
         isLoading = true
         failureText = nil
@@ -116,5 +124,78 @@ struct TemplatesPage: View {
         } catch {
             failureText = error.requestMessage
         }
+    }
+
+    private static var visualFixtureTemplate: TemplateRecord {
+        let reviewDestination = SettingsVisualFixture.usesInvalidTemplateDestination
+            ? "deploy"
+            : "archer"
+        let body: JSONValue = .object([
+            "name": .string("dev-pipeline"),
+            "entry": .string("archer"),
+            "on_abnormal_exit": .string("resume"),
+            "max_parallel": .number(3),
+            "inputs": .array([.string("task")]),
+            "final_response": .object(["artifact": .string("review_verdict")]),
+            "steps": .object([
+                "archer": .object([
+                    "type": .string("agent"),
+                    "provider": .string("opencode"),
+                    "agent": .string("archer"),
+                    "config": .string("Prepare the migration plan."),
+                    "routing": .array([.object([
+                        "when": .bool(true),
+                        "to": .string("clara_review"),
+                    ])]),
+                ]),
+                "archer__formatter": .object([
+                    "type": .string("agent"),
+                    "provider": .string("opencode"),
+                    "config": .string("Format the plan result."),
+                ]),
+                "clara_review": .object([
+                    "type": .string("agent"),
+                    "provider": .string("opencode"),
+                    "agent": .string("clara"),
+                    "thought_level": .string("high"),
+                    "workdir": .string("~/projects/conductor"),
+                    "timeout_seconds": .number(600),
+                    "on_human_request": .string("pause"),
+                    "config": .string("Review the migration and rollback plan."),
+                    "extra_inputs": .array([.string("plan")]),
+                    "extra_input_titles": .object(["plan": .string("Read before the review begins")]),
+                    "step_response": .object(["consume": .string("once")]),
+                    "outputs": .array([.object([
+                        "name": .string("review_verdict"),
+                        "description": .string("Declared review result"),
+                    ])]),
+                    "routing": .array([.object([
+                        "when": .array([.object([
+                            "output": .string("review_verdict"),
+                            "op": .string("match"),
+                            "value": .string("revise"),
+                        ])]),
+                        "to": .string(reviewDestination),
+                    ])]),
+                    "conversation": .string("reuse"),
+                    "join": .string("all"),
+                    "mode": .string("serial"),
+                    "format_retries": .number(1),
+                ]),
+                "sub_template": .object([
+                    "type": .string("sub_template"),
+                    "template": .string("migration-check"),
+                    "inputs": .object(["migration_request": .string("task")]),
+                ]),
+            ]),
+        ])
+        return TemplateRecord(
+            name: "dev-pipeline",
+            body: body,
+            createdAt: "2026-11-01T10:00:00Z",
+            updatedAt: "2026-11-01T10:00:00Z",
+            warnings: [],
+            canvas: nil
+        )
     }
 }

@@ -1,5 +1,209 @@
 import Foundation
 
+/// Stable data used by screenshot UI tests. A test fixture only controls
+/// data and network-result presentation; tests still navigate from the
+/// regular app shell through visible product entry points.
+enum SettingsVisualFixture {
+    static let launchArgument = "--settings-visual-fixture"
+    static let messageLaunchArgument = "--message-visual-fixture"
+    static let messageWorkingDirectoryArgument = "--new-session-working-directory"
+    static let sessionsOpenedArgument = "--sessions-opened"
+    static let sessionsEmptyArgument = "--sessions-empty"
+    static let openSessionArgument = "--open-session"
+    static let phoneHeaderConnectionArgument = "--phone-header-connection"
+    static let phoneHeaderSignInArgument = "--phone-header-sign-in"
+    static let phoneHeaderAccountArgument = "--phone-header-account"
+    static let connectionTestPassedArgument = "--connection-test-passed"
+    static let conductorSignInNightArgument = "--conductor-sign-in-night"
+    static let conductorAccountNightArgument = "--conductor-account-night"
+    static let conductorServicesEmptyNightArgument = "--conductor-services-empty-night"
+    static let conductorServicesNightArgument = "--conductor-services-night"
+    static let conductorServicesExpiredNightArgument = "--conductor-services-expired-night"
+    static let runningSessionArgument = "--running-session-campus"
+    static let runningSessionNightArgument = "--running-session-campus-night"
+    static let stopThisTurnArgument = "--stop-this-turn-campus"
+    static let queueDeckArgument = "--queue-deck-campus"
+    static let queueDeckTallArgument = "--queue-deck-tall-campus"
+    static let queueEditArgument = "--queue-edit-in-composer-campus"
+    static let invalidTemplateArgument = "--settings-template-invalid-destination"
+
+    static var isEnabled: Bool {
+        let arguments = ProcessInfo.processInfo.arguments
+        return arguments.contains(launchArgument)
+            || arguments.contains(messageLaunchArgument)
+            || arguments.contains(phoneHeaderConnectionArgument)
+            || arguments.contains(phoneHeaderSignInArgument)
+            || arguments.contains(phoneHeaderAccountArgument)
+            || arguments.contains(connectionTestPassedArgument)
+            || arguments.contains(conductorSignInNightArgument)
+            || arguments.contains(conductorAccountNightArgument)
+            || arguments.contains(conductorServicesEmptyNightArgument)
+            || arguments.contains(conductorServicesNightArgument)
+            || arguments.contains(conductorServicesExpiredNightArgument)
+    }
+
+    static var usesMessageData: Bool {
+        ProcessInfo.processInfo.arguments.contains(messageLaunchArgument)
+    }
+
+    static var usesMessageWorkingDirectoryData: Bool {
+        usesMessageData
+            && ProcessInfo.processInfo.arguments.contains(messageWorkingDirectoryArgument)
+    }
+
+    static var usesSessionsOpenedData: Bool {
+        usesMessageData
+            && ProcessInfo.processInfo.arguments.contains(sessionsOpenedArgument)
+    }
+
+    static var usesSessionsEmptyData: Bool {
+        usesMessageData
+            && ProcessInfo.processInfo.arguments.contains(sessionsEmptyArgument)
+    }
+
+    static var usesOpenSessionData: Bool {
+        usesMessageData
+            && ProcessInfo.processInfo.arguments.contains(openSessionArgument)
+    }
+
+    static var usesPhoneHeaderConnectionData: Bool {
+        ProcessInfo.processInfo.arguments.contains(phoneHeaderConnectionArgument)
+    }
+
+    static var usesPhoneHeaderSignInData: Bool {
+        ProcessInfo.processInfo.arguments.contains(phoneHeaderSignInArgument)
+    }
+
+    static var usesPhoneHeaderAccountData: Bool {
+        ProcessInfo.processInfo.arguments.contains(phoneHeaderAccountArgument)
+    }
+
+    static var usesConnectionTestPassedData: Bool {
+        ProcessInfo.processInfo.arguments.contains(connectionTestPassedArgument)
+    }
+
+    static var usesConductorSignInData: Bool {
+        usesPhoneHeaderSignInData
+            || ProcessInfo.processInfo.arguments.contains(conductorSignInNightArgument)
+    }
+
+    static var usesConductorSignInNightData: Bool {
+        ProcessInfo.processInfo.arguments.contains(conductorSignInNightArgument)
+    }
+
+    static var usesConductorAccountNightData: Bool {
+        ProcessInfo.processInfo.arguments.contains(conductorAccountNightArgument)
+    }
+
+    static var usesConductorServicesEmptyNightData: Bool {
+        ProcessInfo.processInfo.arguments.contains(conductorServicesEmptyNightArgument)
+    }
+
+    static var usesConductorServicesNightData: Bool {
+        ProcessInfo.processInfo.arguments.contains(conductorServicesNightArgument)
+    }
+
+    static var usesConductorServicesExpiredNightData: Bool {
+        ProcessInfo.processInfo.arguments.contains(conductorServicesExpiredNightArgument)
+    }
+
+    static var usesConductorServicesData: Bool {
+        usesConductorServicesEmptyNightData
+            || usesConductorServicesNightData
+            || usesConductorServicesExpiredNightData
+    }
+
+    static var usesConductorAccountData: Bool {
+        usesPhoneHeaderAccountData || usesConductorAccountNightData || usesConductorServicesData
+    }
+
+    static var usesRunningSessionData: Bool {
+        let arguments = ProcessInfo.processInfo.arguments
+        return arguments.contains(runningSessionArgument)
+            || arguments.contains(runningSessionNightArgument)
+            || arguments.contains(stopThisTurnArgument)
+    }
+
+    static var usesStopThisTurnData: Bool {
+        ProcessInfo.processInfo.arguments.contains(stopThisTurnArgument)
+    }
+
+    static var usesQueueDeckData: Bool {
+        let arguments = ProcessInfo.processInfo.arguments
+        return arguments.contains(queueDeckArgument)
+            || arguments.contains(queueDeckTallArgument)
+            || arguments.contains(queueEditArgument)
+    }
+
+    static var usesQueueDeckTallData: Bool {
+        ProcessInfo.processInfo.arguments.contains(queueDeckTallArgument)
+    }
+
+    static var usesQueueEditData: Bool {
+        ProcessInfo.processInfo.arguments.contains(queueEditArgument)
+    }
+
+    static var usesCampusNightData: Bool {
+        usesConductorSignInNightData
+            || usesConductorAccountNightData
+            || usesConductorServicesData
+            || ProcessInfo.processInfo.arguments.contains(runningSessionNightArgument)
+    }
+
+    static var visualSensitiveInput: String {
+        ProcessInfo.processInfo.environment["CMajorVisualSensitiveInput"] ?? ""
+    }
+
+    /// The Message boards use 25 October 2026. Relative session labels in
+    /// screenshot tests are calculated from this instant, never wall time.
+    static let messageReferenceDate = Date(timeIntervalSince1970: 1_792_929_600)
+
+    static var usesInvalidTemplateDestination: Bool {
+        ProcessInfo.processInfo.arguments.contains(invalidTemplateArgument)
+    }
+
+    static var server: ServerConnection {
+        if usesConductorAccountNightData || usesConductorServicesData {
+            return conductorStudioServer
+        }
+        if usesSessionsOpenedData {
+            return settingsServer
+        }
+        return usesMessageData ? messageServer : settingsServer
+    }
+
+    private static let settingsServer = ServerConnection(
+        id: UUID(uuidString: "5E7719D8-54D4-4B86-AB8D-19C026C46944")!,
+        kind: .direct,
+        name: "Studio",
+        baseURL: "https://studio.example",
+        authKind: .basic,
+        username: "Studio operator",
+        createdAt: Date(timeIntervalSince1970: 1_798_329_600)
+    )
+
+    private static let messageServer = ServerConnection(
+        id: UUID(uuidString: "C41FA4C1-C77E-4216-A6E4-B348C36E951B")!,
+        kind: .direct,
+        name: "Local",
+        baseURL: "https://local.example",
+        authKind: .none,
+        username: "",
+        createdAt: Date(timeIntervalSince1970: 1_798_329_600)
+    )
+
+    private static let conductorStudioServer = ServerConnection(
+        id: UUID(uuidString: "ECF79309-8626-4926-8517-E9939AF15042")!,
+        kind: .conductor,
+        name: "Studio",
+        baseURL: "https://conductor.example/p/studio",
+        authKind: .token,
+        username: "",
+        createdAt: Date(timeIntervalSince1970: 1_795_327_320),
+        remoteServiceID: "studio"
+    )
+}
+
 /// Local storage for connection records and the active server choice
 /// (design §4.1). One JSON file in Application Support; credentials are
 /// never written here.
@@ -51,6 +255,18 @@ final class ConnectionStore: ObservableObject {
     init(directory: URL? = nil) {
         let base = directory ?? Self.defaultDirectory()
         self.fileURL = base.appendingPathComponent("connections.json")
+        if directory == nil,
+           SettingsVisualFixture.usesPhoneHeaderConnectionData
+            || SettingsVisualFixture.usesConnectionTestPassedData {
+            self.servers = []
+            self.activeServerID = nil
+            return
+        }
+        if directory == nil, SettingsVisualFixture.isEnabled {
+            self.servers = [SettingsVisualFixture.server]
+            self.activeServerID = SettingsVisualFixture.server.id
+            return
+        }
         let loaded = Self.load(from: fileURL)
         self.servers = loaded.servers
         self.activeServerID = loaded.activeServerID

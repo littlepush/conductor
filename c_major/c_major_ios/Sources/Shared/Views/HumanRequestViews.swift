@@ -119,7 +119,7 @@ struct HumanRequestBanner: View {
                     Text(request.description)
                         .font(.footnote)
                         .foregroundStyle(palette.color(.textSecondary))
-                        .lineLimit(1)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -136,22 +136,15 @@ struct HumanRequestBanner: View {
             Text(request.title.isEmpty ? "Waiting for your answer" : request.title)
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(palette.color(.textPrimary))
-                .lineLimit(1)
+                .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 8)
-            Button(action: onOpenSheet) {
-                Text("Answer")
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(palette.color(.activeText))
-                    .frame(width: HumanRequestBannerLayout.compactPadButtonWidth, height: 34)
-                    .background(
-                        palette.color(.selectedBackground),
-                        in: RoundedRectangle(cornerRadius: 9)
-                    )
-            }
-            .buttonStyle(.plain)
+            CampusButton(
+                title: "Answer",
+                systemImage: nil,
+                style: .secondary,
+                action: onOpenSheet
+            )
             .frame(width: HumanRequestBannerLayout.compactPadButtonWidth)
-            .frame(minHeight: CampusControlMetrics.touchTarget)
-            .contentShape(Rectangle())
             .disabled(busy)
         }
     }
@@ -244,21 +237,63 @@ struct HumanRequestBanner: View {
     }
 }
 
-/// Identifies one waiting request while its answer is still editable. The
-/// request body is part of the identity so older servers without a
-/// `request_id` still start a new draft when the question changes.
+/// Identifies one waiting job while its answer is still editable. Content
+/// updates for that job keep the draft; a new job or phase starts a new one.
 struct HumanRequestDraftKey: Hashable {
     let turnID: String
+    let jobID: String?
     let waitKind: String
-    let requestSignature: String
+    let requestID: String?
+    let phase: String?
+    private let requestIdentity: String
 
-    init(turnID: String, waitKind: String?, request: WaitingRequest) {
+    init(
+        turnID: String,
+        jobID: String? = nil,
+        waitKind: String?,
+        request: WaitingRequest
+    ) {
         self.turnID = turnID
+        self.jobID = jobID
         self.waitKind = waitKind ?? ""
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
-        let encoded = (try? encoder.encode(request)) ?? Data()
-        requestSignature = String(decoding: encoded, as: UTF8.self)
+        requestID = request.usableRequestID
+        phase = request.phase
+        requestIdentity = request.editableIdentityKey
+    }
+
+    static func == (lhs: HumanRequestDraftKey, rhs: HumanRequestDraftKey) -> Bool {
+        guard lhs.turnID == rhs.turnID,
+              lhs.jobID == rhs.jobID,
+              lhs.waitKind == rhs.waitKind,
+              lhs.requestID == rhs.requestID,
+              lhs.phase == rhs.phase else { return false }
+        if lhs.jobID == nil, lhs.requestID == nil {
+            return lhs.requestIdentity == rhs.requestIdentity
+        }
+        return true
+    }
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(turnID)
+        hasher.combine(jobID)
+        hasher.combine(waitKind)
+        hasher.combine(requestID)
+        hasher.combine(phase)
+        if jobID == nil, requestID == nil {
+            hasher.combine(requestIdentity)
+        }
+    }
+
+    /// The first turn frame can expose a wait before its job frame arrives.
+    /// Adding that job id must not discard entries for the same request.
+    func canPromote(to other: HumanRequestDraftKey) -> Bool {
+        jobID == nil
+            && other.jobID != nil
+            && turnID == other.turnID
+            && waitKind == other.waitKind
+            && requestID == other.requestID
+            && phase == other.phase
+            && (requestID != nil || requestIdentity == other.requestIdentity)
     }
 }
 
@@ -276,11 +311,16 @@ struct HumanRequestDraft: Equatable {
         existing: HumanRequestDraft?
     ) -> HumanRequestDraft {
         if let existing,
-           existing.key == key,
+           (existing.key == key || existing.key.canPromote(to: key)),
            existing.selections.count == questions.count,
            existing.texts.count == questions.count,
            questions.indices.contains(existing.currentQuestionIndex) {
-            return existing
+            return HumanRequestDraft(
+                key: key,
+                selections: existing.selections,
+                texts: existing.texts,
+                currentQuestionIndex: existing.currentQuestionIndex
+            )
         }
         let entries = HumanRequestAnswer.initialEntries(for: questions)
         return HumanRequestDraft(
@@ -364,9 +404,12 @@ struct HumanRequestSheet: View {
                 Text("Human request")
                     .font(.subheadline.weight(.semibold))
                 Spacer()
-                Button("Close", action: onClose)
-                    .foregroundStyle(palette.color(.activeText))
-                    .frame(minWidth: 44, minHeight: 32)
+                CampusButton(
+                    title: "Close",
+                    systemImage: "xmark",
+                    style: .quiet,
+                    action: onClose
+                )
             }
             HStack(spacing: 12) {
                 if request.isMultiQuestion {
@@ -415,26 +458,27 @@ struct HumanRequestSheet: View {
     }
 
     private var answerActions: some View {
-        HStack(spacing: 12) {
+        CampusWrappingActionGroup(horizontalSpacing: 12, verticalSpacing: 8) {
             if request.kind == "question" {
-                Button(request.isMultiQuestion ? "Decline batch" : "Decline") {
+                CampusButton(
+                    title: request.isMultiQuestion ? "Decline batch" : "Decline",
+                    systemImage: "xmark",
+                    role: .destructive,
+                    style: .quiet
+                ) {
                     Task { await decline() }
                 }
-                .buttonStyle(.plain)
-                .foregroundStyle(palette.color(.activeText))
-                .frame(minWidth: 44, minHeight: 44)
                 .disabled(isSubmitting)
             }
 
-            Spacer(minLength: 8)
-
             if draft.currentQuestionIndex > 0 {
-                Button("Previous") {
+                CampusButton(
+                    title: "Previous",
+                    systemImage: "chevron.left",
+                    style: .quiet
+                ) {
                     draft.currentQuestionIndex -= 1
                 }
-                .buttonStyle(.plain)
-                .foregroundStyle(palette.color(.activeText))
-                .frame(minWidth: 44, minHeight: 44)
                 .disabled(isSubmitting)
             }
 
@@ -466,23 +510,12 @@ struct HumanRequestSheet: View {
         disabled: Bool,
         action: @escaping () -> Void
     ) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(palette.color(.primaryActionText))
-                .padding(.horizontal, 16)
-                .frame(minHeight: 44)
-                .background(
-                    palette.color(.primaryActionTop),
-                    in: RoundedRectangle(cornerRadius: 7)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 7)
-                        .stroke(palette.color(.borderSubtle), lineWidth: 1)
-                )
-        }
-        .buttonStyle(.plain)
-        .opacity(disabled ? 0.45 : 1)
+        CampusButton(
+            title: title,
+            systemImage: "checkmark",
+            style: .primary,
+            action: action
+        )
         .disabled(disabled)
     }
 
@@ -583,22 +616,23 @@ struct HumanRequestSheet: View {
                 .buttonStyle(.plain)
             }
 
-            Text(question.options.isEmpty ? "Your answer" : "Additional context (optional)")
-                .font(.subheadline.weight(.semibold))
-                .padding(.top, 12)
-            TextField(
-                answerPlaceholder(for: question),
-                text: Binding(get: { draft.texts[index] }, set: { draft.texts[index] = $0 }),
-                axis: .vertical
-            )
-            .textFieldStyle(.plain)
-            .lineLimit(1...6)
-            .padding(12)
-            .frame(minHeight: 66, alignment: .topLeading)
-            .background(
-                palette.color(.fieldBackground),
-                in: RoundedRectangle(cornerRadius: 10)
-            )
+            CampusField(
+                title: question.options.isEmpty
+                    ? "Your answer" : "Additional context (optional)"
+            ) {
+                TextField(
+                    answerPlaceholder(for: question),
+                    text: Binding(
+                        get: { draft.texts[index] },
+                        set: { draft.texts[index] = $0 }
+                    ),
+                    axis: .vertical
+                )
+                .textFieldStyle(.plain)
+                .lineLimit(1...6)
+                .frame(minHeight: 66, alignment: .topLeading)
+            }
+            .padding(.top, 12)
         }
         .padding(.vertical, 2)
     }

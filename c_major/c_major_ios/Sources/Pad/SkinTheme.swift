@@ -68,8 +68,10 @@ enum AppearanceChoice: String, CaseIterable, Sendable, Identifiable {
         .terminal, .phantom, .paper, .ember, .orchid, .glacier, .dusk, .slate,
     ]
 
-    /// First use is Campus Night, stored as `graphite` for compatibility.
-    static let defaultValue: AppearanceChoice = .graphite
+    /// First use is Campus (`silver`), matching the first-connection boards
+    /// so the login screen and the shell after login share one skin and the
+    /// appearance never jumps on the first sign-in.
+    static let defaultValue: AppearanceChoice = .silver
 }
 
 /// Native semantic colors that are not represented by the server's 16 skin
@@ -78,20 +80,33 @@ enum AppearanceChoice: String, CaseIterable, Sendable, Identifiable {
 enum CampusColorRole: CaseIterable, Sendable {
     case contentBackground
     case navigationBackground
+    case navigationBottomBackground
     case inspectorBackground
     case controlBackground
     case secondaryActionBackground
+    case appearanceCardBackground
+    case appearancePreviewAccent
+    case optionsPanelBackground
+    case messageOptionsSecondaryText
+    case messageOptionsDragIndicator
+    case messageOptionsActionBackground
+    case messageOptionsActionText
+    case settingsContentIcon
+    case settingsNavigationChevron
     case codeBackground
     case fieldBackground
     case selectedBackground
     case primaryText
+    case identityText
     case secondaryText
     case metadataText
     case fieldText
+    case choiceText
     case primaryActionTop
     case primaryActionBottom
     case primaryActionText
     case activeText
+    case choiceSelectedText
     case waiting
     case success
     case failure
@@ -112,6 +127,17 @@ struct SkinPalette: Equatable, Sendable {
     /// The color scheme the skin's backgrounds call for.
     var preferredColorScheme: ColorScheme {
         baseIsLight ? .light : .dark
+    }
+
+    /// The finalized Campus artwork keeps its exported colors. Other
+    /// appearances tint the same exported geometry with their own body and
+    /// brand colors.
+    var conductorMarkPreservesArtworkColors: Bool {
+        baseAppearance == .graphite || baseAppearance == .silver
+    }
+
+    var conductorMarkUsesGraphiteArtwork: Bool {
+        baseAppearance == .graphite
     }
 
     /// Values in design-tokens.md order: bg-base, bg-panel, bg-elevated,
@@ -219,18 +245,28 @@ struct SkinPalette: Equatable, Sendable {
     private func derivedColor(for role: CampusColorRole) -> Color {
         switch role {
         case .contentBackground: color(.bgBase)
-        case .navigationBackground: color(.bgPanel)
+        case .navigationBackground, .navigationBottomBackground: color(.bgPanel)
         case .inspectorBackground: color(.bgElevated)
         case .controlBackground: color(.bgElevated)
         case .secondaryActionBackground: color(.bgElevated)
+        case .appearanceCardBackground: color(.bgElevated)
+        case .appearancePreviewAccent: color(.accentSoft)
+        case .optionsPanelBackground: color(.bgPanel)
+        case .messageOptionsSecondaryText: color(.textSecondary)
+        case .messageOptionsDragIndicator: color(.textSecondary)
+        case .messageOptionsActionBackground: color(.accentSoft)
+        case .messageOptionsActionText: color(.accent)
+        case .settingsContentIcon: color(.textSecondary)
+        case .settingsNavigationChevron: color(.textDim)
         case .codeBackground, .fieldBackground: color(.bgInset)
         case .selectedBackground: color(.accentSoft)
-        case .primaryText, .fieldText, .primaryActionText: color(.textPrimary)
+        case .primaryText, .identityText, .fieldText, .choiceText, .primaryActionText:
+            color(.textPrimary)
         case .secondaryText: color(.textSecondary)
         case .metadataText: color(.textDim)
         case .primaryActionTop: color(.accent)
         case .primaryActionBottom: color(.accent)
-        case .activeText: color(.info)
+        case .activeText, .choiceSelectedText: color(.info)
         case .waiting: color(.warn)
         case .success: color(.ok)
         case .failure: color(.err)
@@ -242,20 +278,33 @@ struct SkinPalette: Equatable, Sendable {
         // Running-session boards override the older color-guide value.
         .contentBackground: "#20272B",
         .navigationBackground: "#202225",
+        .navigationBottomBackground: "#202225",
         .inspectorBackground: "#202224",
         .controlBackground: "#26292B",
         .secondaryActionBackground: "#26292B",
+        .appearanceCardBackground: "#202224",
+        .appearancePreviewAccent: "#34383A",
+        .optionsPanelBackground: "#202224",
+        .messageOptionsSecondaryText: "#C0C4C4",
+        .messageOptionsDragIndicator: "#C0C4C4",
+        .messageOptionsActionBackground: "#476866",
+        .messageOptionsActionText: "#E9F1F1",
+        .settingsContentIcon: "#C0C4C4",
+        .settingsNavigationChevron: "#C0C4C4",
         .codeBackground: "#101314",
         .fieldBackground: "#2A363B",
         .selectedBackground: "#34383A",
         .primaryText: "#EBEDEB",
+        .identityText: "#EBEDEB",
         .secondaryText: "#C0C4C4",
         .metadataText: "#9FA6A6",
         .fieldText: "#E9F1F1",
+        .choiceText: "#EBEDEB",
         .primaryActionTop: "#52716F",
         .primaryActionBottom: "#476866",
         .primaryActionText: "#E9F1F1",
         .activeText: "#FF9B75",
+        .choiceSelectedText: "#FF9B75",
         .waiting: "#EFBB79",
         .success: "#A4B9A5",
         .failure: "#F0A5A5",
@@ -265,20 +314,33 @@ struct SkinPalette: Equatable, Sendable {
     private static let campusRoleHex: [CampusColorRole: String] = [
         .contentBackground: "#FFFFFF",
         .navigationBackground: "#F8F9FC",
+        .navigationBottomBackground: "#F7F8FB",
         .inspectorBackground: "#F4F6FA",
         .controlBackground: "#F8F9F9",
         .secondaryActionBackground: "#F1F6F5",
+        .appearanceCardBackground: "#F6F8F8",
+        .appearancePreviewAccent: "#D9EEE9",
+        .optionsPanelBackground: "#F2F6F6",
+        .messageOptionsSecondaryText: "#617077",
+        .messageOptionsDragIndicator: "#68777C",
+        .messageOptionsActionBackground: "#D9EEE9",
+        .messageOptionsActionText: "#11665E",
+        .settingsContentIcon: "#46565B",
+        .settingsNavigationChevron: "#617077",
         .codeBackground: "#E9EFEE",
         .fieldBackground: "#EDF2F1",
         .selectedBackground: "#DEF0EB",
         .primaryText: "#23242B",
+        .identityText: "#25252C",
         .secondaryText: "#555A62",
         .metadataText: "#585D64",
         .fieldText: "#32444B",
+        .choiceText: "#26343A",
         .primaryActionTop: "#ECF6F5",
         .primaryActionBottom: "#E2F0F1",
         .primaryActionText: "#007D75",
         .activeText: "#007D75",
+        .choiceSelectedText: "#137B73",
         .waiting: "#865A25",
         .success: "#307966",
         .failure: "#AA454B",

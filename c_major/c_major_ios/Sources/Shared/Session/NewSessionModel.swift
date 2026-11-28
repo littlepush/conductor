@@ -148,6 +148,9 @@ final class NewSessionModel: ObservableObject {
             // recreate the draft that was just sent.
             composer.draft = Draft()
             sendError = nil
+            TimelineFollowRequestStore.request(
+                serverID: server.id, sessionID: sessionID
+            )
             return sessionID
         } catch let error as PodiumAPIError where error.isTimeout {
             sendError = "The server did not answer in time and the result is unknown — the session may still have been created. Check the home list before creating it again."
@@ -200,6 +203,18 @@ final class WorkdirBrowserModel: ObservableObject {
     func complete(input: String) async {
         let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
         completionInput = trimmed
+        if SettingsVisualFixture.usesMessageWorkingDirectoryData {
+            let fixedPaths = [
+                "~/projects/conductor",
+                "~/projects/conductor/baton",
+                "~/projects/conductor/podium",
+            ]
+            suggestions = fixedPaths.filter {
+                $0.lowercased().hasPrefix(trimmed.lowercased())
+            }
+            error = nil
+            return
+        }
         guard let parent = Self.completionParent(for: trimmed) else {
             suggestions = []
             error = nil

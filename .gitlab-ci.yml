@@ -1,0 +1,180 @@
+# TODO-translate
+# TODO-translate
+# TODO-translate
+# TODO-translate
+# TODO-translate
+# TODO-translate
+# TODO-translate
+# TODO-translate
+# TODO-translate
+# TODO-translate
+# TODO-translate
+# TODO-translate
+
+stages:
+  - check
+  - tools
+  - package
+  - publish
+
+variables:
+  DOCKER_HOST: tcp://docker:2375
+  DOCKER_DRIVER: overlay2
+  DOCKER_TLS_CERTDIR: ""
+
+workflow:
+  rules:
+    # TODO-translate
+    # TODO-translate
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME !~ /^chore\/release-/
+    # TODO-translate
+    - if: $CI_COMMIT_TAG
+    # TODO-translate
+    - if: $CI_PIPELINE_SOURCE == "trigger"
+
+# ---------------------------------------------------------------------------
+# TODO-translate
+# ---------------------------------------------------------------------------
+
+# TODO-translate
+check-python:
+  stage: check
+  image: registry.impush.cc/pushlab/conductor/builder:1
+  tags:
+    - linux
+    - x86_64
+  script:
+    - uv sync
+    - uv run python ci/run_python_tests.py --base-ref "$CI_MERGE_REQUEST_DIFF_BASE_SHA"
+    - uv run ruff check .
+    - uv run ruff format --check .
+  rules:
+    # TODO-translate
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+
+# TODO-translate
+check-musical:
+  stage: check
+  image: registry.impush.cc/pushlab/conductor/builder:1
+  tags:
+    - linux
+    - x86_64
+  script:
+    - cd musical/frontend
+    - npm ci
+    - npm run lint
+    - npm run test
+    - npm run check
+    - npm run build
+  rules:
+    # TODO-translate
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+
+# TODO-translate
+check-stand:
+  stage: check
+  tags:
+    - macos
+  script:
+    - swift --version
+    - swift build --package-path stand
+    - swift test --package-path stand
+  rules:
+    # TODO-translate
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+
+# ---------------------------------------------------------------------------
+# TODO-translate
+# TODO-translate
+# TODO-translate
+# ---------------------------------------------------------------------------
+
+build-builder-image:
+  stage: tools
+  image: $RUNNER_DOCKER_IMAGE
+  tags:
+    - DiD
+  services:
+    - name: $RUNNER_DIND_IMAGE
+      alias: docker
+      command: ["--tls=false"]
+  script:
+    # TODO-translate
+    # TODO-translate
+    - export DOCKER_CONFIG="$CI_PROJECT_DIR/.docker"
+    - mkdir -p "$DOCKER_CONFIG"
+    - echo "$DOCKER_AUTH_CONFIG" > "$DOCKER_CONFIG/config.json"
+    # TODO-translate
+    - docker pull registry.impush.cc/pushlab/conductor/builder:1 || true
+    # TODO-translate
+    # TODO-translate
+    - docker build
+        --cache-from registry.impush.cc/pushlab/conductor/builder:1
+        -f ci/Dockerfile.linux-builder
+        -t registry.impush.cc/pushlab/conductor/builder:1
+        -t registry.impush.cc/pushlab/conductor/builder:1-$(date +%Y%m%d)
+        ci/
+    - docker push registry.impush.cc/pushlab/conductor/builder:1
+    - docker push registry.impush.cc/pushlab/conductor/builder:1-$(date +%Y%m%d)
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "trigger" && $CI_COMMIT_BRANCH == "main" && $BUILD_BUILDER_IMAGE == "1"
+
+# ---------------------------------------------------------------------------
+# TODO-translate
+# ---------------------------------------------------------------------------
+
+# TODO-translate
+package-macos:
+  stage: package
+  tags:
+    - macos
+  script:
+    - ./ci/preflight-macos.sh
+    - export CONDUCTOR_SIGN_MODE=developer-id
+    - ./installer/make-release.sh --version "${CI_COMMIT_TAG#v}"
+  artifacts:
+    paths:
+      - dist/Conductor-*.dmg
+    expire_in: 7 days
+  rules:
+    - if: $CI_COMMIT_TAG
+
+# TODO-translate
+package-linux:
+  stage: package
+  image: registry.impush.cc/pushlab/conductor/builder:1
+  tags:
+    - linux
+    - x86_64
+  script:
+    - uv run pyinstaller podium.spec
+    - uv run pyinstaller baton.spec
+    - cd musical/frontend && npm ci && npm run build && cd ../..
+    - ./installer/make-release.sh --version "${CI_COMMIT_TAG#v}"
+  artifacts:
+    paths:
+      - dist/conductor-*-linux-*.tar.gz
+    expire_in: 7 days
+  rules:
+    - if: $CI_COMMIT_TAG
+
+# ---------------------------------------------------------------------------
+# TODO-translate
+# ---------------------------------------------------------------------------
+
+publish-release:
+  stage: publish
+  image: registry.impush.cc/pushlab/conductor/builder:1
+  tags:
+    - linux
+    - x86_64
+  # TODO-translate
+  needs:
+    - job: package-macos
+      artifacts: true
+    - job: package-linux
+      artifacts: true
+  script:
+    - ./ci/publish-release.sh
+  rules:
+    - if: $CI_COMMIT_TAG

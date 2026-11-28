@@ -1,6 +1,34 @@
 import Combine
 import Foundation
 
+/// One short-lived request made before a newly created session navigates to
+/// its console. The console model consumes it during initialization so the
+/// first timeline fill follows the message that created the session.
+@MainActor
+enum TimelineFollowRequestStore {
+    private struct Key: Hashable {
+        let serverID: UUID
+        let sessionID: String
+    }
+
+    private static let lifetime: TimeInterval = 10
+    private static var requests: [Key: Date] = [:]
+
+    static func request(serverID: UUID, sessionID: String, at date: Date = Date()) {
+        requests = requests.filter { date.timeIntervalSince($0.value) <= lifetime }
+        requests[Key(serverID: serverID, sessionID: sessionID)] = date
+    }
+
+    static func consume(serverID: UUID, sessionID: String, at date: Date = Date()) -> Bool {
+        let requestedAt = requests.removeValue(
+            forKey: Key(serverID: serverID, sessionID: sessionID)
+        )
+        guard let requestedAt else { return false }
+        let age = date.timeIntervalSince(requestedAt)
+        return age >= 0 && age <= lifetime
+    }
+}
+
 /// Orchestrates one session's message console: owns the WebSocket channel,
 /// loads history after the subscription is confirmed, merges buffered and
 /// live frames by key, refills missed events after a reconnect, and sends
@@ -12,6 +40,40 @@ import Foundation
 /// newer live state. All mutations are keyed upserts, so replays converge.
 @MainActor
 final class SessionConsoleModel: ObservableObject {
+    struct WaitingContext: Equatable {
+        let turn: Turn
+        let jobID: String?
+        let request: WaitingRequest
+
+        /// Stable identity for one editable answer. Repeated frames for the
+        /// same job keep the draft, while a new job, request, or declared
+        /// phase cannot reuse an earlier answer.
+        var identityKey: String {
+            let requestIdentity = jobID == nil
+                ? request.editableIdentityKey
+                : request.usableRequestID ?? ""
+            return [
+                turn.turnID,
+                jobID ?? "",
+                turn.waitKind ?? "",
+                requestIdentity,
+                request.phase ?? "",
+            ].joined(separator: "\u{0000}")
+        }
+
+        /// A turn-level wait is replaced by the matching job-level record
+        /// when that job arrives. This is the same editable request, so the
+        /// text already entered for it must remain.
+        func representsSameWait(as other: WaitingContext) -> Bool {
+            if identityKey == other.identityKey { return true }
+            return jobID == nil
+                && other.jobID != nil
+                && turn.turnID == other.turn.turnID
+                && (turn.waitKind ?? "declared") == (other.turn.waitKind ?? "declared")
+                && request.representsSameEditableRequest(as: other.request)
+        }
+    }
+
     /// Connection phase shown in the console header.
     enum Phase: Equatable {
         case connecting
@@ -36,6 +98,7 @@ final class SessionConsoleModel: ObservableObject {
     enum QueueRunStatus: Equatable {
         case idle
         case starting(label: String)
+        case preempting(label: String)
         case started
         case failed(label: String, queueID: String)
     }
@@ -70,6 +133,11 @@ final class SessionConsoleModel: ObservableObject {
     /// The loaded artifacts per turn; the timeline renders the producing
     /// job's chips from it and the Artifacts page reads its rows.
     @Published private(set) var artifactsByTurn: [String: [ArtifactItem]] = [:]
+    /// Saved routing results, keyed by the turn that produced them.
+    @Published private(set) var transitionsByTurn: [String: [TransitionRecord]] = [:]
+    /// Increases after a successful send. A value already present at model
+    /// creation represents the first send that created this session.
+    @Published private(set) var timelineFollowRequestID = 0
 
     /// The session title, from the detail response and `session_title` frames.
     var title: String? { state.title }
@@ -77,7 +145,6 @@ final class SessionConsoleModel: ObservableObject {
     private var deduper = EventDeduper()
     /// Gap-refill cursor per running turn: the highest `seq` applied for it.
     private var seqCursors: [String: Int] = [:]
-    private var bufferedFrames: [SessionFrame] = []
     private var historyLoaded = false
     private var consumeTask: Task<Void, Never>?
     private var loadGeneration = 0
@@ -93,6 +160,8 @@ final class SessionConsoleModel: ObservableObject {
     /// Which artifacts each turn was loaded for (turn id → load key), so
     /// unchanged turns stay free of repeat requests.
     private var artifactsLoadedFor: [String: String] = [:]
+    private var transitionFetchGenerations: [String: Int] = [:]
+    private var transitionsLoadedFor: [String: String] = [:]
 
     /// Production wiring: REST client and WebSocket channel for one server.
     convenience init(server: ServerConnection, credential: PodiumCredential, sessionID: String) {
@@ -118,6 +187,18 @@ final class SessionConsoleModel: ObservableObject {
         self.sessionID = sessionID
         self.repository = repository
         self.channel = channel
+        if TimelineFollowRequestStore.consume(
+            serverID: server.id, sessionID: sessionID
+        ) {
+            timelineFollowRequestID = 1
+        }
+        if SettingsVisualFixture.usesStopThisTurnData {
+            loadStopThisTurnVisualData()
+        } else if SettingsVisualFixture.usesQueueDeckData {
+            loadQueueDeckVisualData()
+        } else if SettingsVisualFixture.usesRunningSessionData {
+            loadRunningSessionVisualData()
+        }
     }
 
     deinit {
@@ -136,6 +217,9 @@ final class SessionConsoleModel: ObservableObject {
     /// opened on the server (api.md §4.6); registration failure is not
     /// fatal — the console still works.
     func start() {
+        if SettingsVisualFixture.usesRunningSessionData || SettingsVisualFixture.usesQueueDeckData {
+            return
+        }
         guard consumeTask == nil else { return }
         consumeTask = Task { [weak self] in
             guard let self else { return }
@@ -163,6 +247,501 @@ final class SessionConsoleModel: ObservableObject {
         channel.stop()
     }
 
+    private func loadRunningSessionVisualData() {
+        let earlierTurn = Turn(
+            turnID: "campus-turn-1",
+            sessionID: sessionID,
+            provider: "conductor",
+            agent: nil,
+            thoughtLevel: nil,
+            model: nil,
+            workdir: "~/projects/conductor",
+            status: "completed",
+            stopReason: nil,
+            errorCode: nil,
+            errorMessage: nil,
+            createdAt: "2026-10-25T09:00:00Z",
+            startedAt: "2026-10-25T09:00:00Z",
+            finishedAt: "2026-10-25T09:02:00Z",
+            usage: nil,
+            response: nil,
+            resumedFrom: nil,
+            waitKind: nil,
+            waitingRequest: nil,
+            stepsTotal: 1,
+            templateName: "dev-pipeline"
+        )
+        let runningTurn = Turn(
+            turnID: "campus-turn-2",
+            sessionID: sessionID,
+            provider: "conductor",
+            agent: nil,
+            thoughtLevel: nil,
+            model: nil,
+            workdir: "~/projects/conductor",
+            status: "running",
+            stopReason: nil,
+            errorCode: nil,
+            errorMessage: nil,
+            createdAt: "2026-10-25T11:56:49Z",
+            startedAt: "2026-10-25T11:56:49Z",
+            finishedAt: nil,
+            usage: nil,
+            response: nil,
+            resumedFrom: nil,
+            waitKind: nil,
+            waitingRequest: nil,
+            stepsTotal: 1,
+            templateName: "dev-pipeline"
+        )
+        TimelineReducer.loadTurns(&state, [earlierTurn, runningTurn])
+        state.title = "支付模块重构"
+
+        let textBlock: (String) -> JSONValue = { text in
+            .object(["type": .string("text"), "text": .string(text)])
+        }
+        let attachmentBlock: (String) -> JSONValue = { name in
+            .object([
+                "type": .string("resource_link"),
+                "uri": .string("file:///uploads/sessions/campus-payment-storage/\(name)"),
+                "name": .string(name),
+            ])
+        }
+        let userText = "补充：迁移章节加回滚策略"
+        let messages = [
+            MessageItem(
+                id: 1,
+                turnID: runningTurn.turnID,
+                sessionID: sessionID,
+                messageID: "campus-user-input",
+                role: "user",
+                subagent: nil,
+                origin: "podium",
+                content: [
+                    textBlock(userText),
+                    attachmentBlock("migration-check.png"),
+                    attachmentBlock("spec.txt"),
+                    attachmentBlock("ledger.bin"),
+                ],
+                text: userText,
+                startedAt: "2026-10-25T11:56:49Z",
+                endedAt: "2026-10-25T11:56:49Z",
+                jobID: nil,
+                requestID: nil
+            ),
+            MessageItem(
+                id: 2,
+                turnID: runningTurn.turnID,
+                sessionID: sessionID,
+                messageID: "campus-cody-thinking",
+                role: "reasoning",
+                subagent: "cody",
+                origin: "agent",
+                content: [textBlock("需要先确认 pg_dump 的窗口期…")],
+                text: "需要先确认 pg_dump 的窗口期…",
+                startedAt: "2026-10-25T11:57:10Z",
+                endedAt: "2026-10-25T11:57:14Z",
+                jobID: "campus-cody-job",
+                requestID: nil
+            ),
+            MessageItem(
+                id: 3,
+                turnID: runningTurn.turnID,
+                sessionID: sessionID,
+                messageID: "campus-cody-response",
+                role: "assistant",
+                subagent: "cody",
+                origin: "agent",
+                content: [textBlock("双写窗口期建议避开周五峰值，先在影子库校验。")],
+                text: "双写窗口期建议避开周五峰值，先在影子库校验。",
+                startedAt: "2026-10-25T11:59:00Z",
+                endedAt: "2026-10-25T11:59:30Z",
+                jobID: "campus-cody-job",
+                requestID: nil
+            ),
+        ]
+        TimelineReducer.loadMessages(&state, turnID: runningTurn.turnID, messages)
+
+        guard var entry = state.turns[runningTurn.turnID] else { return }
+        entry.toolCalls = [
+            ToolCallRecord(
+                toolCallID: "campus-tool-read",
+                turnID: runningTurn.turnID,
+                jobID: "campus-cody-job",
+                subagent: "cody",
+                title: "Read migration/runbook.md",
+                name: "Read",
+                kind: "read",
+                action: "read",
+                status: "completed",
+                targets: nil,
+                content: nil,
+                startedAt: "2026-10-25T11:57:20Z",
+                endedAt: "2026-10-25T11:57:24.2Z",
+                raw: nil
+            ),
+            ToolCallRecord(
+                toolCallID: "campus-tool-bash",
+                turnID: runningTurn.turnID,
+                jobID: "campus-cody-job",
+                subagent: "cody",
+                title: "Bash pg_dump --schema-only",
+                name: "Bash",
+                kind: "shell",
+                action: "execute",
+                status: "completed",
+                targets: nil,
+                content: nil,
+                startedAt: "2026-10-25T11:57:30Z",
+                endedAt: "2026-10-25T11:57:48.6Z",
+                raw: nil
+            ),
+            ToolCallRecord(
+                toolCallID: "campus-tool-schema",
+                turnID: runningTurn.turnID,
+                jobID: "campus-cody-job",
+                subagent: "cody",
+                title: "Read schema.sql",
+                name: "Read",
+                kind: "read",
+                action: "read",
+                status: "completed",
+                targets: nil,
+                content: nil,
+                startedAt: "2026-10-25T11:58:00Z",
+                endedAt: "2026-10-25T11:58:03Z",
+                raw: nil
+            ),
+            ToolCallRecord(
+                toolCallID: "campus-tool-verify",
+                turnID: runningTurn.turnID,
+                jobID: "campus-cody-job",
+                subagent: "cody",
+                title: "Bash verify migration",
+                name: "Bash",
+                kind: "shell",
+                action: "execute",
+                status: "completed",
+                targets: nil,
+                content: nil,
+                startedAt: "2026-10-25T11:58:10Z",
+                endedAt: "2026-10-25T11:58:18Z",
+                raw: nil
+            ),
+        ]
+        state.turns[runningTurn.turnID] = entry
+        phase = .live
+        historyLoaded = true
+    }
+
+    private func loadStopThisTurnVisualData() {
+        loadRunningSessionVisualData()
+
+        let turnID = "campus-turn-1"
+        let jobsJSON = """
+        [
+          {"job_id":"campus-stop-job-1","turn_id":"\(turnID)","session_id":"\(sessionID)","kind":"step","step_id":"archer","iteration":1,"seq":1,"provider":"conductor","agent":"archer","status":"completed","created_at":"2026-10-25T09:00:00Z","started_at":"2026-10-25T09:00:00Z","finished_at":"2026-10-25T09:00:38.2Z","step_type":"agent"},
+          {"job_id":"campus-stop-job-2","turn_id":"\(turnID)","session_id":"\(sessionID)","kind":"step","step_id":"formatter","iteration":1,"seq":2,"provider":"conductor","agent":"archer__formatter","status":"completed","created_at":"2026-10-25T09:00:38.2Z","started_at":"2026-10-25T09:00:38.2Z","finished_at":"2026-10-25T09:00:42.1Z","step_type":"agent"}
+        ]
+        """
+        if let jobs = try? JSONDecoder().decode([Job].self, from: Data(jobsJSON.utf8)) {
+            TimelineReducer.loadJobs(&state, turnID: turnID, jobs)
+        }
+
+        let request = MessageItem(
+            id: 10,
+            turnID: turnID,
+            sessionID: sessionID,
+            messageID: "campus-stop-earlier-user",
+            role: "user",
+            subagent: nil,
+            origin: "podium",
+            content: [],
+            text: "把对账模块的存储引擎改为 PostgreSQL 方案",
+            startedAt: "2026-10-25T09:00:00Z",
+            endedAt: "2026-10-25T09:00:00Z",
+            jobID: nil,
+            requestID: nil
+        )
+        TimelineReducer.loadMessages(&state, turnID: turnID, [request])
+
+        guard var entry = state.turns[turnID] else { return }
+        entry.toolCalls = [
+            ToolCallRecord(
+                toolCallID: "campus-stop-edit",
+                turnID: turnID,
+                jobID: "campus-stop-job-1",
+                subagent: "archer",
+                title: "Edit src/payment/core.py",
+                name: "Edit",
+                kind: "edit",
+                action: "edit",
+                status: "success",
+                targets: nil,
+                content: nil,
+                startedAt: "2026-10-25T09:00:02Z",
+                endedAt: "2026-10-25T09:00:14Z",
+                raw: nil
+            ),
+            ToolCallRecord(
+                toolCallID: "campus-stop-write",
+                turnID: turnID,
+                jobID: "campus-stop-job-1",
+                subagent: "archer",
+                title: "Write .opencode/plans/payment-refactor.md",
+                name: "Write",
+                kind: "write",
+                action: "write",
+                status: "success",
+                targets: nil,
+                content: nil,
+                startedAt: "2026-10-25T09:00:16Z",
+                endedAt: "2026-10-25T09:00:38.2Z",
+                raw: nil
+            ),
+        ]
+        state.turns[turnID] = entry
+    }
+
+    private func loadQueueDeckVisualData() {
+        state = TimelineState()
+        let earlierTurn = Turn(
+            turnID: "campus-queue-turn-1",
+            sessionID: sessionID,
+            provider: "conductor",
+            agent: nil,
+            thoughtLevel: nil,
+            model: nil,
+            workdir: "~/projects/conductor",
+            status: "completed",
+            stopReason: nil,
+            errorCode: nil,
+            errorMessage: nil,
+            createdAt: "2026-10-25T09:00:00Z",
+            startedAt: "2026-10-25T09:00:00Z",
+            finishedAt: "2026-10-25T09:00:42.1Z",
+            usage: nil,
+            response: nil,
+            resumedFrom: nil,
+            waitKind: nil,
+            waitingRequest: nil,
+            stepsTotal: 1,
+            templateName: "dev-pipeline"
+        )
+        let runningTurn = Turn(
+            turnID: "campus-queue-turn-2",
+            sessionID: sessionID,
+            provider: "conductor",
+            agent: nil,
+            thoughtLevel: nil,
+            model: nil,
+            workdir: "~/projects/conductor",
+            status: "running",
+            stopReason: nil,
+            errorCode: nil,
+            errorMessage: nil,
+            createdAt: "2026-10-25T11:56:49Z",
+            startedAt: "2026-10-25T11:56:49Z",
+            finishedAt: nil,
+            usage: nil,
+            response: nil,
+            resumedFrom: nil,
+            waitKind: nil,
+            waitingRequest: nil,
+            stepsTotal: 3,
+            templateName: "dev-pipeline"
+        )
+        TimelineReducer.loadTurns(&state, [earlierTurn, runningTurn])
+        state.title = "支付模块重构"
+
+        let jobsJSON = """
+        [
+          {"job_id":"campus-queue-job-1","turn_id":"campus-queue-turn-2","session_id":"\(sessionID)","kind":"step","step_id":"schema","iteration":1,"seq":1,"provider":"conductor","agent":"schema","status":"completed","created_at":"2026-10-25T11:56:50Z","started_at":"2026-10-25T11:56:50Z","finished_at":"2026-10-25T11:56:54Z","step_type":"agent"},
+          {"job_id":"campus-queue-job-2","turn_id":"campus-queue-turn-2","session_id":"\(sessionID)","kind":"step","step_id":"migration","iteration":1,"seq":2,"provider":"conductor","agent":"migration","status":"completed","created_at":"2026-10-25T11:56:55Z","started_at":"2026-10-25T11:56:55Z","finished_at":"2026-10-25T11:56:59Z","step_type":"agent"},
+          {"job_id":"campus-queue-job-3","turn_id":"campus-queue-turn-2","session_id":"\(sessionID)","kind":"step","step_id":"review","iteration":1,"seq":3,"provider":"conductor","agent":"clara_review","status":"running","created_at":"2026-10-25T11:57:00Z","started_at":"2026-10-25T11:57:00Z","step_type":"agent"}
+        ]
+        """
+        if let jobs = try? JSONDecoder().decode([Job].self, from: Data(jobsJSON.utf8)) {
+            TimelineReducer.loadJobs(&state, turnID: runningTurn.turnID, jobs)
+        }
+
+        let messages = [
+            MessageItem(
+                id: 1,
+                turnID: earlierTurn.turnID,
+                sessionID: sessionID,
+                messageID: "campus-queue-earlier-user",
+                role: "user",
+                subagent: nil,
+                origin: "podium",
+                content: [],
+                text: "把对账模块的存储引擎改为 PostgreSQL 方案",
+                startedAt: "2026-10-25T09:00:00Z",
+                endedAt: "2026-10-25T09:00:00Z",
+                jobID: nil,
+                requestID: nil
+            ),
+            MessageItem(
+                id: 2,
+                turnID: runningTurn.turnID,
+                sessionID: sessionID,
+                messageID: "campus-queue-current-user",
+                role: "user",
+                subagent: nil,
+                origin: "podium",
+                content: [],
+                text: "补充：数据库选型确定后更新迁移章节",
+                startedAt: "2026-10-25T11:56:49Z",
+                endedAt: "2026-10-25T11:56:49Z",
+                jobID: nil,
+                requestID: nil
+            ),
+            MessageItem(
+                id: 3,
+                turnID: runningTurn.turnID,
+                sessionID: sessionID,
+                messageID: "campus-queue-thinking",
+                role: "reasoning",
+                subagent: nil,
+                origin: "agent",
+                content: [],
+                text: "需要先确认数据库迁移步骤。",
+                startedAt: "2026-10-25T11:57:00Z",
+                endedAt: "2026-10-25T11:57:06.8Z",
+                jobID: nil,
+                requestID: nil
+            ),
+        ]
+        TimelineReducer.loadMessages(
+            &state,
+            turnID: earlierTurn.turnID,
+            [messages[0]]
+        )
+        TimelineReducer.loadMessages(
+            &state,
+            turnID: runningTurn.turnID,
+            Array(messages.dropFirst())
+        )
+
+        var queue = [
+            QueueItem(
+                queueID: "campus-queue-1",
+                sessionID: sessionID,
+                createdAt: "2026-10-25T11:57:10Z",
+                provider: "conductor",
+                agent: nil,
+                thoughtLevel: nil,
+                model: nil,
+                workdir: "~/projects/conductor",
+                prompt: [
+                    .text("把对账模块的存储引擎改为 PostgreSQL 方案"),
+                    .resourceLink(uri: "file:///migration.png", name: "migration.png"),
+                    .resourceLink(uri: "file:///runbook.md", name: "runbook.md"),
+                ],
+                conductorTemplate: .init(name: "dev-pipeline"),
+                autoChooseEnabled: false,
+                preferred: true
+            ),
+            QueueItem(
+                queueID: "campus-queue-2",
+                sessionID: sessionID,
+                createdAt: "2026-10-25T11:57:20Z",
+                provider: "conductor",
+                agent: nil,
+                thoughtLevel: nil,
+                model: nil,
+                workdir: "~/projects/conductor",
+                prompt: [
+                    .text("更新 README 安装章节，补充从备份恢复的步骤"),
+                    .resourceLink(uri: "file:///runbook.md", name: "runbook.md"),
+                ],
+                conductorTemplate: .init(name: "dev-pipeline"),
+                autoChooseEnabled: false,
+                preferred: false
+            ),
+            QueueItem(
+                queueID: "campus-queue-3",
+                sessionID: sessionID,
+                createdAt: "2026-10-25T11:57:30Z",
+                provider: "conductor",
+                agent: nil,
+                thoughtLevel: nil,
+                model: nil,
+                workdir: "~/projects/conductor",
+                prompt: [.text("跑完这轮后把迁移脚本提交到 dev 分支")],
+                conductorTemplate: .init(name: "dev-pipeline"),
+                autoChooseEnabled: false,
+                preferred: false
+            ),
+        ]
+        if SettingsVisualFixture.usesQueueDeckTallData {
+            queue.append(contentsOf: [
+                QueueItem(
+                    queueID: "campus-queue-4",
+                    sessionID: sessionID,
+                    createdAt: "2026-10-25T11:57:40Z",
+                    provider: "conductor",
+                    agent: nil,
+                    thoughtLevel: nil,
+                    model: nil,
+                    workdir: "~/projects/conductor",
+                    prompt: [.text("给 ledger.bin 的解析加上单元测试")],
+                    conductorTemplate: .init(name: "dev-pipeline"),
+                    autoChooseEnabled: false,
+                    preferred: false
+                ),
+                QueueItem(
+                    queueID: "campus-queue-5",
+                    sessionID: sessionID,
+                    createdAt: "2026-10-25T11:57:50Z",
+                    provider: "conductor",
+                    agent: nil,
+                    thoughtLevel: nil,
+                    model: nil,
+                    workdir: "~/projects/conductor",
+                    prompt: [
+                        .text("核对 rollback.md 里的回滚顺序"),
+                        .resourceLink(uri: "file:///rollback.md", name: "rollback.md"),
+                    ],
+                    conductorTemplate: .init(name: "dev-pipeline"),
+                    autoChooseEnabled: false,
+                    preferred: false
+                ),
+                QueueItem(
+                    queueID: "campus-queue-6",
+                    sessionID: sessionID,
+                    createdAt: "2026-10-25T11:58:00Z",
+                    provider: "conductor",
+                    agent: nil,
+                    thoughtLevel: nil,
+                    model: nil,
+                    workdir: "~/projects/conductor",
+                    prompt: [.text("发布前更新 VERSION.md 和变更日志")],
+                    conductorTemplate: .init(name: "dev-pipeline"),
+                    autoChooseEnabled: false,
+                    preferred: false
+                ),
+                QueueItem(
+                    queueID: "campus-queue-7",
+                    sessionID: sessionID,
+                    createdAt: "2026-10-25T11:58:10Z",
+                    provider: "conductor",
+                    agent: nil,
+                    thoughtLevel: nil,
+                    model: nil,
+                    workdir: "~/projects/conductor",
+                    prompt: [.text("检查发布清单并准备回滚说明")],
+                    conductorTemplate: .init(name: "dev-pipeline"),
+                    autoChooseEnabled: false,
+                    preferred: false
+                ),
+            ])
+        }
+        state.queue = queue
+        phase = .live
+        historyLoaded = true
+    }
+
     private func handle(_ event: SessionChannelEvent) async {
         switch event {
         case .subscribed:
@@ -188,12 +767,11 @@ final class SessionConsoleModel: ObservableObject {
     // MARK: - Frame application
 
     private func applyFrame(_ frame: SessionFrame) {
-        guard historyLoaded else {
-            // Held until the history merge (design §3.4): a frame may be
-            // newer than the REST responses still being fetched.
-            bufferedFrames.append(frame)
-            return
-        }
+        // Frames apply immediately, exactly like the web console: every
+        // reducer path is a keyed upsert, and the event deduper keeps the
+        // later history/replay of the same events from doubling anything.
+        // Holding frames until the whole paged history finishes froze the
+        // message area on large sessions (issue #313 D1).
         applyNow(frame)
     }
 
@@ -299,15 +877,8 @@ final class SessionConsoleModel: ObservableObject {
             // once this completes, and retry re-enters through refill.
             loadError = (error as? LocalizedError)?.errorDescription ?? "Loading the session history failed."
         }
-        // Frames buffered while the requests ran are now applied; duplicates
-        // (already covered by the replay or history) drop out by key.
-        let pending = bufferedFrames
-        bufferedFrames = []
         historyLoaded = true
         phase = .live
-        for frame in pending {
-            applyNow(frame)
-        }
         objectWillChange.send()
     }
 
@@ -449,23 +1020,33 @@ final class SessionConsoleModel: ObservableObject {
     var latestTurnID: String? { latestTurn?.turnID }
 
     /// The waiting request and its turn, when a human answer is expected.
-    var waiting: (turn: Turn, request: WaitingRequest)? {
-        state.waitingTurnEntry.map { ($0.turn, $0.turn.waitingRequest!) }
+    var waiting: WaitingContext? {
+        guard let entry = state.activeTurnEntry else { return nil }
+        let job = entry.waitingJobID.flatMap { jobID in
+            entry.jobs.first(where: {
+                $0.jobID == jobID && $0.isWaitingHuman
+            })
+        }
+        guard let request = job?.waitingRequest ?? entry.turn.waitingRequest else {
+            return nil
+        }
+        var turn = entry.turn
+        turn.waitKind = job?.waitKind ?? turn.waitKind ?? "declared"
+        turn.waitingRequest = request
+        return WaitingContext(
+            turn: turn,
+            jobID: job?.jobID,
+            request: request
+        )
     }
 
     /// The waiting state's change key for view observers. Declared waits
     /// may carry no `request_id`, and two-phase declared waits move between
-    /// `choice` and `input` — so the key folds the turn, the wait kind, the
-    /// phase and the request id together. Any of them changing (including
+    /// `choice` and `input` — so the key folds the turn, job, wait kind,
+    /// phase and request id together. Any of them changing (including
     /// entering or leaving the wait) means the composer must re-sync.
     var waitingKey: String {
-        guard let waiting else { return "" }
-        return [
-            waiting.turn.turnID,
-            waiting.turn.waitKind ?? "",
-            waiting.request.phase ?? "",
-            waiting.request.requestID ?? "",
-        ].joined(separator: "/")
+        waiting?.identityKey ?? ""
     }
 
     /// Queue depth for the header badge.
@@ -495,7 +1076,17 @@ final class SessionConsoleModel: ObservableObject {
     func publish(_ body: PublishModels.TurnPublishBody) async -> Bool {
         actionError = nil
         do {
-            _ = try await repository.appendTurn(sessionID: sessionID, body)
+            let response = try await repository.appendTurn(sessionID: sessionID, body)
+            if response.isQueued {
+                // A queued publish is not a turn yet. Refresh the queue so a
+                // missed live frame cannot make it look like a new turn.
+                if let queue = try? await repository.queue(sessionID: sessionID) {
+                    TimelineReducer.loadQueue(&state, queue)
+                    objectWillChange.send()
+                }
+            } else {
+                timelineFollowRequestID += 1
+            }
             // The edited queue item went out as a fresh publish; the deck's
             // editing state ends here (the item itself was withdrawn).
             editingQueuePrompt = nil
@@ -592,11 +1183,17 @@ final class SessionConsoleModel: ObservableObject {
     /// answer landed (409 on a blind retry would say the same).
     func submitHumanAnswer(_ body: PublishModels.HumanInputBody, turnID: String) async -> Bool {
         guard !busyActions.contains(.answering) else { return false }
+        let submittedWait = waiting.flatMap {
+            $0.turn.turnID == turnID ? $0 : nil
+        }
         busyActions.insert(.answering)
         defer { busyActions.remove(.answering) }
         do {
             actionError = nil
-            _ = try await repository.submitHumanInput(sessionID: sessionID, turnID: turnID, body: body)
+            let response = try await repository.submitHumanInput(
+                sessionID: sessionID, turnID: turnID, body: body
+            )
+            await refreshAfterHumanInput(turnID: turnID, jobID: response.jobID)
             return true
         } catch let error as PodiumAPIError where error.isTimeout {
             if await timedOutTurnStopsWaiting(turnID: turnID) {
@@ -604,10 +1201,58 @@ final class SessionConsoleModel: ObservableObject {
             }
             actionError = "The answer timed out and the step still waits. Your entries are kept — check the timeline, then try again."
             return false
+        } catch let error as PodiumAPIError {
+            if case .api(let code, let message, _) = error, code == "not_waiting" {
+                await refreshAfterHumanInput(turnID: turnID, jobID: nil)
+                let currentWait = waiting.flatMap {
+                    $0.turn.turnID == turnID ? $0 : nil
+                }
+                if let submittedWait {
+                    if let currentWait,
+                       submittedWait.representsSameWait(as: currentWait) {
+                        actionError = message.isEmpty ? error.errorDescription : message
+                        return false
+                    }
+                    return true
+                }
+                actionError = message.isEmpty ? error.errorDescription : message
+                return false
+            }
+            actionError = error.errorDescription
+            return false
         } catch {
             actionError = (error as? LocalizedError)?.errorDescription ?? "Submitting the answer failed."
             return false
         }
+    }
+
+    /// Refreshes the resources changed by a human answer. The response only
+    /// carries a job id and status; the current turn and job records carry
+    /// the next declared phase, cleared wait fields, and the saved answer.
+    private func refreshAfterHumanInput(turnID: String, jobID: String?) async {
+        if let turn = try? await repository.turn(sessionID: sessionID, turnID: turnID) {
+            TimelineReducer.upsertTurn(&state, turn)
+        }
+        if let jobs = try? await repository.jobPage(
+            sessionID: sessionID,
+            turnID: turnID,
+            limit: SessionRepository.historyPageSize,
+            offset: 0
+        ) {
+            let ordered = jobID == nil
+                ? jobs.items
+                : jobs.items.sorted { ($0.jobID == jobID) && ($1.jobID != jobID) }
+            TimelineReducer.loadJobs(&state, turnID: turnID, ordered)
+        }
+        if let messages = try? await repository.turnMessagesPage(
+            sessionID: sessionID,
+            turnID: turnID,
+            limit: SessionRepository.historyPageSize,
+            offset: 0
+        ) {
+            TimelineReducer.loadMessages(&state, turnID: turnID, messages.items)
+        }
+        objectWillChange.send()
     }
 
     /// Re-reads one turn after an answer timeout; true when the turn was
@@ -640,17 +1285,37 @@ final class SessionConsoleModel: ObservableObject {
         queueRunStatus = .starting(label: label)
         do {
             actionError = nil
-            _ = try await repository.runQueued(sessionID: sessionID, queueID: item.queueID)
+            let response = try await repository.runQueued(
+                sessionID: sessionID, queueID: item.queueID
+            )
             // `dequeue` / `prefer` frames update the list; a refresh keeps
             // the view exact even if a frame was missed.
             if let queue = try? await repository.queue(sessionID: sessionID) {
                 TimelineReducer.loadQueue(&state, queue)
                 objectWillChange.send()
             }
+            if let turnID = response.turnID,
+               let turn = try? await repository.turn(sessionID: sessionID, turnID: turnID) {
+                TimelineReducer.upsertTurn(&state, turn)
+                timelineFollowRequestID += 1
+                objectWillChange.send()
+            }
+            if response.isFailed {
+                queueRunStatus = .idle
+                actionError = "The queued item produced a failed turn. Open the turn to read the error."
+                return
+            }
+            if response.isPreempting {
+                queueRunStatus = .preempting(label: label)
+                scheduleQueueStatusClear()
+                return
+            }
             queueRunStatus = .started
             scheduleQueueStatusClear()
         } catch {
             queueRunStatus = .failed(label: label, queueID: item.queueID)
+            actionError = (error as? LocalizedError)?.errorDescription
+                ?? "Running the queued item failed."
         }
     }
 
@@ -670,9 +1335,23 @@ final class SessionConsoleModel: ObservableObject {
         guard !busyActions.contains(key) else { return }
         busyActions.insert(key)
         defer { busyActions.remove(key) }
+        if SettingsVisualFixture.usesQueueEditData {
+            TimelineReducer.applyQueue(
+                &state, action: "withdraw", queueID: item.queueID, item: nil
+            )
+            if refill {
+                refillCandidate = item
+                editingQueuePrompt = item.promptText
+            }
+            objectWillChange.send()
+            return
+        }
         do {
             actionError = nil
             try await repository.withdrawQueued(sessionID: sessionID, queueID: item.queueID)
+            TimelineReducer.applyQueue(
+                &state, action: "withdraw", queueID: item.queueID, item: nil
+            )
             if refill {
                 refillCandidate = item
                 editingQueuePrompt = item.promptText
@@ -682,8 +1361,8 @@ final class SessionConsoleModel: ObservableObject {
             }
             if let queue = try? await repository.queue(sessionID: sessionID) {
                 TimelineReducer.loadQueue(&state, queue)
-                objectWillChange.send()
             }
+            objectWillChange.send()
         } catch {
             actionError = (error as? LocalizedError)?.errorDescription ?? "Withdrawing the queued item failed."
         }
@@ -703,8 +1382,11 @@ final class SessionConsoleModel: ObservableObject {
         queueStatusClearTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 4_000_000_000)
             guard !Task.isCancelled else { return }
-            if case .started = self?.queueRunStatus ?? .idle {
+            switch self?.queueRunStatus ?? .idle {
+            case .started, .preempting:
                 self?.queueRunStatus = .idle
+            case .idle, .starting, .failed:
+                break
             }
         }
     }
@@ -761,6 +1443,18 @@ final class SessionConsoleModel: ObservableObject {
             artifactsLoadedFor[turnID] = loadKey
             scheduleTrailingArtifactsCheck(turnID: turnID)
         }
+    }
+
+    /// Loads saved routing results when a job or turn reaches a new state.
+    func loadTransitionsIfStale(turnID: String, loadKey: String) async {
+        guard transitionsLoadedFor[turnID] != loadKey else { return }
+        transitionFetchGenerations[turnID, default: 0] += 1
+        let generation = transitionFetchGenerations[turnID] ?? 0
+        guard let items = try? await repository.transitions(
+            sessionID: sessionID, turnID: turnID
+        ), transitionFetchGenerations[turnID] == generation else { return }
+        transitionsByTurn[turnID] = items
+        transitionsLoadedFor[turnID] = loadKey
     }
 
     /// Fetches and stores the turn's artifacts; false when the read failed

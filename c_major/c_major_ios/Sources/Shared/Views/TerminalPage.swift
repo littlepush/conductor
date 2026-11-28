@@ -49,8 +49,13 @@ struct TerminalPage: View {
                 ContentUnavailableView {
                     Label("No terminal is open", systemImage: "terminal")
                 } actions: {
-                    Button("Open terminal") { workspace.openTerminal() }
-                        .buttonStyle(.borderedProminent)
+                    CampusButton(
+                        title: "Open terminal",
+                        systemImage: "terminal",
+                        style: .primary
+                    ) {
+                        workspace.openTerminal()
+                    }
                 }
             }
         }
@@ -70,7 +75,7 @@ struct TerminalPage: View {
                 .font(.caption.weight(.semibold))
             Text(server.displayName)
                 .font(.caption.weight(.semibold))
-                .lineLimit(1)
+                .fixedSize(horizontal: false, vertical: true)
             ForEach(workspace.tabs) { tab in
                 Button {
                     workspace.select(tab.id)
@@ -86,29 +91,30 @@ struct TerminalPage: View {
                 }
                 .buttonStyle(.plain)
             }
-            Button {
+            CampusIconButton(
+                systemImage: "plus",
+                accessibilityLabel: "Open another terminal",
+                style: .quiet
+            ) {
                 workspace.openTerminal()
-            } label: {
-                Image(systemName: "plus")
-                    .frame(width: 44, height: 44)
             }
-            .accessibilityLabel("Open another terminal")
             Spacer()
             if isPad, let tab = workspace.selectedTab {
                 TerminalPIDLabel(tab: tab)
             }
             if let selectedID = workspace.selectedID {
-                Button {
+                CampusIconButton(
+                    systemImage: "xmark",
+                    accessibilityLabel: onClose == nil
+                        ? "Close the selected terminal" : "Close the terminal panel",
+                    style: .quiet
+                ) {
                     if let onClose {
                         onClose()
                     } else {
                         workspace.close(selectedID)
                     }
-                } label: {
-                    Image(systemName: "xmark")
-                        .frame(width: 44, height: 44)
                 }
-                .accessibilityLabel(onClose == nil ? "Close the selected terminal" : "Close the terminal panel")
             }
         }
         .padding(.horizontal, 12)
@@ -281,7 +287,7 @@ private struct TerminalSessionView: View {
                         Label(error, systemImage: "exclamationmark.triangle")
                             .font(.caption)
                             .foregroundStyle(palette.color(.err))
-                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
                             .padding(10)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .background(palette.color(.bgPanel))
@@ -312,19 +318,17 @@ private struct TerminalSessionView: View {
                 Label(message, systemImage: "exclamationmark.triangle")
                     .font(.footnote)
                     .foregroundStyle(palette.color(.err))
-                    .lineLimit(3)
+                    .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(10)
                     .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
             }
-            Button {
+            CampusButton(
+                title: "Open new terminal",
+                systemImage: "plus.square.on.square",
+                style: .secondary
+            ) {
                 model.open()
-            } label: {
-                Label("Open new terminal", systemImage: "plus.square.on.square")
-                    .font(.footnote.weight(.medium))
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
-                    .background(.thinMaterial, in: Capsule())
             }
         }
         .padding(12)

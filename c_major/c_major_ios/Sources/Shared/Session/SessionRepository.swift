@@ -104,6 +104,12 @@ struct SessionRepository: Sendable {
         return (page.items, page.total)
     }
 
+    /// `GET /api/sessions/{sid}/turns/{tid}` — the current turn fields,
+    /// including its human-wait state when one is active.
+    func turn(sessionID: String, turnID: String) async throws -> Turn {
+        try await client.get("/api/sessions/\(sessionID)/turns/\(turnID)")
+    }
+
     /// `GET /api/sessions/{sid}/messages` — one page of the session's
     /// message history across turns, ordered by message id.
     func messagePage(sessionID: String, limit: Int, offset: Int) async throws -> (items: [MessageItem], total: Int) {
@@ -386,6 +392,18 @@ struct SessionRepository: Sendable {
         try await client.get(
             "/api/sessions/\(sessionID)/turns/\(turnID)/artifacts/\(name)"
         )
+    }
+
+    /// `GET /api/sessions/{sid}/turns/{tid}/transitions` — saved routing
+    /// results in evaluation order.
+    func transitions(sessionID: String, turnID: String) async throws -> [TransitionRecord] {
+        struct Paged: Decodable {
+            let items: [TransitionRecord]
+        }
+        let page = try await client.get(
+            "/api/sessions/\(sessionID)/turns/\(turnID)/transitions"
+        ) as Paged
+        return page.items
     }
 }
 

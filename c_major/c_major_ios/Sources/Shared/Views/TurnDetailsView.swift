@@ -168,19 +168,12 @@ struct TurnDetailsView: View {
 
     private var navigationHeader: some View {
         HStack {
-            Button {
-                dismiss()
-            } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: "chevron.left")
-                    Text("Session")
-                }
-                .campusTextStyle(.body)
-                .frame(minHeight: 44)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(palette.color(.activeText))
+            CampusButton(
+                title: "Session",
+                systemImage: "chevron.left",
+                style: .quiet,
+                action: dismiss.callAsFunction
+            )
             Spacer()
         }
         .padding(.horizontal, 20)
@@ -222,22 +215,12 @@ struct TurnDetailsView: View {
                     .foregroundStyle(palette.color(.textSecondary))
             } else {
                 ForEach(Array(entry.jobs.enumerated()), id: \.element.id) { index, job in
-                    HStack(alignment: .top, spacing: 10) {
-                        Image(systemName: TurnPresentation.statusSymbol(job.status))
-                            .font(.system(size: 9, weight: .semibold))
-                            .foregroundStyle(statusColor(job.status))
-                            .frame(width: 10)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(TurnPresentation.jobTitle(job, number: index + 1))
-                                .campusTextStyle(.command)
-                                .multilineTextAlignment(.leading)
-                                .fixedSize(horizontal: false, vertical: true)
-                            Text(job.kind)
-                                .campusTextStyle(.metadata)
-                                .foregroundStyle(palette.color(.textDim))
-                        }
-                        .layoutPriority(1)
-                        Spacer(minLength: 4)
+                    CampusDataRow(
+                        title: TurnPresentation.jobTitle(job, number: index + 1),
+                        detail: job.kind,
+                        systemImage: TurnPresentation.statusSymbol(job.status),
+                        titleStyle: .command
+                    ) {
                         Text(job.status == "running" || job.status == "pending"
                             ? TurnPresentation.statusLabel(job.status)
                             : TurnPresentation.duration(
@@ -268,14 +251,11 @@ struct TurnDetailsView: View {
                     Button {
                         onOpenArtifact?(artifact.name)
                     } label: {
-                        HStack(spacing: 10) {
-                            Image(systemName: "square.fill")
-                                .font(.system(size: 6))
-                                .foregroundStyle(palette.color(.textDim))
-                            Text(artifact.name)
-                                .campusTextStyle(.command)
-                                .lineLimit(1)
-                            Spacer(minLength: 4)
+                        CampusDataRow(
+                            title: artifact.name,
+                            systemImage: "square.fill",
+                            titleStyle: .command
+                        ) {
                             Text("Ready")
                                 .campusTextStyle(.metadata)
                                 .foregroundStyle(palette.color(.activeText))

@@ -125,7 +125,7 @@ final class AppearanceModelTests: XCTestCase {
         let model = AppearanceModel(manager: manager!, preferences: preferences!, session: MockURLProtocol.makeSession())
         try? await Task.sleep(nanoseconds: 200_000_000)
 
-        XCTAssertEqual(preferences.appearance(for: server.id), .graphite, "the missing skin falls back to the base appearance")
+        XCTAssertEqual(preferences.appearance(for: server.id), AppearanceChoice.defaultValue, "the missing skin falls back to the base appearance")
         XCTAssertNil(preferences.skinID(for: server.id))
         XCTAssertEqual(model.skins.map { $0.id }, ["s1"])
     }
@@ -199,7 +199,7 @@ final class AppearanceModelTests: XCTestCase {
             select: true
         )
         XCTAssertFalse(created)
-        XCTAssertEqual(preferences.appearance(for: server.id), .graphite, "a failed create changes no selection")
+        XCTAssertEqual(preferences.appearance(for: server.id), AppearanceChoice.defaultValue, "a failed create changes no selection")
         XCTAssertNotNil(model.error)
     }
 }

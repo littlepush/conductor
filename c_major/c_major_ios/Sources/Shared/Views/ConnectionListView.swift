@@ -136,20 +136,11 @@ struct ConnectionListView: View {
                 }
             }
         } label: {
-            HStack {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(server.name)
-                        .font(.body)
-                    Text(server.baseURL)
-                        .font(.footnote)
-                        .foregroundStyle(palette.color(.textSecondary))
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                    Text(server.authKind.label)
-                        .font(.caption)
-                        .foregroundStyle(palette.color(.textDim))
-                }
-                Spacer()
+            CampusDataRow(
+                title: server.name,
+                detail: "\(server.baseURL)\n\(server.authKind.label)",
+                systemImage: "server.rack"
+            ) {
                 if isActive {
                     Image(systemName: "checkmark")
                         .foregroundStyle(palette.color(.accent))

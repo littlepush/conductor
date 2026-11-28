@@ -9,31 +9,27 @@ struct LiveMessage: Sendable, Equatable, Identifiable {
     /// `assistant` or `reasoning` (chunks carry no other roles).
     let role: String
     let subagent: String?
-    /// Owning job from the frame wrapper — grouping uses (sub-agent, job),
-    /// so two jobs running the same sub-agent name stay separate.
-    let jobID: String?
     var text: String
     let startedAt: String
     var appliedEventIDs: Set<String>
 
-    /// Streaming aggregations are keyed by the full persistent message
-    /// identity (message id, role, sub-agent, job) — api.md §5: different
-    /// jobs of one turn may reuse the same `message_id`, so leaving the job
-    /// out would merge two streams into one row and let a closed frame from
-    /// one job remove another job's aggregation. A closed frame only
-    /// replaces its own identity's aggregation.
-    static func key(messageID: String, role: String, subagent: String?, jobID: String?) -> String {
-        "\(messageID)/\(role)/\(subagent ?? "-")/\(jobID ?? "-")"
+    /// Desktop and native use the same live identity. Chunks from different
+    /// jobs append when their message id, role, and sub-agent match.
+    static func key(messageID: String, role: String, subagent: String?) -> String {
+        "\(messageID)\u{0000}\(role)\u{0000}\(subagent ?? "")"
     }
 
     var id: String {
-        Self.key(messageID: messageID, role: role, subagent: subagent, jobID: jobID)
+        Self.key(messageID: messageID, role: role, subagent: subagent)
     }
 }
 
 /// Everything the console shows for one turn.
 struct TurnEntry: Sendable, Equatable {
     var turn: Turn
+    /// Job whose frame last supplied the turn's waiting fields. Nil means
+    /// the current fields came from a turn response or turn frame.
+    var waitingJobID: String?
     /// Step jobs, sorted by `seq` (missing seq sorts last, stable by time).
     var jobs: [Job]
     /// Closed messages, sorted by the server-assigned numeric id.
@@ -50,6 +46,7 @@ struct TurnEntry: Sendable, Equatable {
 
     init(turn: Turn) {
         self.turn = turn
+        self.waitingJobID = nil
         self.jobs = []
         self.messages = []
         self.liveMessages = []
@@ -67,6 +64,11 @@ struct TimelineState: Sendable, Equatable {
     var turns: [String: TurnEntry] = [:]
     /// Turn ids in display order (oldest first, by `created_at` then id).
     var order: [String] = []
+    /// Closed messages whose turn frame has not arrived yet. The web store
+    /// upserts messages by numeric id without requiring the turn to exist;
+    /// the reducer parks them here until the turn appears (issue #313 D2),
+    /// so a late turn frame can never lose a message or strand its live row.
+    var pendingMessages: [String: [MessageItem]] = [:]
     /// The session's queued publishes, FIFO order (head first).
     var queue: [QueueItem] = []
     /// Latest session title seen in `session_title` frames.
@@ -107,9 +109,9 @@ enum TimelineReducer {
             applyEvent(&state, event: event, frameTurnID: frameTurnID, frameJobID: frameJobID)
         case .queue(let action, let queueID, let item, _):
             applyQueue(&state, action: action, queueID: queueID, item: item)
-        case .customSkinsChanged:
-            // Server-scope skin notification — not timeline data (the
-            // Appearance model consumes it).
+        case .customSkinsChanged, .metadataUpdated:
+            // Server-scope settings notifications are not timeline data.
+            // Their settings models consume them.
             break
         case .sessionTitle(let frameSessionID, let title, _):
             guard frameSessionID == sessionID else { return }
@@ -124,7 +126,12 @@ enum TimelineReducer {
     static func upsertTurn(_ state: inout TimelineState, _ turn: Turn) {
         var entry = state.turns[turn.turnID] ?? TurnEntry(turn: turn)
         let previousStatus = entry.turn.status
+        let waitingJobID = entry.waitingJobID.flatMap { jobID in
+            entry.jobs.first(where: { $0.jobID == jobID && $0.isWaitingHuman })
+                .flatMap { sameWait(turn: turn, job: $0) ? jobID : nil }
+        }
         entry.turn = turn
+        entry.waitingJobID = waitingJobID
         if turn.isTerminal, !isTerminalStatus(previousStatus) {
             finalizeOnTerminal(&entry, finishedAt: turn.finishedAt)
         }
@@ -132,6 +139,13 @@ enum TimelineReducer {
         if !state.order.contains(turn.turnID) {
             state.order.append(turn.turnID)
             resort(&state)
+        }
+        // A message frame may have arrived before this turn existed; its
+        // parked copies now merge through the normal keyed path.
+        if let parked = state.pendingMessages.removeValue(forKey: turn.turnID), !parked.isEmpty {
+            for message in parked {
+                upsertMessage(&state, message)
+            }
         }
     }
 
@@ -171,13 +185,16 @@ enum TimelineReducer {
     }
 
     static func isTerminalStatus(_ status: String) -> Bool {
-        ["completed", "failed", "cancelled", "incomplete", "terminated"].contains(status)
+        ["completed", "failed", "cancelled", "incomplete", "error"].contains(status)
     }
 
     // MARK: - Jobs
 
     static func upsertJob(_ state: inout TimelineState, _ job: Job) {
         guard var entry = state.turns[job.turnID] else { return }
+        let replacedWaitingJob = entry.jobs.first(where: {
+            $0.jobID == job.jobID
+        })?.isWaitingHuman == true
         if let index = entry.jobs.firstIndex(where: { $0.jobID == job.jobID }) {
             entry.jobs[index] = job
         } else {
@@ -189,14 +206,59 @@ enum TimelineReducer {
             if sa != sb { return sa < sb }
             return a.createdAt < b.createdAt
         }
-        // The turn's wait fields mirror the waiting job (the server composes
-        // them the same way for REST reads, api.md §4.2f); recomputing from
-        // the job list on every job frame keeps the banner in sync both when
-        // a wait starts and when it is answered.
-        let waiting = entry.jobs.first { $0.isWaitingHuman }
-        entry.turn.waitKind = waiting?.waitKind
-        entry.turn.waitingRequest = waiting?.waitingRequest
+        // A waiting job supplies the current request. Other job frames leave
+        // it alone. When a waiting job ends, it may clear only fields that
+        // came from that same job; a newer turn frame may already describe
+        // the next waiting job.
+        if job.isWaitingHuman, shouldUseWaitingJob(job, in: entry) {
+            entry.turn.waitKind = job.waitKind
+            entry.turn.waitingRequest = job.waitingRequest
+            entry.waitingJobID = job.jobID
+        } else if replacedWaitingJob, entry.waitingJobID == job.jobID {
+            if let waiting = entry.jobs.first(where: { $0.isWaitingHuman }) {
+                entry.turn.waitKind = waiting.waitKind
+                entry.turn.waitingRequest = waiting.waitingRequest
+                entry.waitingJobID = waiting.jobID
+            } else {
+                entry.turn.waitKind = nil
+                entry.turn.waitingRequest = nil
+                entry.waitingJobID = nil
+            }
+        }
         state.turns[job.turnID] = entry
+    }
+
+    /// A job already associated with the turn may update its request. A new
+    /// job replaces it only when its step order is later. When the turn is
+    /// currently authoritative, the job must describe that same wait.
+    private static func shouldUseWaitingJob(_ job: Job, in entry: TurnEntry) -> Bool {
+        if entry.waitingJobID == job.jobID { return true }
+        if let currentID = entry.waitingJobID,
+           let current = entry.jobs.first(where: { $0.jobID == currentID }) {
+            return isLaterJob(job, than: current)
+        }
+        guard entry.turn.waitingRequest != nil else { return true }
+        return sameWait(turn: entry.turn, job: job)
+    }
+
+    private static func isLaterJob(_ candidate: Job, than current: Job) -> Bool {
+        if let candidateSeq = candidate.seq, let currentSeq = current.seq,
+           candidateSeq != currentSeq {
+            return candidateSeq > currentSeq
+        }
+        if candidate.createdAt != current.createdAt {
+            return candidate.createdAt > current.createdAt
+        }
+        return false
+    }
+
+    private static func sameWait(turn: Turn, job: Job) -> Bool {
+        guard let turnRequest = turn.waitingRequest,
+              let jobRequest = job.waitingRequest,
+              (turn.waitKind ?? "declared") == (job.waitKind ?? "declared") else {
+            return false
+        }
+        return turnRequest.representsSameEditableRequest(as: jobRequest)
     }
 
     static func loadJobs(_ state: inout TimelineState, turnID: String, _ jobs: [Job]) {
@@ -208,31 +270,44 @@ enum TimelineReducer {
     // MARK: - Messages
 
     static func upsertMessage(_ state: inout TimelineState, _ message: MessageItem) {
-        guard var entry = state.turns[message.turnID] else { return }
+        guard var entry = state.turns[message.turnID] else {
+            // The owning turn frame has not landed yet (issue #313 D2).
+            state.pendingMessages[message.turnID, default: []].append(message)
+            return
+        }
         if let index = entry.messages.firstIndex(where: { $0.id == message.id }) {
             entry.messages[index] = message
         } else {
             entry.messages.append(message)
         }
         entry.messages.sort { $0.id < $1.id }
-        // The closed message replaces its own streaming aggregation (same
-        // persistent identity — api.md §5: message id + role + sub-agent +
-        // job); other jobs' aggregations keep running.
+        // The closed message replaces the desktop live key with the same
+        // message id, role, and sub-agent.
         let key = LiveMessage.key(
             messageID: message.messageID, role: message.role,
-            subagent: message.subagent, jobID: message.jobID
+            subagent: message.subagent
         )
         entry.liveMessages.removeAll { $0.id == key }
         state.turns[message.turnID] = entry
     }
 
     static func loadMessages(_ state: inout TimelineState, turnID: String, _ messages: [MessageItem]) {
-        guard state.turns[turnID] != nil else { return }
+        guard state.turns[turnID] != nil else {
+            state.pendingMessages[turnID, default: []].append(contentsOf: messages)
+            return
+        }
         var entry = state.turns[turnID]!
         var byID = [Int: MessageItem]()
         for message in entry.messages { byID[message.id] = message }
         for message in messages { byID[message.id] = message }
         entry.messages = byID.values.sorted { $0.id < $1.id }
+        let closedLiveKeys = Set(entry.messages.map {
+            LiveMessage.key(
+                messageID: $0.messageID, role: $0.role,
+                subagent: $0.subagent
+            )
+        })
+        entry.liveMessages.removeAll { closedLiveKeys.contains($0.id) }
         state.turns[turnID] = entry
     }
 
@@ -342,24 +417,22 @@ enum TimelineReducer {
         guard let target = resolveTarget(state, frameTurnID: frameTurnID),
               var entry = state.turns[target] else { return }
 
-        // A closed message with the same triple already present in a terminal
-        // turn means the replay caught up — do not restart a stream there.
-        let closed = entry.messages.contains {
-            $0.messageID == messageID && $0.role == role && ($0.subagent ?? nil) == subagent
-        }
-        if closed, entry.turn.isTerminal {
+        // A terminal turn never accepts streaming rows: the closed
+        // message (already here or still in flight) carries the full text,
+        // so replayed chunks must not restart a stream there (issue #313
+        // D3 — previously this only guarded when the closed message had
+        // already landed, leaving ghost rows in the gap).
+        if entry.turn.isTerminal {
             return
         }
-        let key = LiveMessage.key(
-            messageID: messageID, role: role, subagent: subagent, jobID: frameJobID
-        )
+        let key = LiveMessage.key(messageID: messageID, role: role, subagent: subagent)
         if let index = entry.liveMessages.firstIndex(where: { $0.id == key }) {
             guard !entry.liveMessages[index].appliedEventIDs.contains(event.eventID) else { return }
             entry.liveMessages[index].text += text
             entry.liveMessages[index].appliedEventIDs.insert(event.eventID)
         } else {
             entry.liveMessages.append(LiveMessage(
-                messageID: messageID, role: role, subagent: subagent, jobID: frameJobID,
+                messageID: messageID, role: role, subagent: subagent,
                 text: text, startedAt: event.ts, appliedEventIDs: [event.eventID]
             ))
         }

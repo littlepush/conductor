@@ -97,7 +97,7 @@ struct ConnectionFormView: View {
                 }
                 .frame(maxWidth: 540, alignment: .leading)
                 .padding(.top, singleColumnTopInset)
-                .padding(.horizontal, 16)
+                .padding(.horizontal, CampusLayoutMetrics.phoneFormInset)
                 .padding(.bottom, 112)
                 .frame(maxWidth: .infinity)
             }
@@ -112,7 +112,7 @@ struct ConnectionFormView: View {
         .ignoresSafeArea(.container, edges: isPhoneFirstLaunch ? .top : [])
         .safeAreaInset(edge: .bottom) {
             bottomActions(showsPrimaryIcon: true)
-                .padding(.horizontal, 16)
+                .padding(.horizontal, CampusLayoutMetrics.phoneFormInset)
                 .padding(.top, 14)
                 .padding(.bottom, 6)
                 .background(palette.color(.contentBackground))
@@ -391,7 +391,7 @@ struct ConnectionFormView: View {
     }
 
     private func bottomActions(showsPrimaryIcon: Bool) -> some View {
-        VStack(spacing: 4) {
+        CampusWrappingActionGroup(verticalSpacing: 4) {
             CampusButton(
                 title: model.failureText == nil ? "Test and save" : "Test again",
                 systemImage: showsPrimaryIcon && model.failureText != nil
@@ -412,6 +412,7 @@ struct ConnectionFormView: View {
                 }
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func authTitle(_ kind: AuthKind) -> String {

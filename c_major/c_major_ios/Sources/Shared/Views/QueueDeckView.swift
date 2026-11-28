@@ -19,6 +19,50 @@ enum QueueDeckStage: Equatable {
     }
 }
 
+enum QueuePromptPreview {
+    static func text(_ value: String, limit: Int = 80) -> String {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return "(attachments only)" }
+        guard trimmed.count > limit else { return trimmed }
+        return String(trimmed.prefix(limit)) + "…"
+    }
+
+    static func clippedText(_ preview: String) -> String {
+        preview.hasSuffix("…") ? String(preview.dropLast()) : preview
+    }
+}
+
+private struct QueuePromptPreviewLabel: View {
+    let value: String
+
+    var body: some View {
+        let preview = QueuePromptPreview.text(value)
+        let clipped = QueuePromptPreview.clippedText(preview)
+        ViewThatFits(in: .horizontal) {
+            Text(preview)
+                .fixedSize(horizontal: true, vertical: false)
+            candidate(clipped, limit: 72)
+            candidate(clipped, limit: 64)
+            candidate(clipped, limit: 48)
+            candidate(clipped, limit: 32)
+            candidate(clipped, limit: 16)
+            candidate(clipped, limit: 8)
+            Text("…")
+                .fixedSize()
+        }
+        .accessibilityLabel(preview)
+    }
+
+    private func candidate(_ text: String, limit: Int) -> some View {
+        HStack(spacing: 0) {
+            Text(String(text.prefix(limit)))
+            Text("…")
+                .accessibilityHidden(true)
+        }
+        .fixedSize(horizontal: true, vertical: false)
+    }
+}
+
 /// The session's queued publishes (api.md §4.2h) as the design's stacked
 /// deck (plates 16–20, 48–53): a collapsed bar (`Queue · N · preview`),
 /// the expandable card panel, and one visible result per action — the
@@ -84,11 +128,9 @@ struct QueueDeckBar: View {
                     .padding(.vertical, 2)
                     .background(palette.color(.warn).opacity(0.18), in: Capsule())
                     .foregroundStyle(palette.color(.warn))
-                Text(Self.preview(of: editingPrompt))
+                QueuePromptPreviewLabel(value: editingPrompt)
                     .font(.footnote)
                     .foregroundStyle(palette.color(.textSecondary))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
             }
         } else if case .failed(let label, _) = runStatus {
             HStack(spacing: 8) {
@@ -109,10 +151,9 @@ struct QueueDeckBar: View {
                     .padding(.horizontal, 7)
                     .padding(.vertical, 1)
                     .background(palette.color(.textSecondary).opacity(0.18), in: Capsule())
-                Text(firstPreview)
+                QueuePromptPreviewLabel(value: firstPreview)
                     .font(.footnote)
                     .foregroundStyle(palette.color(.textSecondary))
-                    .lineLimit(1)
             }
         } else if case .starting = runStatus {
             HStack(spacing: 8) {
@@ -125,10 +166,24 @@ struct QueueDeckBar: View {
                     .padding(.horizontal, 7)
                     .padding(.vertical, 1)
                     .background(palette.color(.textSecondary).opacity(0.18), in: Capsule())
-                Text(firstPreview)
+                QueuePromptPreviewLabel(value: firstPreview)
                     .font(.footnote)
                     .foregroundStyle(palette.color(.textSecondary))
-                    .lineLimit(1)
+            }
+        } else if case .preempting(let label) = runStatus {
+            HStack(spacing: 8) {
+                ProgressView()
+                    .controlSize(.small)
+                Text("Running \(label) next…")
+                    .font(.subheadline.weight(.semibold))
+                Text("\(items.count)")
+                    .font(.caption.monospacedDigit().weight(.semibold))
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 1)
+                    .background(palette.color(.textSecondary).opacity(0.18), in: Capsule())
+                QueuePromptPreviewLabel(value: firstPreview)
+                    .font(.footnote)
+                    .foregroundStyle(palette.color(.textSecondary))
             }
         } else {
             HStack(spacing: 8) {
@@ -141,24 +196,16 @@ struct QueueDeckBar: View {
                     .padding(.horizontal, 7)
                     .padding(.vertical, 1)
                     .background(palette.color(.textSecondary).opacity(0.18), in: Capsule())
-                Text(firstPreview)
+                QueuePromptPreviewLabel(value: firstPreview)
                     .font(.footnote)
                     .foregroundStyle(palette.color(.textSecondary))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
             }
         }
     }
 
     private var firstPreview: String {
         let text = editingPrompt ?? items.first?.promptText ?? ""
-        return Self.preview(of: text)
-    }
-
-    private static func preview(of text: String) -> String {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty { return "(attachments only)" }
-        return String(trimmed.prefix(80))
+        return QueuePromptPreview.text(text)
     }
 
     private var accessibilityText: String {
@@ -195,6 +242,10 @@ struct QueueRunStatusLine: View {
         switch status {
         case .starting:
             Text("Starting queued instruction…")
+                .font(.footnote)
+                .foregroundStyle(palette.color(.textSecondary))
+        case .preempting(let label):
+            Text("Stopping the current turn to run \(label)…")
                 .font(.footnote)
                 .foregroundStyle(palette.color(.textSecondary))
         case .started:
@@ -392,12 +443,12 @@ struct QueueCardView: View {
             }
             Text(item.promptText.isEmpty ? "(attachments only)" : item.promptText)
                 .font(.subheadline.weight(.medium))
-                .lineLimit(3)
+                .fixedSize(horizontal: false, vertical: true)
             if !attachments.isEmpty {
                 Text(attachments.joined(separator: " · "))
                     .font(.caption)
                     .foregroundStyle(palette.color(.textSecondary))
-                    .lineLimit(1)
+                    .fixedSize(horizontal: false, vertical: true)
             } else if !item.preferred {
                 Text("runs after the current turn")
                     .font(.caption)
@@ -439,16 +490,15 @@ struct QueueCardView: View {
     private func actionButton(
         icon: String, label: String, destructive: Bool = false, action: @escaping () -> Void
     ) -> some View {
-        Button(action: action) {
-            Image(systemName: icon)
-                .font(.footnote.weight(.medium))
-                .frame(width: 44, height: 44)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .foregroundStyle(destructive ? palette.color(.err) : palette.color(.textPrimary))
+        CampusIconButton(
+            systemImage: icon,
+            accessibilityLabel: label,
+            fontSize: 13,
+            style: .quiet,
+            role: destructive ? .destructive : .regular,
+            action: action
+        )
         .disabled(busy)
-        .accessibilityLabel(label)
     }
 }
 
@@ -509,7 +559,7 @@ struct PadQueueInlineList: View {
             Text(item.promptText.isEmpty ? "(attachments only)" : item.promptText)
                 .font(.system(size: 12))
                 .foregroundStyle(palette.color(.primaryText))
-                .lineLimit(1)
+                .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 8)
             let attachmentCount = item.prompt.reduce(into: 0) { count, block in
                 if case .resourceLink = block { count += 1 }
@@ -543,18 +593,16 @@ struct PadQueueInlineList: View {
         item: QueueItem,
         handler: @escaping (QueueItem) -> Void
     ) -> some View {
-        Button {
+        CampusIconButton(
+            systemImage: image,
+            accessibilityLabel: label,
+            fontSize: 11,
+            style: .quiet,
+            role: image == "xmark" ? .destructive : .regular
+        ) {
             handler(item)
-        } label: {
-            Image(systemName: image)
-                .font(.system(size: 11))
-                .frame(width: 44, height: 44)
-                .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .foregroundStyle(palette.color(.activeText))
         .disabled(busyQueueIDs.contains(item.queueID))
-        .accessibilityLabel(label)
     }
 }
 
@@ -569,7 +617,7 @@ struct QueueWithdrawnToast: View {
         Text(prompt.isEmpty ? "(attachments only)" : prompt)
             .font(.footnote)
             .foregroundStyle(palette.color(.textSecondary))
-            .lineLimit(1)
+            .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 4)
             .transition(.opacity)

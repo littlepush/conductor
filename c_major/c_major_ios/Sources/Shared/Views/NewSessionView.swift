@@ -60,7 +60,7 @@ struct NewSessionView: View {
         GeometryReader { geometry in
             ScrollView {
                 if geometry.size.width >= 700 {
-                    padContent
+                    padContent(availableWidth: geometry.size.width)
                 } else {
                     phoneContent
                 }
@@ -71,6 +71,7 @@ struct NewSessionView: View {
         .navigationBarHidden(true)
         .task {
             await model.loadPickers()
+            applyVisualFixture()
         }
         .onDisappear {
             if createdSessionID == nil {
@@ -131,6 +132,84 @@ struct NewSessionView: View {
         }
     }
 
+    private func applyVisualFixture() {
+        guard SettingsVisualFixture.isEnabled else { return }
+        let arguments = ProcessInfo.processInfo.arguments
+        composer.draft.workdir = "~/projects/conductor"
+        composer.draft.text = "把对账模块的存储引擎改为 PostgreSQL 方案"
+        composer.selectTemplate(nil)
+        composer.selectProvider(nil)
+        composer.selectAgent(nil)
+        composer.selectThoughtLevel(nil)
+        composer.selectModel(nil)
+        composer.draft.autoChooseEnabled = false
+
+        if SettingsVisualFixture.usesMessageWorkingDirectoryData {
+            composer.draft.workdir = "~/projects/con"
+        }
+
+        if arguments.contains("--new-session-empty") {
+            return
+        }
+        if arguments.contains("--new-session-claude") {
+            composer.selectProvider("claude")
+            return
+        }
+
+        composer.selectProvider("opencode")
+        if arguments.contains("--new-session-agent-set") {
+            composer.selectAgent("review")
+            return
+        }
+        if arguments.contains("--new-session-agent-build") {
+            composer.selectAgent("build")
+            return
+        }
+        if arguments.contains("--new-session-thought-state") {
+            composer.selectAgent("review")
+            return
+        }
+        if arguments.contains("--new-session-thought-high") {
+            composer.selectAgent("review")
+            composer.selectThoughtLevel("high")
+            return
+        }
+        if arguments.contains("--new-session-thought-medium") {
+            composer.selectAgent("review")
+            composer.selectThoughtLevel("medium")
+            return
+        }
+        if arguments.contains("--new-session-thought-xhigh") {
+            composer.selectAgent("review")
+            composer.selectThoughtLevel("xhigh")
+            return
+        }
+        if arguments.contains("--new-session-model-m2") {
+            composer.selectAgent("review")
+            composer.selectThoughtLevel("high")
+            composer.selectModel("m_2")
+            return
+        }
+        if arguments.contains("--new-session-model-state") {
+            composer.selectAgent("review")
+            composer.selectThoughtLevel("high")
+            return
+        }
+        if arguments.contains("--new-session-ready")
+            || arguments.contains("--new-session-template")
+            || arguments.contains("--new-session-template-menu")
+            || arguments.contains("--new-session-template-off") {
+            composer.selectAgent("review")
+            composer.selectThoughtLevel("high")
+            composer.selectModel("m_1")
+        }
+        if arguments.contains("--new-session-template")
+            || arguments.contains("--new-session-template-off") {
+            composer.selectTemplate("dev-pipeline")
+            composer.draft.autoChooseEnabled = !arguments.contains("--new-session-template-off")
+        }
+    }
+
     private var phoneContent: some View {
         VStack(alignment: .leading, spacing: 16) {
             phoneHeader
@@ -138,7 +217,7 @@ struct NewSessionView: View {
             MessageOptionsView(model: composer, showsTitle: true, showsHelpText: false)
             messageSection
             statusMessages
-            sendExplanation
+            sendExplanation(alignment: .center)
             phoneSendButton
         }
         .padding(.horizontal, 16)
@@ -167,8 +246,11 @@ struct NewSessionView: View {
         }
     }
 
-    private var padContent: some View {
-        VStack(alignment: .leading, spacing: 24) {
+    private func padContent(availableWidth: CGFloat) -> some View {
+        let usesWideLayout = ComposerLayout.usesWideNewSessionLayout(
+            availableWidth: availableWidth
+        )
+        return VStack(alignment: .leading, spacing: 24) {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 10) {
                     Text("\(server.name)   /   Sessions")
@@ -188,59 +270,97 @@ struct NewSessionView: View {
                     .accessibilityLabel("Close new session")
                 }
             }
-            HStack(alignment: .top, spacing: 38) {
-                VStack(alignment: .leading, spacing: 28) {
-                    directoryField
-                    messageSection
-                        .frame(height: 200)
-                    statusMessages
-                    sendExplanation
-                    padSendButton
-                        .frame(maxWidth: 180, alignment: .trailing)
-                        .frame(maxWidth: .infinity, alignment: .trailing)
+            .padding(.bottom, ComposerLayout.padNewSessionHeaderBottomInset)
+            if usesWideLayout {
+                HStack(alignment: .top, spacing: 38) {
+                    padPrimaryColumn
+                        .frame(maxWidth: 390)
+                    padOptionsPanel(width: ComposerLayout.padNewSessionOptionsWidth)
+                        .offset(
+                            x: ComposerLayout.padNewSessionOptionsXOffset,
+                            y: ComposerLayout.padNewSessionOptionsYOffset
+                        )
                 }
-                .frame(maxWidth: 390)
-                MessageOptionsView(model: composer, showsTitle: true, showsHelpText: false)
-                    .padding(24)
-                    .frame(maxWidth: 520, minHeight: 500, alignment: .top)
-                    .background(
-                        palette.color(.navigationBackground),
-                        in: RoundedRectangle(cornerRadius: 14)
-                    )
+            } else {
+                VStack(alignment: .leading, spacing: 24) {
+                    padPrimaryColumn
+                        .frame(maxWidth: .infinity)
+                    padOptionsPanel(width: nil)
+                }
             }
         }
-        .frame(maxWidth: 950, alignment: .topLeading)
-        .padding(.horizontal, 26)
-        .padding(.vertical, 28)
+        .frame(
+            width: usesWideLayout ? ComposerLayout.padNewSessionContentWidth : nil,
+            alignment: .topLeading
+        )
+        .padding(.leading, usesWideLayout ? ComposerLayout.padNewSessionLeadingInset : 20)
+        .padding(.trailing, usesWideLayout ? ComposerLayout.padNewSessionTrailingInset : 20)
+        .padding(.top, usesWideLayout ? 8 : 28)
+        .padding(.bottom, 28)
         .frame(maxWidth: .infinity, alignment: .top)
     }
 
+    private var padPrimaryColumn: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Color.clear.frame(height: ComposerLayout.padNewSessionDirectoryTopInset)
+            directoryField
+            Color.clear.frame(height: ComposerLayout.padNewSessionDirectoryToMessageInset)
+            messageSection
+                .padding(.top, ComposerLayout.padNewSessionMessageTopInset)
+                .frame(height: ComposerLayout.padNewSessionMessageHeight)
+            VStack(alignment: .leading, spacing: 28) {
+                statusMessages
+                sendExplanation(alignment: .leading)
+                padSendButton
+                    .frame(width: ComposerLayout.padNewSessionSendWidth)
+                    .padding(.top, ComposerLayout.padNewSessionSendTopInset)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+            }
+            .padding(.top, ComposerLayout.padNewSessionStatusTopInset)
+        }
+    }
+
+    private func padOptionsPanel(width: CGFloat?) -> some View {
+        MessageOptionsView(
+            model: composer,
+            showsTitle: true,
+            showsHelpText: false,
+            presentation: .padNewSession
+        )
+            .frame(
+                width: width,
+                height: ComposerLayout.padNewSessionOptionsHeight - 1,
+                alignment: .top
+            )
+            .frame(maxWidth: width == nil ? .infinity : nil, alignment: .top)
+            .background(
+                palette.color(.optionsPanelBackground),
+                in: RoundedRectangle(cornerRadius: 14)
+            )
+    }
+
     private var directoryField: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text("Working directory")
-                .font(.system(size: 11))
-                .foregroundStyle(palette.color(.secondaryText))
+        CampusField(
+            title: "Working directory",
+            monospaced: true,
+            reservesTouchInsets: true,
+            backgroundRole: .codeBackground
+        ) {
             Button {
                 showingWorkdirPicker = true
             } label: {
                 HStack(spacing: 8) {
                     Text(composer.draft.workdir.isEmpty ? "Pick a directory" : composer.draft.workdir)
-                        .font(.system(size: 13, design: .monospaced))
                         .foregroundStyle(composer.draft.workdir.isEmpty
                             ? palette.color(.secondaryText)
                             : palette.color(.fieldText))
-                        .lineLimit(1)
-                        .truncationMode(.head)
+                        .fixedSize(horizontal: false, vertical: true)
                     Spacer()
                     Image(systemName: "chevron.down")
                         .font(.system(size: 10))
                 }
-                .padding(.horizontal, 12)
-                .frame(minHeight: 40)
-                .background(
-                    palette.color(.fieldBackground),
-                    in: RoundedRectangle(cornerRadius: 7)
-                )
+                .frame(maxWidth: .infinity, minHeight: CampusControlMetrics.touchTarget)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
         }
@@ -260,12 +380,13 @@ struct NewSessionView: View {
                     ),
                     prompt: "Describe the task",
                     focused: $editorFocused,
+                    presentation: .padNewSession,
                     restoreCursor: composer.textCursor,
                     onCursorChanged: { offset, composing in
                         composer.textCursorChanged(offset, composing: composing)
                     }
                 )
-                .frame(minHeight: 58)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 HStack(spacing: 8) {
                     attachmentMenu
                     Button {
@@ -281,9 +402,9 @@ struct NewSessionView: View {
                     Spacer()
                 }
             }
-            .padding(.horizontal, 4)
+            .frame(height: ComposerLayout.padNewSessionMessageSurfaceHeight)
             .background(
-                palette.color(.fieldBackground),
+                palette.color(.secondaryActionBackground),
                 in: RoundedRectangle(cornerRadius: 10)
             )
         }
@@ -308,11 +429,11 @@ struct NewSessionView: View {
         }
     }
 
-    private var sendExplanation: some View {
+    private func sendExplanation(alignment: Alignment) -> some View {
         Text("Sending the first message creates the session.")
             .font(.system(size: 12))
             .foregroundStyle(palette.color(.secondaryText))
-            .frame(maxWidth: .infinity, alignment: .center)
+            .frame(maxWidth: .infinity, alignment: alignment)
     }
 
     private var phoneSendButton: some View {
@@ -353,11 +474,12 @@ struct NewSessionView: View {
                 }
             }
             .foregroundStyle(palette.color(.primaryActionText))
-            .frame(maxWidth: .infinity, minHeight: 44)
+            .frame(maxWidth: .infinity, minHeight: 40)
             .background(
-                palette.color(.primaryActionBottom),
+                palette.color(.appearancePreviewAccent),
                 in: RoundedRectangle(cornerRadius: 8)
             )
+            .frame(height: 44, alignment: .top)
         }
         .buttonStyle(.plain)
         .disabled(!canSend)
@@ -403,6 +525,7 @@ struct NewSessionView: View {
                     .font(.system(size: 16))
                     .frame(width: 44, height: 44)
             }
+            .foregroundStyle(palette.color(.secondaryText))
             .accessibilityLabel("Add attachment")
         } else {
             Button {
@@ -475,13 +598,13 @@ struct WorkdirPickerView: View {
     var body: some View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 0) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Path")
-                        .font(.system(size: 11))
-                        .foregroundStyle(palette.color(.secondaryText))
+                CampusField(
+                    title: "Path",
+                    monospaced: true,
+                    state: pathFocused ? .focused : .normal
+                ) {
                     HStack(spacing: 8) {
                         TextField("~/projects/conductor", text: $pathText)
-                            .font(.system(size: 14, design: .monospaced))
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
                             .focused($pathFocused)
@@ -490,16 +613,7 @@ struct WorkdirPickerView: View {
                             .font(.system(size: 10))
                             .foregroundStyle(palette.color(.secondaryText))
                     }
-                    .padding(.horizontal, 12)
-                    .frame(minHeight: 48)
-                    .background(
-                        palette.color(.fieldBackground),
-                        in: RoundedRectangle(cornerRadius: 10)
-                    )
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 10)
-                            .stroke(palette.color(.borderStrong), lineWidth: 1)
-                    }
+                    .frame(minHeight: CampusControlMetrics.touchTarget)
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 22)
@@ -525,8 +639,7 @@ struct WorkdirPickerView: View {
                                     Text(path)
                                         .font(.system(size: 13, weight: .medium, design: .monospaced))
                                         .foregroundStyle(palette.color(.primaryText))
-                                        .lineLimit(1)
-                                        .truncationMode(.middle)
+                                        .fixedSize(horizontal: false, vertical: true)
                                     Spacer()
                                     Image(systemName: "chevron.right")
                                         .font(.system(size: 10))

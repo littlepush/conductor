@@ -169,8 +169,7 @@ struct TemplateEditorView: View {
             selection = candidate
         } label: {
             HStack(spacing: 10) {
-                Image(systemName: "doc.text")
-                    .font(.system(size: 13))
+                DesignIcon("DesignSymbolDocText", size: 13)
                     .foregroundStyle(palette.color(.textSecondary))
                     .frame(width: 18)
                 Text(label)
@@ -178,8 +177,7 @@ struct TemplateEditorView: View {
                     .foregroundStyle(palette.color(.textPrimary))
                     .lineLimit(1)
                 Spacer()
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 10, weight: .medium))
+                DesignIcon("DesignSymbolChevronRight", size: 10)
                     .foregroundStyle(palette.color(.textDim))
             }
             .padding(.horizontal, 12)
@@ -269,8 +267,7 @@ struct TemplateEditorView: View {
                     )
                 } else if !model.validationRunning {
                     HStack(spacing: 8) {
-                        Image(systemName: "checkmark")
-                            .font(.system(size: 13, weight: .semibold))
+                        DesignIcon("DesignSymbolCheckmark", size: 13)
                             .foregroundStyle(palette.color(.ok))
                         Text("Validation passed — the template can be saved.")
                             .font(.system(size: 13))
@@ -290,7 +287,7 @@ struct TemplateEditorView: View {
 
     private var footer: some View {
         HStack {
-            GlassPillButton(title: "Delete template", systemImage: "trash", role: .destructive) {
+            GlassPillButton(title: "Delete template", systemImage: nil, role: .destructive) {
                 showingDeleteConfirmation = true
             }
             .disabled(!model.isPersisted)
@@ -372,7 +369,7 @@ struct TemplateEditorView: View {
                 }
                 GlassPillButton(
                     title: "Delete template",
-                    systemImage: "trash",
+                    systemImage: nil,
                     role: .destructive,
                     isLoading: model.saveRunning
                 ) {
@@ -475,8 +472,7 @@ struct TemplateInspector: View {
             GlassSectionHeader(title: "Declared inputs")
             ForEach(names, id: \.self) { name in
                 HStack(spacing: 10) {
-                    Image(systemName: "doc.text")
-                        .font(.system(size: 12))
+                    DesignIcon("DesignSymbolDocText", size: 12)
                         .foregroundStyle(palette.color(.textSecondary))
                     Text(name)
                         .font(.system(size: 13.5, weight: .medium, design: .monospaced))
@@ -490,7 +486,8 @@ struct TemplateInspector: View {
                                 : .array(names.filter { $0 != name }.map { .string($0) })
                         )
                     } label: {
-                        Image(systemName: "minus.circle")
+                        Text("Remove")
+                            .font(.system(size: 12, weight: .medium))
                             .foregroundStyle(palette.color(.err))
                     }
                     .buttonStyle(.plain)
@@ -712,8 +709,7 @@ struct StepInspector: View {
                 let inputs = model.extraInputs(stepID)
                 ForEach(inputs, id: \.self) { key in
                     HStack(spacing: 10) {
-                        Image(systemName: "doc.text")
-                            .font(.system(size: 12))
+                        DesignIcon("DesignSymbolDocText", size: 12)
                             .foregroundStyle(palette.color(.textSecondary))
                         Text(key)
                             .font(.system(size: 13.5, weight: .medium, design: .monospaced))
@@ -730,7 +726,8 @@ struct StepInspector: View {
                             updated.removeAll { $0 == key }
                             model.setExtraInputs(stepID, inputs: updated)
                         } label: {
-                            Image(systemName: "minus.circle")
+                            Text("Remove")
+                                .font(.system(size: 12, weight: .medium))
                                 .foregroundStyle(palette.color(.err))
                         }
                         .buttonStyle(.plain)
@@ -870,7 +867,8 @@ struct RuleRow: View {
                 Button {
                     model.deleteRoutingRule(stepID: stepID, index: index)
                 } label: {
-                    Image(systemName: "trash")
+                    Text("Delete")
+                        .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(palette.color(.err))
                 }
                 .buttonStyle(.plain)

@@ -19,12 +19,12 @@ final class PadPreferencesTests: XCTestCase {
         try? FileManager.default.removeItem(at: directory)
     }
 
-    func testDefaultsAreGraphiteWithBarsExpanded() {
+    func testDefaultsAreCampusWithBarsExpanded() {
         let store = PadPreferencesStore(directory: directory)
         XCTAssertFalse(store.leftBarCollapsed)
         XCTAssertFalse(store.rightBarCollapsed)
         let serverID = UUID()
-        XCTAssertEqual(store.appearance(for: serverID), .graphite)
+        XCTAssertEqual(store.appearance(for: serverID), .silver)
         XCTAssertNil(store.skinID(for: serverID))
     }
 
@@ -47,7 +47,7 @@ final class PadPreferencesTests: XCTestCase {
 
         XCTAssertEqual(store.appearance(for: first), .dusk)
         XCTAssertEqual(store.appearance(for: second), .paper)
-        XCTAssertEqual(store.appearance(for: UUID()), .graphite, "unknown servers use the graphite default")
+        XCTAssertEqual(store.appearance(for: UUID()), AppearanceChoice.defaultValue, "unknown servers use the base default")
 
         let reloaded = PadPreferencesStore(directory: directory)
         XCTAssertEqual(reloaded.appearance(for: first), .dusk)
@@ -72,11 +72,11 @@ final class PadPreferencesTests: XCTestCase {
         try store.setAppearance(.custom, skinID: "skin_gone", for: serverID)
 
         try store.revertSelectedSkinIfNeeded(for: serverID)
-        XCTAssertEqual(store.appearance(for: serverID), .graphite)
+        XCTAssertEqual(store.appearance(for: serverID), AppearanceChoice.defaultValue)
         XCTAssertNil(store.skinID(for: serverID))
 
         let reloaded = PadPreferencesStore(directory: directory)
-        XCTAssertEqual(reloaded.appearance(for: serverID), .graphite)
+        XCTAssertEqual(reloaded.appearance(for: serverID), AppearanceChoice.defaultValue)
     }
 
     func testRevertOnlyTouchesCustomServers() throws {
@@ -94,7 +94,7 @@ final class PadPreferencesTests: XCTestCase {
         try store.setLeftBarCollapsed(true)
 
         try store.removeAll(for: serverID)
-        XCTAssertEqual(store.appearance(for: serverID), .graphite)
+        XCTAssertEqual(store.appearance(for: serverID), AppearanceChoice.defaultValue)
         XCTAssertNil(store.skinID(for: serverID))
         XCTAssertTrue(store.leftBarCollapsed, "bar flags are device-wide, not per server")
     }
@@ -106,6 +106,7 @@ final class PadShellMetricsTests: XCTestCase {
     func testStandardWidthUsesCampusColumnBoundaries() {
         XCTAssertEqual(PadShellMetrics.leftBarExpanded, 200)
         XCTAssertEqual(PadShellMetrics.rightBarExpanded, 238)
+        XCTAssertEqual(PadShellMetrics.sessionSidebarHeaderHeight, 48)
 
         let frame = PadShellMetrics.readingFrame(
             totalWidth: 1_194,
@@ -118,11 +119,13 @@ final class PadShellMetricsTests: XCTestCase {
     }
 
     func testReadingFramesAtNineHundredPointsMatchMeasuredBarStates() {
+        // ad858582: the message area fills the middle region between the
+        // two side columns; collapsing a bar widens it naturally.
         let states = [
             (leftCollapsed: false, rightCollapsed: false, minX: 200, maxX: 662),
-            (leftCollapsed: true, rightCollapsed: false, minX: 126, maxX: 588),
-            (leftCollapsed: false, rightCollapsed: true, minX: 295, maxX: 757),
-            (leftCollapsed: true, rightCollapsed: true, minX: 221, maxX: 683),
+            (leftCollapsed: true, rightCollapsed: false, minX: 52, maxX: 662),
+            (leftCollapsed: false, rightCollapsed: true, minX: 200, maxX: 852),
+            (leftCollapsed: true, rightCollapsed: true, minX: 52, maxX: 852),
         ]
 
         for state in states {
@@ -131,13 +134,14 @@ final class PadShellMetricsTests: XCTestCase {
                 leftCollapsed: state.leftCollapsed,
                 rightCollapsed: state.rightCollapsed
             )
-            XCTAssertEqual(frame.width, 462)
+            XCTAssertEqual(frame.width, CGFloat(state.maxX - state.minX))
             XCTAssertEqual(frame.minX, CGFloat(state.minX))
             XCTAssertEqual(frame.maxX, CGFloat(state.maxX))
         }
     }
 
     func testCenterColumnWidthShrinksOnlyWithWindow() {
+        XCTAssertEqual(PadShellMetrics.centerColumnWidth(totalWidth: 1_366), 928)
         XCTAssertEqual(PadShellMetrics.centerColumnWidth(totalWidth: 740), 302)
         XCTAssertEqual(PadShellMetrics.centerColumnWidth(totalWidth: 100), 0)
     }
@@ -244,11 +248,11 @@ final class PadInspectorSelectionTests: XCTestCase {
 /// the server's list.
 @MainActor
 final class PadPaletteResolutionTests: XCTestCase {
-    func testPaletteForNilServerIsTheGraphiteDefault() {
+    func testPaletteForNilServerIsTheCampusDefault() {
         let store = PadPreferencesStore(directory: scratch("palette"))
         let palette = store.palette(for: nil)
-        XCTAssertEqual(palette.colors[.bgBase], SkinPalette(.graphite).colors[.bgBase])
-        XCTAssertFalse(palette.baseIsLight)
+        XCTAssertEqual(palette.colors[.bgBase], SkinPalette(AppearanceChoice.defaultValue).colors[.bgBase])
+        XCTAssertEqual(palette.baseIsLight, SkinPalette(AppearanceChoice.defaultValue).baseIsLight)
     }
 
     func testPaletteFollowsTheStoredBaseAppearance() {
@@ -276,7 +280,7 @@ final class PadPaletteResolutionTests: XCTestCase {
         // The skin list not loaded (or the skin gone): the base appearance
         // renders instead of an empty palette.
         let fallback = store.palette(for: serverID, customSkins: [])
-        XCTAssertEqual(fallback.colors[.bgBase], SkinPalette(.graphite).colors[.bgBase])
+        XCTAssertEqual(fallback.colors[.bgBase], SkinPalette(AppearanceChoice.defaultValue).colors[.bgBase])
     }
 
     private func scratch(_ prefix: String) -> URL {

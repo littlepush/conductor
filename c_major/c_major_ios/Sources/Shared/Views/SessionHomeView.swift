@@ -52,7 +52,13 @@ struct SessionHomeView: View {
                 }
                 .accessibilityLabel("Manage servers")
             }
-            ToolbarItem(placement: .primaryAction) {
+            ToolbarItemGroup(placement: .primaryAction) {
+                if let compactPadSettingsAction {
+                    Button(action: compactPadSettingsAction) {
+                        Image(systemName: "gearshape")
+                    }
+                    .accessibilityLabel("Open Settings")
+                }
                 Button {
                     if manager.activeServer != nil {
                         showingNewSession = true
@@ -86,12 +92,16 @@ struct SessionHomeView: View {
             }
         }
         .navigationDestination(isPresented: $showingHistory) {
-            OpenSessionView(manager: manager) { sessionID in
-                showingHistory = false
-                DispatchQueue.main.async {
-                    openConsole(sessionID)
+            OpenSessionView(
+                manager: manager,
+                onBack: { showingHistory = false },
+                onOpen: { sessionID in
+                    showingHistory = false
+                    DispatchQueue.main.async {
+                        openConsole(sessionID)
+                    }
                 }
-            }
+            )
         }
         .navigationDestination(item: $consoleSessionID) { sessionID in
             if let server = manager.activeServer {
@@ -282,11 +292,11 @@ struct SessionHomeView: View {
 /// returning restores the compact page's opened list and position.
 private struct OpenSessionView: View {
     @ObservedObject var manager: ConnectionManager
+    let onBack: () -> Void
     let onOpen: (String) -> Void
 
     @StateObject private var holder = SessionListModelHolder()
     @Environment(\.skinPalette) private var palette
-    @Environment(\.dismiss) private var dismiss
     @FocusState private var searchFocused: Bool
 
     private var model: SessionListModel? { holder.model }
@@ -352,9 +362,7 @@ private struct OpenSessionView: View {
             .scrollIndicators(.hidden)
 
             if isPhone {
-                CampusPhonePageHeader(title: "Open session") {
-                    dismiss()
-                }
+                CampusPhonePageHeader(title: "Open session", onBack: onBack)
             }
         }
         .ignoresSafeArea(.container, edges: isPhone ? .top : [])
@@ -446,27 +454,17 @@ private struct SessionEntryRow: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 10) {
-                Image(systemName: "archivebox")
-                    .font(.system(size: 14))
-                    .foregroundStyle(palette.color(.secondaryText))
-                    .frame(width: 16)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(row.session.title.isEmpty ? "(untitled)" : row.session.title)
-                        .campusTextStyle(.body)
-                        .foregroundStyle(palette.color(.primaryText))
-                        .lineLimit(1)
-                    Text(metadata)
-                        .campusTextStyle(.caption)
-                        .foregroundStyle(palette.color(.secondaryText))
-                        .lineLimit(1)
-                }
-                Spacer(minLength: 8)
+            CampusDataRow(
+                title: row.session.title.isEmpty ? "(untitled)" : row.session.title,
+                detail: metadata,
+                systemImage: "archivebox"
+            ) {
                 Text(showsStatus ? statusText : historyDate)
                     .campusTextStyle(.caption)
                     .foregroundStyle(showsStatus ? statusColor : palette.color(.secondaryText))
             }
-            .frame(minHeight: 54)
+            .padding(.horizontal, 8)
+            .frame(minHeight: 54, alignment: .leading)
             .contentShape(Rectangle())
             .background(
                 RoundedRectangle(cornerRadius: 7, style: .continuous)

@@ -8,6 +8,14 @@ import XCTest
 final class TimelineStateTests: XCTestCase {
     // MARK: - Turns
 
+    func testTerminalStatusesMatchDesktop() {
+        for status in ["completed", "failed", "cancelled", "incomplete", "error"] {
+            XCTAssertTrue(TimelineReducer.isTerminalStatus(status), status)
+        }
+        XCTAssertFalse(TimelineReducer.isTerminalStatus("terminated"))
+        XCTAssertFalse(TimelineReducer.isTerminalStatus("running"))
+    }
+
     func testTurnUpsertKeepsOneCopyAndOrdersByCreatedTime() {
         var state = TimelineState()
         TimelineReducer.upsertTurn(&state, Fixtures.completedTurn(id: "tn_2", createdAt: "2026-11-01T10:05:00.000Z"))
@@ -71,6 +79,36 @@ final class TimelineStateTests: XCTestCase {
         XCTAssertEqual(state.turns["tn_2"]?.liveMessages.first?.text, "Hel")
     }
 
+    func testMessageFrameBeforeTurnFrameIsParkedUntilTheTurnArrives() {
+        var state = TimelineState()
+        let message = Fixtures.messageItem(id: 7, text: "early", messageID: "mA", turnID: "tn_late")
+
+        // The closed message lands before its turn frame (issue #313 D2).
+        TimelineReducer.upsertMessage(&state, message)
+        XCTAssertTrue(state.pendingMessages["tn_late"]?.count == 1)
+        XCTAssertTrue(state.turns["tn_late"] == nil)
+
+        // The turn arrives later: the parked message merges in and the
+        // matching live row (had one been streaming) is removed.
+        TimelineReducer.upsertTurn(&state, Fixtures.runningTurn(id: "tn_late"))
+        XCTAssertEqual(state.turns["tn_late"]?.messages.first?.text, "early")
+        XCTAssertTrue(state.pendingMessages.isEmpty)
+    }
+
+    func testTerminalTurnIgnoresChunksEvenBeforeTheClosedMessageLands() {
+        var state = TimelineState()
+        TimelineReducer.upsertTurn(&state, Fixtures.completedTurn(id: "tn_9"))
+        // Terminal frame arrived, the closed message has not yet.
+        TimelineReducer.applyEvent(
+            &state, event: Fixtures.chunkEvent(seq: 1, eventID: "c1", messageID: "mA", text: "ghost"),
+            frameTurnID: "tn_9", frameJobID: nil
+        )
+        XCTAssertTrue(
+            state.turns["tn_9"]?.liveMessages.isEmpty ?? false,
+            "no ghost streaming rows between the terminal frame and the closed message"
+        )
+    }
+
     func testChunkIntoTerminalTurnWithClosedMessageIsDropped() {
         var state = TimelineState()
         TimelineReducer.upsertTurn(&state, Fixtures.completedTurn(id: "tn_1"))
@@ -82,11 +120,7 @@ final class TimelineStateTests: XCTestCase {
         XCTAssertEqual(state.turns["tn_1"]?.liveMessages.isEmpty, true, "no stream restarts on a closed terminal turn")
     }
 
-    func testJobsSharingOneMessageIDStreamIntoSeparateRows() {
-        // api.md §5: message_id may repeat across jobs of one turn. Two
-        // jobs with the same message id, role and sub-agent stream into
-        // two aggregations, and one job's closed message removes only its
-        // own — the other job's stream keeps running.
+    func testJobsSharingOneLiveIdentityAppendIntoOneRow() {
         var state = TimelineState()
         TimelineReducer.upsertTurn(&state, Fixtures.runningTurn(id: "tn_2"))
         TimelineReducer.applyEvent(
@@ -98,21 +132,18 @@ final class TimelineStateTests: XCTestCase {
             frameTurnID: "tn_2", frameJobID: "jb_2"
         )
         let liveRows = state.turns["tn_2"]?.liveMessages ?? []
-        XCTAssertEqual(liveRows.count, 2, "same message_id on two jobs stays two streams")
-        XCTAssertEqual(liveRows.first { $0.jobID == "jb_1" }?.text, "from one: ")
-        XCTAssertEqual(liveRows.first { $0.jobID == "jb_2" }?.text, "from two: ")
+        XCTAssertEqual(liveRows.count, 1)
+        XCTAssertEqual(liveRows.first?.text, "from one: from two: ")
 
-        // Job 1 closes its message — job 2's stream must survive.
+        // A complete message with the same desktop live key replaces the row.
         TimelineReducer.upsertMessage(
             &state, Fixtures.messageItem(
                 id: 1, text: "job one done", messageID: "mA", turnID: "tn_2", jobID: "jb_1"
             )
         )
-        let afterClose = state.turns["tn_2"]?.liveMessages ?? []
-        XCTAssertEqual(afterClose.count, 1)
-        XCTAssertEqual(afterClose.first?.jobID, "jb_2")
+        XCTAssertEqual(state.turns["tn_2"]?.liveMessages.isEmpty, true)
 
-        // Job 2 closes its message — its own aggregation is replaced too.
+        // A second persisted message remains a separate history row by numeric id.
         TimelineReducer.upsertMessage(
             &state, Fixtures.messageItem(
                 id: 2, text: "job two done", messageID: "mA", turnID: "tn_2", jobID: "jb_2"
@@ -120,6 +151,48 @@ final class TimelineStateTests: XCTestCase {
         )
         XCTAssertEqual(state.turns["tn_2"]?.liveMessages.isEmpty, true)
         XCTAssertEqual(state.turns["tn_2"]?.messages.count, 2)
+    }
+
+    func testLoadingMessagesRemovesOnlyMatchingLiveRows() {
+        var state = TimelineState()
+        TimelineReducer.upsertTurn(&state, Fixtures.runningTurn(id: "tn_2"))
+        TimelineReducer.applyEvent(
+            &state,
+            event: Fixtures.chunkEvent(
+                seq: 1, eventID: "c1", messageID: "shared", text: "answer"
+            ),
+            frameTurnID: "tn_2", frameJobID: "jb_1"
+        )
+        TimelineReducer.applyEvent(
+            &state,
+            event: Fixtures.chunkEvent(
+                seq: 2, eventID: "c2", messageID: "shared", text: "thought",
+                role: "reasoning"
+            ),
+            frameTurnID: "tn_2", frameJobID: "jb_1"
+        )
+        TimelineReducer.applyEvent(
+            &state,
+            event: Fixtures.chunkEvent(
+                seq: 3, eventID: "c3", messageID: "shared", text: "child",
+                subagent: "reviewer"
+            ),
+            frameTurnID: "tn_2", frameJobID: "jb_2"
+        )
+
+        TimelineReducer.loadMessages(
+            &state,
+            turnID: "tn_2",
+            [Fixtures.messageItem(
+                id: 1, text: "answer complete", messageID: "shared",
+                turnID: "tn_2"
+            )]
+        )
+
+        let remaining = state.turns["tn_2"]?.liveMessages ?? []
+        XCTAssertEqual(remaining.count, 2)
+        XCTAssertEqual(Set(remaining.map(\.role)), ["assistant", "reasoning"])
+        XCTAssertEqual(remaining.first { $0.role == "assistant" }?.subagent, "reviewer")
     }
 
     // MARK: - Tool calls
@@ -209,6 +282,77 @@ final class TimelineStateTests: XCTestCase {
 
     // MARK: - Wait mirror
 
+    func testUnrelatedJobFrameKeepsTurnWaitingRequest() {
+        var state = TimelineState()
+        TimelineReducer.upsertTurn(
+            &state,
+            Fixtures.runningTurn(
+                id: "tn_2",
+                waitKind: "declared",
+                waitJSON: #"{"kind":"input","title":"Notes?","description":"","options":[],"phase":"input"}"#
+            )
+        )
+        let otherJob = Fixtures.job("""
+        {"job_id": "jb_1", "turn_id": "tn_2", "session_id": "cs_1", "kind": "step",
+         "step_id": "s1", "seq": 1, "provider": "opencode", "agent": null,
+         "status": "running", "error_code": null, "error_message": null,
+         "created_at": "2026-11-01T10:05:00.000Z", "started_at": null,
+         "finished_at": null, "wait_kind": null, "waiting_request": null,
+         "step_type": "agent"}
+        """)
+
+        TimelineReducer.upsertJob(&state, otherJob)
+
+        XCTAssertEqual(state.turns["tn_2"]?.turn.waitKind, "declared")
+        XCTAssertEqual(state.turns["tn_2"]?.turn.waitingRequest?.title, "Notes?")
+        XCTAssertEqual(state.waitingTurnEntry?.turn.turnID, "tn_2")
+    }
+
+    func testOldWaitingJobEndKeepsNewTurnWaitingRequest() {
+        var state = TimelineState()
+        TimelineReducer.upsertTurn(&state, Fixtures.runningTurn(id: "tn_2"))
+        let oldWaitingJob = Fixtures.job("""
+        {"job_id": "jb_1", "turn_id": "tn_2", "session_id": "cs_1", "kind": "step",
+         "step_id": "s1", "seq": 1, "provider": "opencode", "agent": null,
+         "status": "waiting_human", "error_code": null, "error_message": null,
+         "created_at": "2026-11-01T10:05:00.000Z", "started_at": null,
+         "finished_at": null, "wait_kind": "declared",
+         "waiting_request": {"kind":"input","title":"First?","description":"",
+                             "options":[],"phase":"input","request_id":""},
+         "step_type": "human"}
+        """)
+        TimelineReducer.upsertJob(&state, oldWaitingJob)
+        TimelineReducer.upsertTurn(
+            &state,
+            Fixtures.runningTurn(
+                id: "tn_2",
+                waitKind: "declared",
+                waitJSON: #"{"kind":"input","title":"Second?","description":"","options":[],"phase":"input","request_id":""}"#
+            )
+        )
+        TimelineReducer.upsertJob(&state, oldWaitingJob)
+        XCTAssertEqual(
+            state.turns["tn_2"]?.turn.waitingRequest?.title,
+            "Second?",
+            "a late old waiting frame cannot replace the new turn wait"
+        )
+        XCTAssertNil(state.turns["tn_2"]?.waitingJobID)
+        let oldJobFinished = Fixtures.job("""
+        {"job_id": "jb_1", "turn_id": "tn_2", "session_id": "cs_1", "kind": "step",
+         "step_id": "s1", "seq": 1, "provider": "opencode", "agent": null,
+         "status": "completed", "error_code": null, "error_message": null,
+         "created_at": "2026-11-01T10:05:00.000Z", "started_at": null,
+         "finished_at": "2026-11-01T10:06:00.000Z", "wait_kind": null,
+         "waiting_request": null, "step_type": "human"}
+        """)
+
+        TimelineReducer.upsertJob(&state, oldJobFinished)
+
+        XCTAssertEqual(state.turns["tn_2"]?.turn.waitKind, "declared")
+        XCTAssertEqual(state.turns["tn_2"]?.turn.waitingRequest?.title, "Second?")
+        XCTAssertEqual(state.waitingTurnEntry?.turn.turnID, "tn_2")
+    }
+
     func testJobFrameMirrorsWaitingRequestOntoTurn() {
         var state = TimelineState()
         TimelineReducer.upsertTurn(&state, Fixtures.runningTurn(id: "tn_2"))
@@ -226,6 +370,17 @@ final class TimelineStateTests: XCTestCase {
         XCTAssertEqual(state.turns["tn_2"]?.turn.waitKind, "agent_question")
         XCTAssertEqual(state.turns["tn_2"]?.turn.waitingRequest?.requestID, "hr_1")
         XCTAssertEqual(state.waitingTurnEntry?.turn.turnID, "tn_2")
+
+        // A repeated turn frame for the same wait keeps its job association.
+        TimelineReducer.upsertTurn(
+            &state,
+            Fixtures.runningTurn(
+                id: "tn_2",
+                waitKind: "agent_question",
+                waitJSON: #"{"kind":"question","title":"DB?","description":"","options":["PostgreSQL","MySQL"],"request_id":"hr_1"}"#
+            )
+        )
+        XCTAssertEqual(state.turns["tn_2"]?.waitingJobID, "jb_1")
 
         // The answer moves the job back to running; the mirror clears.
         let resumed = Fixtures.job("""
@@ -279,10 +434,7 @@ final class TimelineStateTests: XCTestCase {
 
     // MARK: - Rows and grouping
 
-    /// The design groups sub-agent output by `job_id` and `subagent`: two
-    /// jobs running the same sub-agent name stay in separate groups so each
-    /// keeps its own expansion state (review finding 5).
-    func testSameSubagentNameInDifferentJobsFormsSeparateGroups() {
+    func testSameSubagentNameInDifferentJobsFormsOneGroup() {
         var state = TimelineState()
         state.turns["tn_2"] = TurnEntry(turn: Fixtures.runningTurn(id: "tn_2"))
         TimelineReducer.upsertMessage(&state, Fixtures.messageItem(id: 2, text: "scout run one", subagent: "scout", turnID: "tn_2"))
@@ -295,22 +447,28 @@ final class TimelineStateTests: XCTestCase {
             startedAt: second.startedAt, endedAt: nil, jobID: "jb_2", requestID: nil
         )
         TimelineReducer.upsertMessage(&state, withJob)
-        let groups = ConsoleRowBuilder.groups(for: state.turns["tn_2"]!)
-        let scoutGroups = groups.filter { $0.subagent == "scout" }
-        XCTAssertEqual(scoutGroups.count, 2, "same name, different jobs -> separate groups")
-        XCTAssertEqual(Set(scoutGroups.map { $0.jobID }), [nil, "jb_2"])
-        XCTAssertTrue(scoutGroups.contains { $0.displayName.contains("jb_2") || $0.displayName.contains("scout") })
+        let nodes = ConsoleRowBuilder.segments(for: state.turns["tn_2"]!).flatMap(\.nodes)
+        let scoutGroups = nodes.compactMap { node -> SubagentGroup? in
+            if case .subagentGroup(let group) = node, group.name == "scout" { return group }
+            return nil
+        }
+        XCTAssertEqual(scoutGroups.count, 1)
+        XCTAssertEqual(scoutGroups.first?.rows.count, 2)
     }
 
-    func testChunkEventRecordsOwningJobForGrouping() {
+    func testChunkIdentityDoesNotSplitByJob() {
         var state = TimelineState()
         TimelineReducer.upsertTurn(&state, Fixtures.runningTurn(id: "tn_2"))
         TimelineReducer.applyEvent(
             &state, event: Fixtures.chunkEvent(seq: 1, eventID: "c1", messageID: "mA", text: "Hi", subagent: "scout"),
             frameTurnID: "tn_2", frameJobID: "jb_scout"
         )
-        let live = state.turns["tn_2"]?.liveMessages.first
-        XCTAssertEqual(live?.jobID, "jb_scout", "the streaming bubble keeps its job for grouping")
+        TimelineReducer.applyEvent(
+            &state, event: Fixtures.chunkEvent(seq: 2, eventID: "c2", messageID: "mA", text: " there", subagent: "scout"),
+            frameTurnID: "tn_2", frameJobID: "jb_other"
+        )
+        XCTAssertEqual(state.turns["tn_2"]?.liveMessages.count, 1)
+        XCTAssertEqual(state.turns["tn_2"]?.liveMessages.first?.text, "Hi there")
     }
 
     func testSubagentGroupsKeepMainFirstAndPreserveOrder() {
@@ -322,10 +480,12 @@ final class TimelineStateTests: XCTestCase {
         TimelineReducer.upsertMessage(&state, Fixtures.messageItem(id: 1, text: "user input", role: "user", origin: "podium", turnID: "tn_2"))
         TimelineReducer.upsertMessage(&state, Fixtures.messageItem(id: 4, text: "scout more", subagent: "scout", turnID: "tn_2"))
 
-        let groups = ConsoleRowBuilder.groups(for: state.turns["tn_2"]!)
-        XCTAssertEqual(groups.first?.isMain, true)
-        XCTAssertEqual(groups.first?.rows.count, 2, "user input + main answer")
-        let scout = groups.first { $0.subagent == "scout" }
+        let nodes = ConsoleRowBuilder.segments(for: state.turns["tn_2"]!).flatMap(\.nodes)
+        XCTAssertEqual(nodes.map(\.id), ["u1", "subscout", "m3"])
+        let scout = nodes.compactMap { node -> SubagentGroup? in
+            if case .subagentGroup(let group) = node { return group }
+            return nil
+        }.first
         XCTAssertEqual(scout?.rows.count, 2)
         XCTAssertEqual(scout?.rows.map { row in
             if case .message(let m) = row { return m.id } else { return -1 }
@@ -349,16 +509,20 @@ final class TimelineStateTests: XCTestCase {
             frameTurnID: "tn_2", frameJobID: nil
         )
         TimelineReducer.upsertMessage(&state, Fixtures.messageItem(id: 2, text: "question context", role: "user", origin: "podium", turnID: "tn_2"))
-        TimelineReducer.upsertMessage(&state, Fixtures.messageItem(id: 3, text: "PostgreSQL", origin: "human", turnID: "tn_2", requestID: "hr_1"))
+        TimelineReducer.upsertMessage(&state, Fixtures.messageItem(
+            id: 3, text: "PostgreSQL", role: "user", origin: "human",
+            turnID: "tn_2", requestID: "hr_1"
+        ))
 
         let rows = ConsoleRowBuilder.rows(for: state.turns["tn_2"]!)
         let requestRow = rows.first {
-            if case .humanRequest(let request, _) = $0 { return request.requestID == "hr_1" }
+            if case .humanRequest(let request, _, _) = $0 { return request.requestID == "hr_1" }
             return false
         }
-        guard case .humanRequest(_, let answer)? = requestRow else {
+        guard case .humanRequest(_, let answers, let outcome)? = requestRow else {
             return XCTFail("the request row is missing")
         }
-        XCTAssertEqual(answer, "PostgreSQL")
+        XCTAssertEqual(answers, ["PostgreSQL"])
+        XCTAssertEqual(outcome, "answered")
     }
 }

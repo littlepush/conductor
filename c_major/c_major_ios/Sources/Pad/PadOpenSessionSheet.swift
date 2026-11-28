@@ -142,6 +142,7 @@ struct PadHistoryListView: View {
                         selected: row.sessionID == selectedID,
                         palette: palette,
                         onTap: { selectedID = row.sessionID },
+                        showsTimestamp: true,
                         onDelete: {
                             pendingDelete = row
                             confirmingDelete = true

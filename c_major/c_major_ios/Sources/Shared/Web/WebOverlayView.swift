@@ -147,8 +147,12 @@ struct WebPageContainer: View {
         // The background must reach into the safe-area insets, or the
         // underlying app's bars peek out above and below the container.
         .background(palette.color(.contentBackground).ignoresSafeArea())
-        .sheet(isPresented: $showingSwitcher) {
+        .popover(isPresented: $showingSwitcher, arrowEdge: .bottom) {
             WebPageSwitcherSheet(store: store, currentPageID: page.id)
+                .frame(idealWidth: 365, minHeight: 230)
+                .presentationCompactAdaptation(.sheet)
+                .presentationDetents([.height(258)])
+                .presentationDragIndicator(.visible)
         }
     }
 
@@ -157,24 +161,33 @@ struct WebPageContainer: View {
             Button {
                 store.close(id: page.id)
             } label: {
-                Image(systemName: "xmark")
-                    .frame(width: 44, height: 44)
+                DesignIcon("BrowserCloseIcon", size: 15)
+                    .foregroundStyle(palette.color(.primaryText))
+                    .frame(
+                        width: BrowserControlMetrics.closeSurfaceSide,
+                        height: BrowserControlMetrics.closeSurfaceSide
+                    )
                     .background(palette.color(.selectedBackground), in: Circle())
+                    .frame(
+                        width: CampusControlMetrics.touchTarget,
+                        height: CampusControlMetrics.touchTarget
+                    )
             }
+            .buttonStyle(.plain)
             .accessibilityLabel("Close the page")
 
-            Image(systemName: "lock.fill")
-                .font(.caption2)
-                .foregroundStyle(.secondary)
+            DesignIcon("BrowserLockIcon", size: 14)
+                .foregroundStyle(palette.color(.secondaryText))
 
             VStack(alignment: .leading, spacing: 1) {
                 Text(page.url.host ?? page.displayTitle)
-                    .font(.subheadline.weight(.semibold))
+                    .campusTextStyle(.body)
+                    .foregroundStyle(palette.color(.primaryText))
                     .lineLimit(1)
                 if page.displayTitle != page.url.host {
                     Text(page.displayTitle)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .campusTextStyle(.caption)
+                        .foregroundStyle(palette.color(.secondaryText))
                         .lineLimit(1)
                 }
             }
@@ -185,34 +198,56 @@ struct WebPageContainer: View {
                 Button {
                     store.toggleFullScreen()
                 } label: {
-                    Image(systemName: store.isFullScreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
-                        .frame(width: 44, height: 44)
+                    DesignIcon(
+                        store.isFullScreen ? "BrowserCollapseIcon" : "BrowserExpandIcon",
+                        size: 15
+                    )
+                        .frame(
+                            width: CampusControlMetrics.touchTarget,
+                            height: CampusControlMetrics.touchTarget
+                        )
                 }
+                .buttonStyle(.plain)
                 .accessibilityLabel(store.isFullScreen ? "Show beside the session" : "Fill the window")
             }
 
             Button {
                 store.collapse()
             } label: {
-                Label("Minimize", systemImage: "rectangle.bottomthird.inset.filled")
-                    .font(.caption.weight(.medium))
-                    .frame(minHeight: 44)
+                Label {
+                    Text("Minimize")
+                } icon: {
+                    DesignIcon("BrowserMinimizeIcon", size: 16)
+                }
+                    .campusTextStyle(.caption)
+                    .foregroundStyle(palette.color(.primaryText))
+                    .frame(
+                        width: BrowserControlMetrics.minimizeSurfaceWidth,
+                        height: BrowserControlMetrics.minimizeSurfaceHeight
+                    )
+                    .background(
+                        palette.color(.secondaryActionBackground),
+                        in: Capsule(style: .continuous)
+                    )
+                    .frame(minHeight: CampusControlMetrics.touchTarget)
             }
+            .buttonStyle(.plain)
             .accessibilityLabel("Collapse the page to a floating button")
         }
         .padding(.horizontal, 8)
-        .background(palette.color(.bgPanel))
+        .frame(minHeight: BrowserControlMetrics.toolbarHeight)
+        .background(palette.color(.navigationBackground))
     }
 
     private var bottomBar: some View {
         HStack(spacing: 14) {
             Button(action: store.goBack) {
-                Image(systemName: "chevron.left").frame(width: 44, height: 44)
+                DesignIcon("BrowserBackIcon", size: 17).frame(width: 44, height: 44)
             }
             .disabled(!page.canGoBack)
             .accessibilityLabel("Go back")
             Button(action: store.goForward) {
-                Image(systemName: "chevron.right").frame(width: 44, height: 44)
+                DesignIcon("BrowserForwardIcon", size: 17).frame(width: 44, height: 44)
             }
             .disabled(!page.canGoForward)
             .accessibilityLabel("Go forward")
@@ -220,24 +255,28 @@ struct WebPageContainer: View {
             Button {
                 showingSwitcher = true
             } label: {
-                Label("\(store.pages.count) web page\(store.pages.count == 1 ? "" : "s")", systemImage: "square.on.square")
+                Label {
+                    Text("\(store.pages.count) web page\(store.pages.count == 1 ? "" : "s")")
+                } icon: {
+                    DesignIcon("BrowserLayersIcon", size: 15)
+                }
                     .font(.caption)
                     .frame(minHeight: 44)
             }
             Spacer()
             Button(action: store.reloadActive) {
-                Image(systemName: "arrow.clockwise").frame(width: 44, height: 44)
+                DesignIcon("BrowserRefreshIcon", size: 18).frame(width: 44, height: 44)
             }
             .accessibilityLabel("Reload the page")
         }
         .padding(.horizontal, 8)
-        .background(palette.color(.bgPanel))
+        .frame(minHeight: BrowserControlMetrics.toolbarHeight)
+        .background(palette.color(.navigationBackground))
     }
 
     private func errorView(_ message: String) -> some View {
         VStack(spacing: 12) {
-            Image(systemName: "wifi.exclamationmark")
-                .font(.largeTitle)
+            DesignIcon("BrowserWebIcon", size: 24)
                 .foregroundStyle(.secondary)
             Text(message)
                 .font(.footnote)
@@ -245,14 +284,16 @@ struct WebPageContainer: View {
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 24)
             HStack(spacing: 12) {
-                Button("Retry") {
+                CampusButton(title: "Retry", systemImage: "arrow.clockwise", style: .primary) {
                     store.retryActive()
                 }
-                .buttonStyle(.borderedProminent)
-                Button("Close") {
+                CampusButton(
+                    title: "Close",
+                    systemImage: "xmark",
+                    role: .destructive
+                ) {
                     store.close(id: page.id)
                 }
-                .buttonStyle(.bordered)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -266,72 +307,95 @@ struct WebPageSwitcherSheet: View {
     let store: WebPageStore
     let currentPageID: UUID
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.skinPalette) private var palette
 
     var body: some View {
-        NavigationStack {
-            Group {
-                if store.pages.isEmpty {
-                    Text("No web pages are open")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                } else {
-                    List(store.pages) { page in
-                        Button {
-                            store.activate(id: page.id)
-                            dismiss()
-                        } label: {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Web pages")
+                    .campusTextStyle(.control)
+                    .foregroundStyle(palette.color(.primaryText))
+                Spacer()
+                Button("Done") {
+                    dismiss()
+                }
+                .buttonStyle(.plain)
+                .campusTextStyle(.caption)
+                .foregroundStyle(palette.color(.activeText))
+                .frame(minWidth: CampusControlMetrics.touchTarget, minHeight: CampusControlMetrics.touchTarget)
+            }
+
+            if store.pages.isEmpty {
+                Text("No web pages are open")
+                    .campusTextStyle(.caption)
+                    .foregroundStyle(palette.color(.secondaryText))
+                    .frame(maxWidth: .infinity, minHeight: 80)
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 4) {
+                        ForEach(store.pages) { page in
                             switcherRow(page)
                         }
-                        // The plain style keeps the switch row from
-                        // tinting the nested close button.
-                        .buttonStyle(.plain)
                     }
                 }
-            }
-            .navigationTitle("Web pages")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        dismiss()
-                    } label: {
-                        Image(systemName: "xmark")
-                    }
-                    .accessibilityLabel("Close the page list")
-                }
+                .scrollIndicators(.hidden)
             }
         }
-        .presentationDetents([.medium, .large])
+        .padding(.horizontal, 16)
+        .padding(.bottom, 14)
+        .background(palette.color(.navigationBackground))
     }
 
-    /// One switcher row: the page's title and host, a check for the
+    /// One switcher row: the page's title and complete URL, a check for the
     /// current page, and the row's own close button.
     private func switcherRow(_ page: WebPageState) -> some View {
-        HStack {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(page.displayTitle)
-                    .font(.subheadline)
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                Text(page.url.host ?? page.url.absoluteString)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+        HStack(spacing: 4) {
+            Button {
+                store.activate(id: page.id)
+                dismiss()
+            } label: {
+                HStack(spacing: 12) {
+                    DesignIcon("BrowserWebIcon", size: 21)
+                        .foregroundStyle(palette.color(.primaryText))
+                        .frame(width: 28, height: 28)
+                        .background(
+                            palette.color(.secondaryActionBackground),
+                            in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        )
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(page.displayTitle)
+                            .campusTextStyle(.body)
+                            .foregroundStyle(palette.color(.primaryText))
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text(page.url.absoluteString)
+                            .campusTextStyle(.metadata)
+                            .foregroundStyle(palette.color(.secondaryText))
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityLabel(page.url.absoluteString)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    Spacer(minLength: 8)
+                    if page.id == currentPageID {
+                        DesignIcon("DesignSymbolCheckmark", size: 11)
+                            .foregroundStyle(palette.color(.activeText))
+                    }
+                }
+                .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+                .contentShape(Rectangle())
             }
-            Spacer()
-            if page.id == currentPageID {
-                Image(systemName: "checkmark")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
+            .buttonStyle(.plain)
+
             Button {
                 store.close(id: page.id)
             } label: {
-                Image(systemName: "xmark")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .frame(width: 44, height: 44)
+                DesignIcon("BrowserCloseIcon", size: 15)
+                    .foregroundStyle(palette.color(.primaryText))
+                    .frame(
+                        width: CampusControlMetrics.touchTarget,
+                        height: CampusControlMetrics.touchTarget
+                    )
             }
+            .buttonStyle(.plain)
             .accessibilityLabel("Close \(page.displayTitle)")
         }
     }
@@ -347,6 +411,7 @@ private struct FloatingWebButton: View {
     let bounds: CGRect
 
     @State private var dragOffset: CGSize = .zero
+    @Environment(\.skinPalette) private var palette
 
     private var currentPoint: CGPoint {
         CGPoint(x: point.x + dragOffset.width, y: point.y + dragOffset.height)
@@ -356,6 +421,28 @@ private struct FloatingWebButton: View {
         button
             .position(FloatingButtonLayout.clamp(point: currentPoint, in: bounds))
             .gesture(drag)
+            .contextMenu {
+                Button {
+                    moveToOppositeEdge()
+                } label: {
+                    Label {
+                        Text(point.x <= bounds.midX ? "Move to right edge" : "Move to left edge")
+                    } icon: {
+                        DesignIcon("BrowserMoveIcon", size: 17)
+                    }
+                }
+                Button(role: .destructive) {
+                    if let pageID = store.activePageID {
+                        store.close(id: pageID)
+                    }
+                } label: {
+                    Label {
+                        Text("Close page")
+                    } icon: {
+                        DesignIcon("BrowserCloseIcon", size: 15)
+                    }
+                }
+            }
     }
 
     private var button: some View {
@@ -364,16 +451,53 @@ private struct FloatingWebButton: View {
         } label: {
             ZStack {
                 Circle()
-                    .fill(.thinMaterial)
-                    .overlay(Circle().strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5))
-                    .shadow(color: .black.opacity(0.18), radius: 4, y: 2)
-                Image(systemName: "safari")
-                    .font(.system(size: 18, weight: .medium))
+                    .stroke(palette.color(.metadataText).opacity(0.08), lineWidth: 1)
+                    .frame(width: 54, height: 54)
+                Circle()
+                    .stroke(palette.color(.metadataText).opacity(0.11), lineWidth: 1)
+                    .frame(width: 49, height: 49)
+                Circle()
+                    .fill(palette.color(.secondaryActionBackground))
+                    .overlay(
+                        Circle().strokeBorder(
+                            palette.color(.metadataText).opacity(0.16),
+                            lineWidth: 0.5
+                        )
+                    )
+                    .frame(
+                        width: BrowserControlMetrics.floatingSurfaceSide,
+                        height: BrowserControlMetrics.floatingSurfaceSide
+                    )
+                    .shadow(color: .black.opacity(0.12), radius: 4, y: 2)
+                DesignIcon("BrowserWebIcon", size: 21)
+                    .foregroundStyle(palette.color(.primaryText))
+                if store.pages.count > 1 {
+                    Text("\(store.pages.count)")
+                        .campusTextStyle(.caption)
+                        .foregroundStyle(palette.color(.activeText))
+                        .frame(
+                            width: BrowserControlMetrics.floatingBadgeSide,
+                            height: BrowserControlMetrics.floatingBadgeSide
+                        )
+                        .background(palette.color(.selectedBackground), in: Circle())
+                        .offset(x: 19, y: -19)
+                }
             }
             .frame(width: FloatingButtonLayout.side, height: FloatingButtonLayout.side)
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Show the web page again")
+        .accessibilityValue(
+            store.pages.count == 1 ? "1 open page" : "\(store.pages.count) open pages"
+        )
+    }
+
+    private func moveToOppositeEdge() {
+        let targetX = point.x <= bounds.midX ? bounds.maxX : bounds.minX
+        store.snapFloatingButton(
+            point: CGPoint(x: targetX, y: point.y),
+            in: bounds
+        )
     }
 
     private var drag: some Gesture {

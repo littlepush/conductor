@@ -96,6 +96,17 @@ final class SessionConsoleModelTests: XCTestCase {
         )
     }
 
+    func testCreatedSessionConsumesOnePendingFollowRequest() {
+        TimelineFollowRequestStore.request(
+            serverID: server.id, sessionID: sessionID
+        )
+        let first = makeModel(transport: ReplayingWebSocketTransport(scripts: []))
+        let second = makeModel(transport: ReplayingWebSocketTransport(scripts: []))
+
+        XCTAssertEqual(first.timelineFollowRequestID, 1)
+        XCTAssertEqual(second.timelineFollowRequestID, 0)
+    }
+
     /// Polls a main-actor condition with a deadline, so tests wait for the
     /// async load loop instead of sleeping fixed amounts.
     private func waitUntil(
@@ -311,6 +322,65 @@ final class SessionConsoleModelTests: XCTestCase {
         model.stop()
     }
 
+    func testSubmitHumanAnswerRefreshesTheTurnMessages() async throws {
+        installHistoryHandler()
+        let fallback = MockURLProtocol.handler
+        MockURLProtocol.handler = { request in
+            let path = request.url?.path ?? ""
+            func json(_ status: Int, _ body: String) -> (HTTPURLResponse, Data) {
+                let response = HTTPURLResponse(
+                    url: request.url!, statusCode: status, httpVersion: "HTTP/1.1",
+                    headerFields: ["Content-Type": "application/json"]
+                )!
+                return (response, Data(body.utf8))
+            }
+            if path == "/api/sessions/cs_1/turns/tn_done/human-input" {
+                return json(200, #"{"job_id":"jb_done","status":"completed"}"#)
+            }
+            if path == "/api/sessions/cs_1/turns/tn_done" {
+                return json(200, """
+                {"turn_id":"tn_done","session_id":"cs_1","provider":"opencode",
+                 "agent":null,"thought_level":null,"model":null,"workdir":"/tmp",
+                 "status":"completed","stop_reason":null,"error_code":null,
+                 "error_message":null,"created_at":"2026-11-01T10:00:00.000Z",
+                 "started_at":null,"finished_at":"2026-11-01T10:00:02.000Z","usage":null,
+                 "response":"done","resumed_from":null,"wait_kind":null,
+                 "waiting_request":null,"steps_total":1}
+                """)
+            }
+            if path == "/api/sessions/cs_1/turns/tn_done/messages" {
+                return json(200, """
+                {"items":[
+                  {"id":2,"turn_id":"tn_done","session_id":"cs_1","message_id":"m2",
+                   "role":"assistant","subagent":null,"origin":"agent",
+                   "content":[{"type":"text","text":"answer accepted"}],
+                   "text":"answer accepted","synthetic_message_id":false,
+                   "started_at":"2026-11-01T10:00:02.000Z","ended_at":null,
+                   "job_id":"jb_done","request_id":null}
+                ],"total":1}
+                """)
+            }
+            if let fallback {
+                return try fallback(request)
+            }
+            throw URLError(.unsupportedURL)
+        }
+        let transport = ReplayingWebSocketTransport(scripts: [[
+            #"{"frame":"hello","version":"p","protocol":1}"#,
+            #"{"frame":"sub_ack","sub_id":"s1","scope":{"session_id":"cs_1"}}"#,
+        ]])
+        let model = makeModel(transport: transport)
+        model.start()
+        try await waitUntil { model.state.turns["tn_done"] != nil }
+
+        let success = await model.submitHumanAnswer(.text("answer"), turnID: "tn_done")
+
+        XCTAssertTrue(success)
+        XCTAssertEqual(model.state.turns["tn_done"]?.messages.last?.text, "answer accepted")
+        XCTAssertTrue(model.busyActions.isEmpty)
+        model.stop()
+    }
+
     /// A turn created while offline: the reconnect must treat it as new and
     /// load its jobs — the review found the known-check always passed
     /// because the fresh list had already been written into the state.
@@ -482,7 +552,30 @@ final class SessionConsoleModelTests: XCTestCase {
         model.start()
         XCTAssertEqual(model.waitingKey, "", "no wait before the load — the key is empty")
         try await waitUntil(timeout: 10) { model.state.turns["tn_new"]?.jobs.isEmpty == false }
-        XCTAssertEqual(model.waitingKey, "tn_new/declared//", "the declared wait without a request_id still changes the key")
+        XCTAssertEqual(
+            model.waitingKey,
+            "tn_new\u{0}jb_new\u{0}declared\u{0}\u{0}",
+            "the declared wait without a request_id still changes the key"
+        )
+        model.stop()
+    }
+
+    func testWaitingFallsBackToTheTurnBeforeTheJobArrives() async throws {
+        installHistoryHandler()
+        let transport = ReplayingWebSocketTransport(scripts: [[
+            #"{"frame":"hello","version":"p","protocol":1}"#,
+            #"{"frame":"sub_ack","sub_id":"s1","scope":{"session_id":"cs_1"}}"#,
+            #"{"frame":"turn","turn_id":"tn_wait","turn":{"turn_id":"tn_wait","session_id":"cs_1","provider":"opencode","agent":null,"thought_level":null,"model":null,"workdir":"/tmp","status":"running","stop_reason":null,"error_code":null,"error_message":null,"created_at":"2026-11-01T10:09:00.000Z","started_at":null,"finished_at":null,"usage":null,"response":null,"resumed_from":null,"wait_kind":"declared","waiting_request":{"kind":"input","title":"Notes?","description":"","options":[],"phase":"input"},"steps_total":1}}"#,
+        ]])
+        let model = makeModel(transport: transport)
+        model.start()
+
+        try await waitUntil { model.state.turns["tn_wait"] != nil }
+
+        XCTAssertEqual(model.waiting?.turn.turnID, "tn_wait")
+        XCTAssertNil(model.waiting?.jobID)
+        XCTAssertEqual(model.waiting?.request.title, "Notes?")
+        XCTAssertEqual(model.waiting?.turn.waitKind, "declared")
         model.stop()
     }
 

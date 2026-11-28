@@ -4,6 +4,29 @@ import SwiftUI
 /// four rows — sync, AGENTS.md, MCP servers, skills — each opening its
 /// management sub-page in place of the hub.
 struct ExtensionsPage: View {
+    private enum HubIcon {
+        case sync
+        case agents
+        case mcpServers
+        case skills
+
+        var assetName: String {
+            switch self {
+            case .sync: "SettingsExtensionsSyncIcon"
+            case .agents: "SettingsExtensionsAgentsIcon"
+            case .mcpServers: "SettingsExtensionsMCPServersIcon"
+            case .skills: "SettingsExtensionsSkillsIcon"
+            }
+        }
+    }
+
+    private enum HubLayout {
+        static let rowSpacing: CGFloat = 56
+        static let groupSpacing: CGFloat = 56
+        static let maximumWidth: CGFloat = 858
+        static let actionWidth: CGFloat = 142
+    }
+
     @ObservedObject var manager: ConnectionManager
     @Binding var detailTitle: String?
     @Binding var agentsDrafts: [String: String]
@@ -68,98 +91,90 @@ struct ExtensionsPage: View {
     // MARK: Hub (settings/17)
 
     private var hub: some View {
-        VStack(alignment: .leading, spacing: 24) {
-            hubRow(
-                icon: "arrow.triangle.2.circlepath",
-                title: "Sync",
-                subtitle: "Publish extension changes to the configured providers.",
-                action: .button(
-                    title: model.syncBusy ? "Syncing…" : "Sync now",
-                    style: .primary
-                ) {
-                    Task { await model.triggerSync() }
-                },
-                onTap: { area = .sync }
-            )
-            hubRow(
-                icon: "doc.text",
-                title: "AGENTS.md",
-                subtitle: "Global instructions and provider-specific sections.",
-                action: .button(title: "Edit", style: .secondary) {
-                    area = .agentsMD
-                },
-                onTap: { area = .agentsMD }
-            )
-            .padding(.bottom, 40)
-            hubRow(
-                icon: "rectangle.stack",
-                title: "MCP servers",
-                subtitle: "Shared server definitions and provider overrides.",
-                action: .button(title: "Manage", style: .secondary) {
-                    area = .mcp
-                },
-                onTap: { area = .mcp }
-            )
-            hubRow(
-                icon: "square.stack.3d.up",
-                title: "Skills",
-                subtitle: "Single-file skills and their SKILL.md content.",
-                action: .button(title: "Manage", style: .secondary) {
-                    area = .skills
-                },
-                onTap: { area = .skills }
-            )
+        VStack(alignment: .leading, spacing: HubLayout.groupSpacing) {
+            VStack(alignment: .leading, spacing: HubLayout.rowSpacing) {
+                hubRow(
+                    icon: .sync,
+                    title: "Sync",
+                    subtitle: "Publish extension changes to the configured providers.",
+                    action: .button(
+                        title: model.syncBusy ? "Syncing…" : "Sync now",
+                        surface: .accented
+                    ) {
+                        Task { await model.triggerSync() }
+                    },
+                    onTap: { area = .sync }
+                )
+                hubRow(
+                    icon: .agents,
+                    title: "AGENTS.md",
+                    subtitle: "Global instructions and provider-specific sections.",
+                    action: .button(title: "Edit", surface: .filled) {
+                        area = .agentsMD
+                    },
+                    onTap: { area = .agentsMD }
+                )
+            }
+            VStack(alignment: .leading, spacing: HubLayout.rowSpacing) {
+                hubRow(
+                    icon: .mcpServers,
+                    title: "MCP servers",
+                    subtitle: "Shared server definitions and provider overrides.",
+                    action: .button(title: "Manage", surface: .filled) {
+                        area = .mcp
+                    },
+                    onTap: { area = .mcp }
+                )
+                hubRow(
+                    icon: .skills,
+                    title: "Skills",
+                    subtitle: "Single-file skills and their SKILL.md content.",
+                    action: .button(title: "Manage", surface: .filled) {
+                        area = .skills
+                    },
+                    onTap: { area = .skills }
+                )
+            }
         }
-        .padding(.top, -2)
+        .frame(maxWidth: HubLayout.maximumWidth, alignment: .leading)
     }
 
     private enum HubAction {
         case button(
             title: String,
-            style: CampusButton.Style,
+            surface: CampusButton.SecondarySurface,
             action: () -> Void
         )
     }
 
     private func hubRow(
-        icon: String,
+        icon: HubIcon,
         title: String,
         subtitle: String,
         action: HubAction,
         onTap: @escaping () -> Void
     ) -> some View {
-        HStack(spacing: 14) {
-            Button(action: onTap) {
-                HStack(spacing: 14) {
-                    Image(systemName: icon)
-                        .font(.system(size: 15))
-                        .foregroundStyle(palette.color(.textSecondary))
-                        .frame(width: 24)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(title)
-                            .font(.system(size: 15, weight: .bold))
-                            .foregroundStyle(palette.color(.textPrimary))
-                        Text(subtitle)
-                            .font(.system(size: 13))
-                            .foregroundStyle(palette.color(.textSecondary))
-                    }
-                    Spacer()
-                }
-                .frame(minHeight: 44)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(title)
+        CampusActionRow(
+            title: title,
+            detail: subtitle,
+            leadingAssetName: icon.assetName,
+            titleColor: palette.color(.choiceText),
+            detailColor: palette.color(.messageOptionsSecondaryText),
+            onActivate: onTap
+        ) {
             switch action {
-            case .button(let title, let style, let buttonAction):
+            case .button(let title, let surface, let buttonAction):
                 CampusButton(
                     title: title,
                     systemImage: nil,
-                    style: style,
+                    style: .secondary,
+                    roundedCornerStyle: .circular,
+                    secondarySurface: surface,
                     fillsWidth: true,
+                    labelStyle: .settingsAction,
                     action: buttonAction
                 )
-                .frame(width: 142)
+                .frame(minWidth: HubLayout.actionWidth)
                 .disabled(model.syncBusy && title == "Syncing…")
             }
         }
@@ -229,17 +244,19 @@ private struct SyncStatusBlock: View {
                     VStack(alignment: .leading, spacing: 0) {
                         ForEach(providers) { provider in
                             HStack(spacing: 12) {
-                                Image(systemName: "gearshape")
-                                    .font(.system(size: 14))
+                                DesignIcon("DesignSymbolGearshape", size: 14)
                                     .foregroundStyle(palette.color(.textSecondary))
                                     .frame(width: 20)
                                 Text(provider.name)
                                     .font(.system(size: 14, weight: .semibold, design: .monospaced))
                                     .foregroundStyle(palette.color(.textPrimary))
-                                Spacer()
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .layoutPriority(1)
+                                Spacer(minLength: 12)
                                 Text(provider.detail)
                                     .font(.system(size: 13))
                                     .foregroundStyle(palette.color(provider.succeeded ? .ok : .warn))
+                                    .fixedSize(horizontal: true, vertical: false)
                             }
                             .frame(minHeight: 52)
                             if provider.id != providers.last?.id {
@@ -283,7 +300,7 @@ private struct SyncStatusBlock: View {
     }
 
     private func badgeColor(_ status: String) -> Color {
-        switch status {
+        switch status.lowercased() {
         case "success", "completed": return palette.color(.ok)
         case "partial": return palette.color(.warn)
         case "failed": return palette.color(.err)
@@ -293,6 +310,9 @@ private struct SyncStatusBlock: View {
 
     private func short(_ iso: String?) -> String {
         guard let iso else { return "—" }
+        if SettingsVisualFixture.isEnabled {
+            return iso
+        }
         return String(iso.prefix(16)).replacingOccurrences(of: "T", with: " ")
     }
 }
@@ -544,6 +564,7 @@ private struct MCPBlock: View {
                 HStack(spacing: 6) {
                     Text(server.name)
                         .font(.subheadline.weight(.medium))
+                        .fixedSize(horizontal: false, vertical: true)
                     if let base = server.base {
                         Text(base.kind.rawValue)
                             .font(.caption2.weight(.semibold))
@@ -565,18 +586,20 @@ private struct MCPBlock: View {
                     .foregroundStyle(palette.color(.textSecondary))
                     .lineLimit(1)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             Spacer()
             Button {
                 showingEditor = .edit(server)
             } label: {
-                Image(systemName: "pencil")
+                DesignIcon("DesignSymbolPencil", size: 14)
             }
             .buttonStyle(.borderless)
             .accessibilityLabel("Edit \(server.name)")
             Button(role: .destructive) {
                 Task { await model.deleteMCPServer(id: server.id) }
             } label: {
-                Image(systemName: "trash")
+                Text("Delete")
+                    .font(.system(size: 12, weight: .medium))
             }
             .buttonStyle(.borderless)
             .accessibilityLabel("Delete \(server.name)")
@@ -669,7 +692,8 @@ struct MCPValueForm: View {
                     Button(role: .destructive) {
                         values.wrappedValue.removeValue(forKey: key)
                     } label: {
-                        Image(systemName: "minus.circle")
+                        Text("Remove")
+                            .font(.system(size: 12, weight: .medium))
                     }
                     .buttonStyle(.borderless)
                 }
@@ -765,7 +789,7 @@ struct MCPEditorSheet: View {
                 }
                 if let failureText {
                     Section {
-                        Label(failureText, systemImage: "exclamationmark.triangle")
+                        Text(failureText)
                             .font(.footnote)
                             .foregroundStyle(palette.color(.err))
                     }
@@ -904,33 +928,37 @@ private struct SkillsBlock: View {
 
     private func skillRow(_ skill: SkillSummary) -> some View {
         HStack(spacing: 10) {
-            Image(systemName: "sparkles")
+            DesignIcon("DesignSymbolSquareStack3dUp", size: 15)
                 .foregroundStyle(palette.color(.textSecondary))
             VStack(alignment: .leading, spacing: 2) {
                 Text(skill.name)
                     .font(.subheadline.weight(.medium))
+                    .fixedSize(horizontal: false, vertical: true)
                 if !skill.description.isEmpty {
                     Text(skill.description)
                         .font(.caption)
                         .foregroundStyle(palette.color(.textSecondary))
-                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             Spacer()
             Text("\(skill.fileCount) file\(skill.fileCount == 1 ? "" : "s")")
                 .font(.caption2)
                 .foregroundStyle(palette.color(.textSecondary))
+                .fixedSize(horizontal: true, vertical: false)
             Button {
                 editingSkill = skill
             } label: {
-                Image(systemName: "pencil")
+                DesignIcon("DesignSymbolPencil", size: 14)
             }
             .buttonStyle(.borderless)
             .accessibilityLabel("Edit \(skill.name)")
             Button(role: .destructive) {
                 Task { await model.deleteSkill(skillID: skill.id) }
             } label: {
-                Image(systemName: "trash")
+                Text("Delete")
+                    .font(.system(size: 12, weight: .medium))
             }
             .buttonStyle(.borderless)
             .accessibilityLabel("Delete \(skill.name)")
@@ -964,7 +992,7 @@ private struct SkillCreateSheet: View {
                 }
                 if let failureText {
                     Section {
-                        Label(failureText, systemImage: "exclamationmark.triangle")
+                        Text(failureText)
                             .font(.footnote)
                             .foregroundStyle(palette.color(.err))
                     }
@@ -1048,7 +1076,7 @@ private struct SkillEditorSheet: View {
                 }
                 if let failureText {
                     Section {
-                        Label(failureText, systemImage: "exclamationmark.triangle")
+                        Text(failureText)
                             .font(.footnote)
                             .foregroundStyle(palette.color(.err))
                     }

@@ -167,6 +167,18 @@ final class TemplateEditorModel: ObservableObject {
     /// `POST /api/templates/validate`. A 200 with a non-empty `errors` list
     /// means the body would be rejected at save; the document is untouched.
     func validate() async {
+        if SettingsVisualFixture.isEnabled {
+            validationRunning = true
+            defer { validationRunning = false }
+            validation = TemplateValidateResponse(
+                errors: SettingsVisualFixture.usesInvalidTemplateDestination
+                    ? ["Destination step \"deploy\" does not exist. Choose an existing step and validate again."]
+                    : [],
+                warnings: [],
+                issues: nil
+            )
+            return
+        }
         guard let repository = repository() else { return }
         validationRunning = true
         defer { validationRunning = false }

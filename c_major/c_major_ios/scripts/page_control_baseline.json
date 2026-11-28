@@ -1,0 +1,23 @@
+{
+  "Pad/PadOpenSessionSheet.swift": 2,
+  "Pad/PadOpenSessionWorkspace.swift": 3,
+  "Pad/PadShellView.swift": 2,
+  "Pad/Settings/AppearancePage.swift": 2,
+  "Pad/Settings/ExtensionsPage.swift": 10,
+  "Pad/Settings/TemplateEditorView.swift": 19,
+  "Shared/Views/ArtifactPages.swift": 4,
+  "Shared/Views/ComposerParts.swift": 2,
+  "Shared/Views/ComposerViews.swift": 6,
+  "Shared/Views/ConductorServicesView.swift": 2,
+  "Shared/Views/ConnectionFormView.swift": 1,
+  "Shared/Views/ConnectionListView.swift": 4,
+  "Shared/Views/FileContentView.swift": 7,
+  "Shared/Views/FileTreePage.swift": 1,
+  "Shared/Views/HumanRequestViews.swift": 5,
+  "Shared/Views/MessageTimelineView.swift": 7,
+  "Shared/Views/NewSessionView.swift": 10,
+  "Shared/Views/QueueDeckView.swift": 5,
+  "Shared/Views/SessionConsoleView.swift": 3,
+  "Shared/Views/SessionHomeView.swift": 11,
+  "Shared/Views/TerminalPage.swift": 2
+}

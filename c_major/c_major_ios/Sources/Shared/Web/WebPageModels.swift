@@ -49,6 +49,10 @@ struct WebPageState: Identifiable, Equatable {
 /// expanded page use the full available width.
 enum WebReaderLayout {
     static let pairedMinimumWidth: CGFloat = 900
+    static let pairedReaderMinimumWidth: CGFloat = 520
+    /// The 1194 pt Campus boards reserve 605 pt for the native app and
+    /// 589 pt for the web reader.
+    static let pairedReaderMaximumWidth: CGFloat = 589
 
     static func supportsPairedLayout(width: CGFloat, allowsPairedLayout: Bool) -> Bool {
         allowsPairedLayout && width >= pairedMinimumWidth
@@ -74,8 +78,21 @@ enum WebReaderLayout {
         ) else {
             return totalWidth
         }
-        return max(520, totalWidth * 0.5)
+        return min(
+            pairedReaderMaximumWidth,
+            max(pairedReaderMinimumWidth, totalWidth * 0.5)
+        )
     }
+}
+
+enum BrowserControlMetrics {
+    static let toolbarHeight: CGFloat = 52
+    static let closeSurfaceSide: CGFloat = 32
+    static let minimizeSurfaceWidth: CGFloat = 91
+    static let minimizeSurfaceHeight: CGFloat = 32
+    static let floatingCanvasSide: CGFloat = 54
+    static let floatingSurfaceSide: CGFloat = 44
+    static let floatingBadgeSide: CGFloat = 16
 }
 
 /// Pure geometry for the collapsed page's floating button (design §4.4):
@@ -86,11 +103,10 @@ enum WebReaderLayout {
 /// against keep-clear bands instead (design §4.4: the button must not
 /// cover sending, human answering or the system navigation).
 enum FloatingButtonLayout {
-    /// The button's side; round, so width and height match. Meets the 44 pt
-    /// minimum touch target.
-    static let side: CGFloat = 44
-    /// Extra breathing room between the button and the safe-area edge.
-    static let edgePadding: CGFloat = 8
+    /// The component board uses a 54 pt canvas around a 44 pt visible
+    /// circle, leaving room for its outline, shadow and page-count badge.
+    static let side = BrowserControlMetrics.floatingCanvasSide
+    static let edgePadding: CGFloat = 0
     /// The band below the safe-area top that stays button-free: the
     /// underlying app's bar row (back, files, terminal) is 44 pt tall
     /// right under the safe top, plus a margin.

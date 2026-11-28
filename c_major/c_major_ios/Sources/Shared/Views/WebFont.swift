@@ -8,15 +8,20 @@ enum CampusTypography {
     case sessionTitle
     case body
     case command
+    case choice
     case metadata
     case control
     case caption
+
+    // The Penpot choice-menu component specifies 12.2 pt type on a 17 pt line.
+    // Keeping these values together also makes menu wrapping use the rendered metrics.
 
     var size: CGFloat {
         switch self {
         case .sessionTitle: 23
         case .body: 15
         case .command: 13
+        case .choice: 12.2
         case .metadata: 12
         case .control: 15
         case .caption: 12
@@ -28,6 +33,7 @@ enum CampusTypography {
         case .sessionTitle: 28
         case .body: 21
         case .command: 18
+        case .choice: 17
         case .metadata: 17
         case .control: 20
         case .caption: 17
@@ -37,15 +43,22 @@ enum CampusTypography {
     var weight: Font.Weight {
         switch self {
         case .sessionTitle: .semibold
-        case .body, .command, .metadata, .caption: .regular
+        case .body, .command, .choice, .metadata, .caption: .regular
         case .control: .medium
         }
     }
 
     var design: Font.Design {
         switch self {
-        case .command, .metadata: .monospaced
+        case .command, .choice, .metadata: .monospaced
         case .sessionTitle, .body, .control, .caption: .default
+        }
+    }
+
+    var usesMonospacedDesign: Bool {
+        switch self {
+        case .command, .choice, .metadata: true
+        case .sessionTitle, .body, .control, .caption: false
         }
     }
 
@@ -53,8 +66,37 @@ enum CampusTypography {
         switch self {
         case .sessionTitle: .title2
         case .body: .body
-        case .command, .control: .callout
+        case .command, .choice, .control: .callout
         case .metadata, .caption: .caption
+        }
+    }
+
+    var uiTextStyle: UIFont.TextStyle {
+        switch self {
+        case .sessionTitle: .title2
+        case .body: .body
+        case .command, .choice, .control: .callout
+        case .metadata, .caption: .caption1
+        }
+    }
+
+    func scaledUIFont(monospaced: Bool? = nil) -> UIFont {
+        let usesMonospacedFont = monospaced ?? usesMonospacedDesign
+        let baseFont = usesMonospacedFont
+            ? UIFont.monospacedSystemFont(ofSize: size, weight: uiWeight)
+            : UIFont.systemFont(ofSize: size, weight: uiWeight)
+        return UIFontMetrics(forTextStyle: uiTextStyle).scaledFont(for: baseFont)
+    }
+
+    func scaledLineHeight() -> CGFloat {
+        UIFontMetrics(forTextStyle: uiTextStyle).scaledValue(for: lineHeight)
+    }
+
+    private var uiWeight: UIFont.Weight {
+        switch self {
+        case .sessionTitle: .semibold
+        case .body, .command, .choice, .metadata, .caption: .regular
+        case .control: .medium
         }
     }
 }

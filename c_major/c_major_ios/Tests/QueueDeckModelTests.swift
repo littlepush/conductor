@@ -7,6 +7,20 @@ import XCTest
 /// toast; the artifacts per turn load once per turn status.
 @MainActor
 final class QueueDeckModelTests: XCTestCase {
+    func testQueuePreviewMarksTruncatedTextAndPreservesShortText() {
+        XCTAssertEqual(QueuePromptPreview.text("  short prompt  ", limit: 80), "short prompt")
+        XCTAssertEqual(QueuePromptPreview.text("   ", limit: 80), "(attachments only)")
+        XCTAssertEqual(
+            QueuePromptPreview.text(String(repeating: "x", count: 81), limit: 80),
+            String(repeating: "x", count: 80) + "…"
+        )
+        XCTAssertEqual(QueuePromptPreview.clippedText("short prompt"), "short prompt")
+        XCTAssertEqual(
+            QueuePromptPreview.clippedText(String(repeating: "x", count: 80) + "…"),
+            String(repeating: "x", count: 80)
+        )
+    }
+
     private let sessionID = "cs_1"
     private var server: ServerConnection!
 
@@ -92,7 +106,7 @@ final class QueueDeckModelTests: XCTestCase {
                 if path.hasPrefix("/api/sessions/cs_1/queue/"), path.hasSuffix("/run") {
                     if runSucceeds {
                         Self.mockQueue.removeFirst(min(1, Self.mockQueue.count))
-                        return json(200, #"{"status": "running"}"#)
+                        return json(202, #"{"queue_id":"q_1","turn_id":"tn_queue","status":"pending"}"#)
                     }
                     return json(409, #"{"error":{"code":"session_busy","message":"cannot preempt"}}"#)
                 }
@@ -197,6 +211,85 @@ final class QueueDeckModelTests: XCTestCase {
         // The label is the tapped item's position (q2 = the second entry).
         XCTAssertEqual(label, "q2")
         XCTAssertEqual(queueID, "q_2")
+        XCTAssertTrue(model.actionError?.contains("cannot preempt") ?? false)
+        model.stop()
+    }
+
+    func testPreemptingRunDoesNotReportThatTheQueuedTurnStarted() async throws {
+        Self.mockQueue = ["q_1"]
+        installHandler(runSucceeds: true)
+        let fallback = MockURLProtocol.handler
+        MockURLProtocol.handler = { request in
+            let path = request.url?.path ?? ""
+            if path.hasSuffix("/queue/q_1/run") {
+                let response = HTTPURLResponse(
+                    url: request.url!, statusCode: 202, httpVersion: "HTTP/1.1",
+                    headerFields: ["Content-Type": "application/json"]
+                )!
+                return (
+                    response,
+                    Data(#"{"queue_id":"q_1","status":"preempting","preempting_turn_id":"tn_a"}"#.utf8)
+                )
+            }
+            return try fallback!(request)
+        }
+        let model = makeModel(transport: makeTransport())
+        model.start()
+        try await waitUntil { model.phase == .live && model.state.queue.count == 1 }
+
+        await model.runQueuedNow(try XCTUnwrap(model.state.queue.first))
+
+        guard case .preempting(let label) = model.queueRunStatus else {
+            return XCTFail("expected preempting, got \(model.queueRunStatus)")
+        }
+        XCTAssertEqual(label, "q1")
+        XCTAssertEqual(model.state.queue.count, 1)
+        model.stop()
+    }
+
+    func testFailedRunResponseShowsTheTurnFailureWithoutOfferingRetry() async throws {
+        Self.mockQueue = ["q_1"]
+        installHandler(runSucceeds: true)
+        let fallback = MockURLProtocol.handler
+        MockURLProtocol.handler = { request in
+            let path = request.url?.path ?? ""
+            func json(_ status: Int, _ body: String) -> (HTTPURLResponse, Data) {
+                let response = HTTPURLResponse(
+                    url: request.url!, statusCode: status, httpVersion: "HTTP/1.1",
+                    headerFields: ["Content-Type": "application/json"]
+                )!
+                return (response, Data(body.utf8))
+            }
+            if path.hasSuffix("/queue/q_1/run") {
+                Self.mockQueue = []
+                return json(
+                    202,
+                    #"{"queue_id":"q_1","turn_id":"tn_failed","status":"failed"}"#
+                )
+            }
+            if path == "/api/sessions/cs_1/turns/tn_failed" {
+                return json(200, """
+                {"turn_id":"tn_failed","session_id":"cs_1","provider":"opencode",
+                 "agent":null,"thought_level":null,"model":null,"workdir":"/tmp",
+                 "status":"failed","stop_reason":"dequeue_failed","error_code":"spawn_failed",
+                 "error_message":"could not start","created_at":"2026-11-01T10:10:00.000Z",
+                 "started_at":null,"finished_at":"2026-11-01T10:10:01.000Z","usage":null,
+                 "response":null,"resumed_from":null,"wait_kind":null,"waiting_request":null,
+                 "steps_total":1,"template_name":null}
+                """)
+            }
+            return try fallback!(request)
+        }
+        let model = makeModel(transport: makeTransport())
+        model.start()
+        try await waitUntil { model.phase == .live && model.state.queue.count == 1 }
+
+        await model.runQueuedNow(try XCTUnwrap(model.state.queue.first))
+
+        XCTAssertEqual(model.queueRunStatus, .idle)
+        XCTAssertTrue(model.actionError?.contains("failed turn") ?? false)
+        XCTAssertEqual(model.state.turns["tn_failed"]?.turn.status, "failed")
+        XCTAssertTrue(model.state.queue.isEmpty)
         model.stop()
     }
 

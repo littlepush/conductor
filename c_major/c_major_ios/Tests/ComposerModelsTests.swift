@@ -27,6 +27,205 @@ final class ComposerModelsTests: XCTestCase {
         XCTAssertEqual(ComposerLayout.phoneHeight, 78)
         XCTAssertEqual(ComposerLayout.padHeight, 73)
         XCTAssertEqual(ComposerLayout.optionsHitHeight, 44)
+        XCTAssertEqual(ComposerLayout.choiceRowHeight, 35)
+        XCTAssertEqual(ComposerLayout.choiceRowSpacing, 3)
+        XCTAssertEqual(ComposerLayout.choiceMenuTopInset, 7)
+        XCTAssertEqual(ComposerLayout.choiceMenuBottomInset, 8)
+        XCTAssertEqual(ComposerLayout.choiceMenuHorizontalInset, 5)
+        XCTAssertEqual(ComposerLayout.choiceMenuMaximumHeight, 216)
+        XCTAssertEqual(ComposerLayout.choiceMenuVerticalOffset, 4)
+        XCTAssertEqual(ComposerLayout.choiceMenuAboveVerticalOffset, 7)
+        XCTAssertEqual(ComposerLayout.choiceMonospacedTextHorizontalOffset, 0.5)
+        XCTAssertEqual(ComposerLayout.choiceMenuBackgroundRole, .appearanceCardBackground)
+        XCTAssertEqual(ComposerLayout.choiceTitleWrapInset, 16)
+        XCTAssertEqual(
+            ComposerLayout.emptyChoiceLabel(field: .agent, placeholder: "auto"),
+            "None"
+        )
+        XCTAssertEqual(
+            ComposerLayout.emptyChoiceLabel(field: .thought, placeholder: "Default"),
+            "None"
+        )
+        XCTAssertEqual(
+            ComposerLayout.emptyChoiceLabel(field: .model, placeholder: "Default"),
+            "None"
+        )
+        XCTAssertTrue(
+            ComposerLayout.marksEmptyChoiceSelected(field: .agent, selectedValue: nil)
+        )
+        XCTAssertFalse(
+            ComposerLayout.marksEmptyChoiceSelected(field: .thought, selectedValue: nil)
+        )
+        XCTAssertFalse(
+            ComposerLayout.marksEmptyChoiceSelected(field: .model, selectedValue: nil)
+        )
+        XCTAssertFalse(
+            ComposerLayout.marksEmptyChoiceSelected(field: .thought, selectedValue: "high")
+        )
+        XCTAssertEqual(ChoiceLabelArtwork.width, 233)
+        XCTAssertEqual(ChoiceLabelArtwork.height, 35)
+        XCTAssertTrue(
+            ChoiceLabelArtwork.canRender(
+                palette: SkinPalette(.silver),
+                dynamicTypeSize: .medium
+            )
+        )
+        XCTAssertFalse(
+            ChoiceLabelArtwork.canRender(
+                palette: SkinPalette(.paper),
+                dynamicTypeSize: .medium
+            )
+        )
+        XCTAssertFalse(
+            ChoiceLabelArtwork.canRender(
+                palette: SkinPalette(colors: ["bg-base": "#FFFFFF"]),
+                dynamicTypeSize: .medium
+            )
+        )
+        XCTAssertFalse(
+            ChoiceLabelArtwork.canRender(
+                palette: SkinPalette(.silver),
+                dynamicTypeSize: .large
+            )
+        )
+        XCTAssertTrue(
+            MessageOptionsArtwork.canRender(
+                palette: SkinPalette(.silver),
+                dynamicTypeSize: .medium
+            )
+        )
+        XCTAssertFalse(
+            MessageOptionsArtwork.canRender(
+                palette: SkinPalette(.paper),
+                dynamicTypeSize: .medium
+            )
+        )
+        XCTAssertFalse(
+            MessageOptionsArtwork.canRender(
+                palette: SkinPalette(.silver),
+                dynamicTypeSize: .large
+            )
+        )
+        XCTAssertEqual(
+            MessageOptionsArtwork.titleImage?.size,
+            MessageOptionsArtwork.titleSize
+        )
+        XCTAssertEqual(MessageOptionsArtwork.helpImage?.size, MessageOptionsArtwork.helpSize)
+        XCTAssertEqual(MessageOptionsArtwork.fieldLabelLayoutHeight, 12)
+        XCTAssertEqual(
+            MessageOptionsArtwork.selectorFieldContentImage(
+                field: .provider,
+                value: "opencode"
+            )?.size,
+            MessageOptionsArtwork.providerFieldContentSize
+        )
+        XCTAssertNil(
+            MessageOptionsArtwork.selectorFieldContentImage(
+                field: .provider,
+                value: "claude"
+            )
+        )
+        XCTAssertEqual(
+            MessageOptionsArtwork.fieldLabelImage(title: "Template")?.size,
+            MessageOptionsArtwork.fieldLabelSize
+        )
+        XCTAssertNil(MessageOptionsArtwork.fieldLabelImage(title: "Custom"))
+        XCTAssertEqual(ChoiceLabelArtwork.visibleWidth(availableWidth: 233), 233)
+        XCTAssertEqual(ChoiceLabelArtwork.visibleWidth(availableWidth: 202), 202)
+        XCTAssertEqual(ChoiceLabelArtwork.visibleWidth(availableWidth: -1), 0)
+        XCTAssertEqual(ChoiceLabelArtwork.spriteRow(title: "None", selected: false), 0)
+        XCTAssertEqual(ChoiceLabelArtwork.spriteRow(title: "opencode", selected: true), 11)
+        XCTAssertNil(ChoiceLabelArtwork.spriteRow(title: "custom-provider", selected: false))
+        XCTAssertEqual(
+            ChoiceLabelArtwork.menuSpriteRow(field: .agent, title: "None", selected: true),
+            0
+        )
+        XCTAssertEqual(
+            ChoiceLabelArtwork.menuSpriteRow(field: .thought, title: "xhigh", selected: false),
+            6
+        )
+        XCTAssertEqual(
+            ChoiceLabelArtwork.menuSpriteRow(field: .model, title: "m_2", selected: false),
+            9
+        )
+        XCTAssertNil(
+            ChoiceLabelArtwork.menuSpriteRow(field: .agent, title: "build", selected: true)
+        )
+        XCTAssertEqual(ComposerLayout.choiceMenuHeight(choiceCount: 3), 126)
+        XCTAssertEqual(
+            ComposerLayout.choiceMenuYOffset(
+                opensAbove: false,
+                fieldHeight: 46,
+                menuHeight: 126
+            ),
+            50
+        )
+        XCTAssertEqual(
+            ComposerLayout.choiceMenuYOffset(
+                opensAbove: true,
+                fieldHeight: 46,
+                menuHeight: 126
+            ),
+            -133
+        )
+        XCTAssertFalse(MessageOptionsPresentation.standard.opensModelMenuAbove)
+        XCTAssertTrue(MessageOptionsPresentation.padSheet.opensModelMenuAbove)
+        XCTAssertFalse(MessageOptionsPresentation.padNewSession.opensModelMenuAbove)
+        XCTAssertEqual(ComposerLayout.choiceMenuHeight(choiceCount: 30), 216)
+        XCTAssertEqual(
+            ComposerLayout.choiceTextHeight(lineCount: 1, scaledLineHeight: 30),
+            35
+        )
+        XCTAssertEqual(
+            ComposerLayout.choiceTextHeight(lineCount: 2, scaledLineHeight: 30),
+            60
+        )
+        XCTAssertEqual(
+            ComposerLayout.choiceMenuBottomReserve(
+                isAccessibilitySize: true,
+                isOpen: true
+            ),
+            220
+        )
+        XCTAssertEqual(
+            ComposerLayout.choiceMenuBottomReserve(
+                isAccessibilitySize: false,
+                isOpen: true
+            ),
+            0
+        )
+        XCTAssertEqual(
+            ComposerLayout.choiceMenuBottomReserve(
+                isAccessibilitySize: true,
+                isOpen: false
+            ),
+            0
+        )
+        let longChoice = "模型名称ending-in-Z"
+        let wrappedChoice = ComposerLayout.wrappedChoiceTitle(
+            longChoice,
+            availableWidth: 45
+        )
+        XCTAssertEqual(
+            wrappedChoice.replacingOccurrences(of: "\n", with: ""),
+            longChoice
+        )
+        XCTAssertTrue(wrappedChoice.contains("\n"))
+        XCTAssertEqual(wrappedChoice.last, "Z")
+        XCTAssertGreaterThan(
+            ComposerLayout.choiceMenuHeight(
+                titles: ["None", longChoice],
+                availableTextWidth: 45
+            ),
+            ComposerLayout.choiceMenuHeight(choiceCount: 2)
+        )
+        XCTAssertEqual(
+            ComposerLayout.choiceMenuHeight(
+                titles: Array(repeating: longChoice, count: 10),
+                availableTextWidth: 70
+            ),
+            ComposerLayout.choiceMenuMaximumHeight
+        )
         XCTAssertEqual(ComposerLayout.compactToggleWidth, 22)
         XCTAssertEqual(ComposerLayout.compactToggleHeight, 12)
         XCTAssertEqual(ComposerLayout.optionFieldHeight, 32)
@@ -38,10 +237,48 @@ final class ComposerModelsTests: XCTestCase {
         XCTAssertEqual(ComposerLayout.phoneOptionsHorizontalPadding, 10)
         XCTAssertEqual(ComposerLayout.phoneOptionsDetentHeight, 640)
         XCTAssertEqual(ComposerLayout.padOptionsPanelWidth, 520)
-        XCTAssertEqual(ComposerLayout.padOptionsPanelHeight, 560)
-        XCTAssertEqual(ComposerLayout.padOptionsSheetWidth, 614)
-        XCTAssertEqual(ComposerLayout.padOptionsSheetHeight, 616)
-        XCTAssertEqual(ComposerLayout.padOptionsLeadingClearWidth, 94)
+        XCTAssertEqual(ComposerLayout.padOptionsPanelHeight, 597)
+        XCTAssertEqual(ComposerLayout.padOptionsSheetWidth, 620)
+        XCTAssertEqual(ComposerLayout.padOptionsSheetHeight, 624)
+        XCTAssertEqual(ComposerLayout.padOptionsLeadingClearWidth, 100)
+        XCTAssertEqual(ComposerLayout.padOptionsDragIndicatorWidth, 36)
+        XCTAssertEqual(ComposerLayout.padOptionsDragIndicatorHeight, 4)
+        XCTAssertEqual(ComposerLayout.padOptionsDragIndicatorTopInset, 9)
+        XCTAssertEqual(ComposerLayout.padOptionsSpacing, 14)
+        XCTAssertEqual(ComposerLayout.padOptionsFieldSpacing, 13)
+        XCTAssertEqual(ComposerLayout.padOptionsTitleToFieldsInset, 1)
+        XCTAssertEqual(ComposerLayout.padOptionsManualTopInset, 1)
+        XCTAssertEqual(ComposerLayout.padOptionsHelpTopInset, 25)
+        XCTAssertEqual(ComposerLayout.padOptionsHelpBottomInset, 1)
+        XCTAssertEqual(ComposerLayout.padOptionsFieldHorizontalPadding, 12)
+        XCTAssertEqual(ComposerLayout.padNewSessionOptionsWidth, 520)
+        XCTAssertEqual(ComposerLayout.padNewSessionOptionsHeight, 568)
+        XCTAssertEqual(ComposerLayout.padNewSessionContentWidth, 947)
+        XCTAssertEqual(ComposerLayout.padNewSessionLeadingInset, 26)
+        XCTAssertEqual(ComposerLayout.padNewSessionTrailingInset, 21)
+        XCTAssertEqual(ComposerLayout.padNewSessionHeaderBottomInset, 20)
+        XCTAssertEqual(ComposerLayout.padNewSessionWideMinimumWidth, 994)
+        XCTAssertFalse(ComposerLayout.usesWideNewSessionLayout(availableWidth: 700))
+        XCTAssertFalse(ComposerLayout.usesWideNewSessionLayout(availableWidth: 993))
+        XCTAssertTrue(ComposerLayout.usesWideNewSessionLayout(availableWidth: 994))
+        XCTAssertTrue(ComposerLayout.usesWideNewSessionLayout(availableWidth: 1194))
+        XCTAssertEqual(ComposerLayout.padNewSessionDirectoryTopInset, 13)
+        XCTAssertEqual(ComposerLayout.padNewSessionDirectoryToMessageInset, 15)
+        XCTAssertEqual(ComposerLayout.padNewSessionOptionsXOffset, 0)
+        XCTAssertEqual(ComposerLayout.padNewSessionOptionsYOffset, -13)
+        XCTAssertEqual(ComposerLayout.padNewSessionOptionsLeadingInset, 23)
+        XCTAssertEqual(ComposerLayout.padNewSessionOptionsTrailingInset, 24)
+        XCTAssertEqual(ComposerLayout.padNewSessionOptionLabelSpacing, 0)
+        XCTAssertEqual(ComposerLayout.padNewSessionOptionsSpacing, 15)
+        XCTAssertEqual(ComposerLayout.padNewSessionTitleTopInset, 4)
+        XCTAssertEqual(ComposerLayout.padNewSessionTitleToFieldsInset, 17)
+        XCTAssertEqual(ComposerLayout.padNewSessionManualOptionsTopInset, 2)
+        XCTAssertEqual(ComposerLayout.padNewSessionMessageHeight, 280)
+        XCTAssertEqual(ComposerLayout.padNewSessionMessageTopInset, 14)
+        XCTAssertEqual(ComposerLayout.padNewSessionStatusTopInset, 25)
+        XCTAssertEqual(ComposerLayout.padNewSessionMessageSurfaceHeight, 202)
+        XCTAssertEqual(ComposerLayout.padNewSessionSendWidth, 134)
+        XCTAssertEqual(ComposerLayout.padNewSessionSendTopInset, 20)
         XCTAssertEqual(
             ComposerLayout.optionsHeight + ComposerLayout.textMinimumHeight + 8,
             ComposerLayout.phoneHeight
@@ -92,12 +329,14 @@ final class ComposerModelsTests: XCTestCase {
         let state = InputState.compute(activeTurn: Fixtures.runningTurn(), waiting: nil, hasSendableContent: false)
         XCTAssertEqual(state.primary, .stop)
         XCTAssertFalse(state.showStop)
+        XCTAssertEqual(state.draftPrompt, "Add to queue...")
     }
 
     func testRunningWithContentShowsQueuePlusStop() {
         let state = InputState.compute(activeTurn: Fixtures.runningTurn(), waiting: nil, hasSendableContent: true)
         XCTAssertEqual(state.primary, .queue)
         XCTAssertTrue(state.showStop, "QUEUE keeps an independent STOP (design §3.4)")
+        XCTAssertEqual(state.draftPrompt, "Add to queue...")
     }
 
     func testDeclaredTextWaitTakesOverWithSubmitAndInterrupt() {
@@ -192,6 +431,19 @@ final class ComposerModelsTests: XCTestCase {
         var blank = Draft()
         blank.text = "   "
         XCTAssertThrowsError(try PublishBodyBuilder.buildForExistingSession(blank))
+    }
+
+    func testDefaultThoughtAndModelAreOmittedFromPublishBody() throws {
+        var draft = Draft()
+        draft.text = "hello"
+        draft.provider = "opencode"
+        draft.thoughtLevel = nil
+        draft.model = nil
+
+        let body = try PublishBodyBuilder.buildForExistingSession(draft)
+
+        XCTAssertNil(body.thoughtLevel)
+        XCTAssertNil(body.model)
     }
 
     func testTemplateModeOmitsProviderAgentThoughtAndModel() throws {

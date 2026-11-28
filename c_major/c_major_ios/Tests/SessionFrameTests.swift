@@ -121,6 +121,18 @@ final class SessionFrameTests: XCTestCase {
         XCTAssertEqual(skinID, "skin_1")
     }
 
+    func testDecodeMetadataUpdatedFrame() throws {
+        let frame = SessionFrame.decode(
+            #"{"frame":"metadata_updated","provider":"opencode","ok":true,"collected_at":"2026-11-26T14:03:00Z"}"#
+        )
+        guard case .metadataUpdated(let provider, let ok, let collectedAt)? = frame else {
+            return XCTFail("expected a metadata_updated frame")
+        }
+        XCTAssertEqual(provider, "opencode")
+        XCTAssertTrue(ok)
+        XCTAssertEqual(collectedAt, "2026-11-26T14:03:00Z")
+    }
+
     func testGarbageWithoutFrameFieldIsNil() {
         XCTAssertNil(SessionFrame.decode("not json"))
         XCTAssertNil(SessionFrame.decode(#"{"hello":"world"}"#))

@@ -108,24 +108,17 @@ struct PadInspectorPanel: View {
                     Button {
                         onOpenAbsolutePath(row.path)
                     } label: {
-                        HStack(spacing: 8) {
-                            Image(systemName: FSImages.isImageFile(row.path) ? "photo" : "doc.text")
-                                .foregroundStyle(.secondary)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(FileTargets.basename(row.display))
-                                    .font(.subheadline)
-                                    .lineLimit(1)
-                                Text(row.outsideRoot ? row.path : row.display)
-                                    .font(.caption2.monospaced())
-                                    .foregroundStyle(row.outsideRoot ? .orange : .secondary)
-                                    .lineLimit(1)
-                                    .truncationMode(.head)
-                            }
-                            Spacer()
+                        CampusDataRow(
+                            title: FileTargets.basename(row.display),
+                            detail: row.outsideRoot ? row.path : row.display,
+                            systemImage: FSImages.isImageFile(row.path) ? "photo" : "doc.text",
+                            detailColor: row.outsideRoot ? .orange : .secondary
+                        ) {
                             countsLabel(row)
                         }
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel(row.path)
                 }
             }
         }

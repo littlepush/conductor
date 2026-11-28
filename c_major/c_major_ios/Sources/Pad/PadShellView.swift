@@ -261,7 +261,13 @@ struct PadShellView: View {
             }
             .padding(.vertical, 12)
             .frame(width: PadShellMetrics.leftBarCollapsed)
-            .background(palette.color(.bgPanel))
+            .background {
+                CampusNavigationBackground(
+                    palette: palette,
+                    returnsToNavigationColor: true
+                )
+                    .ignoresSafeArea()
+            }
             .overlay(alignment: .trailing) {
                 Divider()
             }
@@ -295,7 +301,13 @@ struct PadShellView: View {
                 searchFocus: $searchFocused
             )
             .frame(width: PadShellMetrics.leftBarExpanded)
-            .background(palette.color(.bgPanel))
+            .background {
+                CampusNavigationBackground(
+                    palette: palette,
+                    returnsToNavigationColor: true
+                )
+                    .ignoresSafeArea()
+            }
             .overlay(alignment: .trailing) {
                 Divider()
             }
@@ -330,22 +342,20 @@ struct PadShellView: View {
         _ label: String,
         action: @escaping () -> Void
     ) -> some View {
-        Button(action: action) {
-            Image(systemName: systemImage)
-                .font(.system(size: 15))
-                .foregroundStyle(palette.color(.textSecondary))
-                .frame(width: 44, height: 44)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(label)
+        CampusIconButton(
+            systemImage: systemImage,
+            accessibilityLabel: label,
+            fontSize: 15,
+            style: .quiet,
+            action: action
+        )
     }
 
     @ViewBuilder
     private var centerColumn: some View {
-        // Side-column collapse changes the free space around this view, not
-        // its width. ZStack keeps it centered between the current edges.
-        let contentWidth = PadShellMetrics.centerColumnWidth(totalWidth: shellWidth)
+        // One controller, three columns: the message area fills the whole
+        // middle region between the session list and the inspector. It is
+        // not a fixed-width card floating on the background.
         ZStack {
             palette.color(.contentBackground)
             if let model = consoleHolder.model, let composer = consoleHolder.composer {
@@ -365,7 +375,7 @@ struct PadShellView: View {
                         workspaceWidth: shellWidth
                     )
                 }
-                .frame(width: contentWidth)
+                .frame(maxWidth: .infinity)
             } else {
                 VStack(spacing: 10) {
                     Image(systemName: "bubble.left.and.bubble.right")
@@ -392,12 +402,12 @@ struct PadShellView: View {
                     Label(location, systemImage: "folder")
                         .font(.caption.monospaced())
                         .foregroundStyle(palette.color(.textSecondary))
-                        .lineLimit(1)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 Text(model.title ?? "Session")
                     .campusTextStyle(.sessionTitle)
                     .foregroundStyle(palette.color(.textPrimary))
-                    .lineLimit(1)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 8)
             inspectorToggleButton
@@ -424,14 +434,14 @@ struct PadShellView: View {
             // Collapsed rail: expand button, then the turn and file counts
             // (web: two icon+count groups under the 48 pt head).
             VStack(spacing: 14) {
-                Button {
+                CampusIconButton(
+                    systemImage: "chevron.left",
+                    accessibilityLabel: "Expand the inspector",
+                    fontSize: 15,
+                    style: .quiet
+                ) {
                     toggleRightBar(false)
-                } label: {
-                    Image(systemName: "chevron.left")
-                        .frame(width: 36, height: 36)
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Expand the inspector")
                 .frame(height: PadShellMetrics.columnHeaderHeight)
                 railStat(systemImage: "arrow.turn.up.right", value: turnCount, label: "Turns")
                 railStat(systemImage: "doc.text", value: fileCount, label: "Files")
@@ -474,17 +484,15 @@ struct PadShellView: View {
     }
 
     private var inspectorToggleButton: some View {
-        Button {
+        CampusIconButton(
+            symbol: .inspector,
+            accessibilityLabel: preferences.rightBarCollapsed
+                ? "Expand the inspector" : "Collapse the inspector",
+            fontSize: 15,
+            style: .quiet
+        ) {
             toggleRightBar(!preferences.rightBarCollapsed)
-        } label: {
-            Image(systemName: "sidebar.right")
-                .frame(width: 44, height: 44)
         }
-        .buttonStyle(.plain)
-        .foregroundStyle(palette.color(.textSecondary))
-        .accessibilityLabel(
-            preferences.rightBarCollapsed ? "Expand the inspector" : "Collapse the inspector"
-        )
     }
 
     private func railStat(systemImage: String, value: Int, label: String) -> some View {
@@ -635,7 +643,13 @@ struct PadShellView: View {
     // MARK: - Appearance
 
     private var palette: SkinPalette {
-        preferences.palette(for: manager.activeServer?.id, customSkins: appearanceModel.skins)
+        if SettingsVisualFixture.isEnabled {
+            return SkinPalette(.silver)
+        }
+        return preferences.palette(
+            for: manager.activeServer?.id,
+            customSkins: appearanceModel.skins
+        )
     }
 
     private var listModel: SessionListModel? { listModelHolder.model }

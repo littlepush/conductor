@@ -86,6 +86,17 @@ final class ConnectionFormViewModel: ObservableObject {
                 password: ""
             )
         }
+        if SettingsVisualFixture.usesConnectionTestPassedData {
+            fields = ConnectionFormFields(
+                name: "Studio",
+                address: "https://studio.example",
+                authKind: .token,
+                token: SettingsVisualFixture.visualSensitiveInput
+            )
+        }
+        if SettingsVisualFixture.isEnabled {
+            progress = .success
+        }
     }
 
     /// Whether the edit form should show the "keep stored credential" hint.
