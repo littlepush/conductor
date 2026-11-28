@@ -2,8 +2,10 @@ import XCTest
 @testable import c_major_ios
 
 final class TimelineReadingPositionTests: XCTestCase {
-    func testInitialScrollTargetStartsNewSessionsAtTop() {
-        XCTAssertEqual(TimelineReadingPosition.initialScrollTarget(for: nil), .top)
+    func testInitialScrollTargetOpensOnLatestTurn() {
+        // A first open lands on the tail — the latest turn is the entry
+        // point, matching the web console.
+        XCTAssertEqual(TimelineReadingPosition.initialScrollTarget(for: nil), .bottom)
         XCTAssertEqual(
             TimelineReadingPosition.initialScrollTarget(
                 for: nil, followRequested: true
@@ -19,6 +21,13 @@ final class TimelineReadingPositionTests: XCTestCase {
         XCTAssertEqual(
             TimelineReadingPosition.initialScrollTarget(
                 for: TimelineReadingPosition(anchorRowID: "tn_1/m1", atBottom: true)
+            ),
+            .bottom
+        )
+        // A saved position without an anchor falls back to the tail.
+        XCTAssertEqual(
+            TimelineReadingPosition.initialScrollTarget(
+                for: TimelineReadingPosition(anchorRowID: nil, atBottom: false)
             ),
             .bottom
         )

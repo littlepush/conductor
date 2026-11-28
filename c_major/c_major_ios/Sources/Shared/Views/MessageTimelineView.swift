@@ -61,9 +61,10 @@ struct TimelineReadingPosition: Equatable, Sendable {
     /// bottom-follow behavior.
     let atBottom: Bool
 
-    /// A session that has never been opened starts at the top. A saved
-    /// position follows the bottom only when it was recorded there;
-    /// otherwise its visible row is restored when one is available.
+    /// A session opens on its latest turn: a first open (no saved position)
+    /// lands at the bottom, matching the web console where the tail is the
+    /// entry point. A saved position restores its visible row, or resumes
+    /// bottom-follow when it was recorded at the tail.
     static func initialScrollTarget(
         for savedPosition: TimelineReadingPosition?,
         followRequested: Bool = false
@@ -73,9 +74,8 @@ struct TimelineReadingPosition: Equatable, Sendable {
             if let anchorRowID = savedPosition.anchorRowID {
                 return .row(anchorRowID)
             }
-            return .top
         }
-        return followRequested ? .bottom : .top
+        return .bottom
     }
 
     /// Alias used by the visible-turn window (issue #315 N6).
@@ -105,10 +105,10 @@ struct TimelineReadingPosition: Equatable, Sendable {
     }
 }
 
-/// The timeline's bottom-follow state. A first open starts at the top and
-/// keeps that decision while early history pages are shorter than the
-/// viewport. Once history is tall enough to scroll, normal distance-based
-/// tracking resumes. An explicit send request immediately follows bottom.
+/// The timeline's bottom-follow state. A first open lands on the tail and
+/// follows it; scrolling up stops the following, and normal distance-based
+/// tracking resumes from there. An explicit send request immediately
+/// follows bottom.
 struct TimelineFollowState: Equatable, Sendable {
     private(set) var isNearBottom = true
     private(set) var preservesInitialPosition = false
@@ -396,10 +396,10 @@ struct MessageTimelineView: View {
         reportReadingPosition()
     }
 
-    /// The one-time first fill: a new session starts at the top, while a
-    /// saved position restores either its visible row or bottom-follow
-    /// behavior. Returns false while the measurements are not in yet, so
-    /// this runs on the first preference pass that has them.
+    /// The one-time first fill: the console opens on the latest turn (the
+    /// tail), while a saved position restores its visible row. Returns
+    /// false while the measurements are not in yet, so this runs on the
+    /// first preference pass that has them.
     private func settleFirstFill(proxy: ScrollViewProxy) -> Bool {
         guard !state.order.isEmpty, viewportFrame != .zero else { return false }
         firstFillSettled = true
@@ -1171,6 +1171,9 @@ struct ToolCallRowView: View {
     }
 
     var body: some View {
+        // No extra vertical padding here (issue #315 T7): tool rows sit on
+        // the same segment rhythm as every other row — bash output used to
+        // read as double-spaced next to the message rows.
         VStack(alignment: .leading, spacing: 4) {
             toolHeader
             targetChips
@@ -1178,7 +1181,6 @@ struct ToolCallRowView: View {
                 detailContent
             }
         }
-        .padding(.vertical, 2)
         .accessibilityElement(children: .contain)
     }
 

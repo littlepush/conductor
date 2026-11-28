@@ -169,32 +169,6 @@ struct SessionHomeView: View {
                         }
                     }
                 }
-
-                Button {
-                    showingHistory = true
-                } label: {
-                    HStack(spacing: 12) {
-                        Image(systemName: "archivebox")
-                            .font(.system(size: 15))
-                            .frame(width: 18)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Open session")
-                                .campusTextStyle(.body)
-                            Text("Browse all sessions on \(manager.activeServer?.name ?? "the server")")
-                                .campusTextStyle(.caption)
-                                .foregroundStyle(palette.color(.secondaryText))
-                        }
-                        Spacer()
-                        Image(systemName: "chevron.right")
-                            .font(.caption)
-                            .foregroundStyle(palette.color(.metadataText))
-                    }
-                    .foregroundStyle(palette.color(.primaryText))
-                    .frame(minHeight: 54)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .padding(.top, 10)
             }
             .padding(.horizontal, 16)
             .padding(.bottom, 40)

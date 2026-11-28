@@ -856,8 +856,10 @@ final class SessionConsoleModel: ObservableObject {
 
             // 3. Jobs per turn, also paged; terminal turns additionally load
             // the final snapshot, running turns replay their events from the
-            // start (which also establishes the gap-refill cursor).
-            let turns = turnsByID.values.sorted { $0.createdAt < $1.createdAt }
+            // start (which also establishes the gap-refill cursor). The
+            // newest turn loads first — it is what the reader lands on — and
+            // older turns fill in behind it (issue #315 T2).
+            let turns = turnsByID.values.sorted { $0.createdAt > $1.createdAt }
             for turn in turns {
                 try await readAllPages(pageSize: pageSize, generation: generation) { offset in
                     try await repository.jobPage(
