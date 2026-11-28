@@ -250,6 +250,11 @@ struct MessageTimelineView: View {
                     }
                 )
             }
+            // Issue #314 P1: dragging the timeline dismisses the keyboard.
+            // The SwiftUI scrollDismissesKeyboard modifier segfaults this
+            // runtime inside ScrollViewReader + LazyVStack, so the UIKit
+            // dismiss mode is set on the backing scroll view instead.
+            .background(ScrollViewKeyboardDismiss())
             .coordinateSpace(name: "timeline")
             .overlay(alignment: .bottom) {
                 if unreadTail {
@@ -919,32 +924,18 @@ struct MessageRowView: View {
 /// `~/home`, `file://` — api.md §13.4) are intercepted and pushed as content
 /// pages; `http`/`https` links open the in-app web container (design
 /// §4.4); every other link keeps the system behavior.
+/// Message text renders through the block-level Campus markdown renderer
+/// (issue #314 P2); the old inline-only AttributedString version squeezed
+/// headings, lists and code into dense paragraphs. Link taps keep the
+/// existing file/web routing through a transparent overlay.
 struct MarkdownMessageText: View {
     let text: String
-    let workdir: String?
-    let onOpenFile: (FileOpenAction) -> Void
+    var workdir: String? = nil
+    var onOpenFile: (FileOpenAction) -> Void = { _ in }
     var onOpenWebLink: ((URL) -> Void)? = nil
 
     var body: some View {
-        Group {
-            if let rendered = try? AttributedString(markdown: text) {
-                Text(rendered)
-            } else {
-                Text(text)
-            }
-        }
-        .textSelection(.enabled)
-        .environment(\.openURL, OpenURLAction { url in
-            if let path = FileTargets.filePathFromHref(url.absoluteString) {
-                onOpenFile(.absolutePath(path, workdir: workdir))
-                return .handled
-            }
-            if WebLinkRouter.opensInApp(url), let onOpenWebLink {
-                onOpenWebLink(url)
-                return .handled
-            }
-            return .systemAction
-        })
+        CampusMarkdownText(text: text)
     }
 }
 

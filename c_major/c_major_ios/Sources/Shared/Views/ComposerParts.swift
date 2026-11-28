@@ -1561,10 +1561,14 @@ struct ComposerTextView: UIViewRepresentable {
     /// text change — the draft's saved cursor.
     var restoreCursor: Int?
     var onCursorChanged: (Int?, Bool) -> Void
+    /// Issue #314 P5: called when the user pastes an image into the editor.
+    /// The paste does not enter the text; it becomes an attachment.
+    var onPasteImage: ((Data) -> Void)? = nil
 
     /// Height where the editor stops growing and starts scrolling.
     func makeUIView(context: Context) -> UITextView {
-        let view = UITextView()
+        let view = PasteAwareTextView()
+        view.onPasteImage = onPasteImage
         let inputFont = CampusTypography.body.scaledUIFont()
         let topInset: CGFloat = presentation == .padNewSession ? 14 : 10
         view.font = inputFont
@@ -1593,6 +1597,9 @@ struct ComposerTextView: UIViewRepresentable {
 
     func updateUIView(_ view: UITextView, context: Context) {
         context.coordinator.parent = self
+        if let pasteView = view as? PasteAwareTextView {
+            pasteView.onPasteImage = onPasteImage
+        }
         view.accessibilityLabel = prompt
         view.textColor = UIColor(context.environment.skinPalette.color(.fieldText))
         view.placeholder(tag: ComposerTextView.placeholderTag)?.text = prompt
@@ -2069,5 +2076,27 @@ extension ComposerModel {
     /// The stop button's lock: the cancel request is in flight.
     var consoleStopping: Bool {
         console?.busyActions.contains(.stopping) ?? false
+    }
+}
+
+
+/// A text view that turns image pastes into attachments (issue #314 P5).
+/// Text pastes fall through to the standard behavior.
+final class PasteAwareTextView: UITextView {
+    var onPasteImage: ((Data) -> Void)?
+
+    override func paste(_ sender: Any?) {
+        let pasteboard = UIPasteboard.general
+        // Only divert the paste when there is an image and no plain text;
+        // a copied screenshot or photo should become an attachment, while
+        // copied text keeps pasting as text.
+        if pasteboard.hasImages,
+           pasteboard.string == nil,
+           let image = pasteboard.image,
+           let data = image.pngData() {
+            onPasteImage?(data)
+            return
+        }
+        super.paste(sender)
     }
 }

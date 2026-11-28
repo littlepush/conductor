@@ -817,6 +817,10 @@ final class SessionConsoleModel: ObservableObject {
         loadGeneration += 1
         let generation = loadGeneration
         let pageSize = SessionRepository.historyPageSize
+        let loadStarted = Date()
+        defer {
+            SessionConsoleModel.logLoadStep("history total", since: loadStarted)
+        }
         do {
             // 1. Turns first so later data has its owners; every page merges
             // as it lands.
@@ -842,6 +846,14 @@ final class SessionConsoleModel: ObservableObject {
                     TimelineReducer.loadMessages(&state, turnID: turnID, items)
                 }
             }
+            // Issue #314 P3: turns and messages are on screen at this
+            // point; the console is usable while per-turn jobs, snapshots
+            // and event replays continue in the background. The chip must
+            // not read "Loading history" through that whole tail.
+            historyLoaded = true
+            phase = .live
+            objectWillChange.send()
+
             // 3. Jobs per turn, also paged; terminal turns additionally load
             // the final snapshot, running turns replay their events from the
             // start (which also establishes the gap-refill cursor).
@@ -1511,5 +1523,16 @@ final class SessionConsoleModel: ObservableObject {
     /// the job still runs — design plate 58's pending presentation).
     func jobStatus(jobID: String, turnID: String) -> String? {
         state.turns[turnID]?.jobs.first { $0.jobID == jobID }?.status
+    }
+}
+
+
+
+extension SessionConsoleModel {
+    /// Issue #314 P3: one-line per-step timing so a hanging history load is
+    /// visible in Console.app on a real device.
+    static func logLoadStep(_ name: String, since start: Date) {
+        let ms = Int(Date().timeIntervalSince(start) * 1000)
+        print("[session-load] \(name): \(ms)ms")
     }
 }

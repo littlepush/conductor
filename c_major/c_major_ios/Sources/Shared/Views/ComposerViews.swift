@@ -12,6 +12,9 @@ struct PhoneComposerView: View {
     @State private var showingAttachments = false
     @State private var showingMessageOptions = false
     @State private var photoSelection: [PhotosPickerItem] = []
+    /// Issue #314 P4: PhotosPicker never presents from inside a Menu; the
+    /// paperclip opens this sheet where PhotosPicker is a real control.
+    @State private var showingAttachmentSource = false
     @State private var editorFocused = false
 
     @Environment(\.skinPalette) private var palette
@@ -47,6 +50,11 @@ struct PhoneComposerView: View {
                     restoreCursor: model.isTakeOver ? nil : model.textCursor,
                     onCursorChanged: { offset, composing in
                         model.textCursorChanged(offset, composing: composing)
+                    },
+                    onPasteImage: { data in
+                        // Issue #314 P5: pasting an image in the editor
+                        // attaches it instead of being refused.
+                        model.addAttachment(name: "pasted.png", data: data)
                     }
                 )
                 .frame(minHeight: 44)
@@ -83,6 +91,18 @@ struct PhoneComposerView: View {
                 loadPhoto(item)
             }
             photoSelection = []
+            showingAttachmentSource = false
+        }
+        .sheet(isPresented: $showingAttachmentSource) {
+            AttachmentSourceSheet(
+                onPickFiles: {
+                    showingAttachmentSource = false
+                    showingFilePicker = true
+                },
+                photoSelection: $photoSelection
+            )
+            .presentationDetents([.height(180)])
+            .presentationCornerRadius(20)
         }
         .sheet(isPresented: $showingMessageOptions) {
             MessageOptionsView(
@@ -129,20 +149,8 @@ struct PhoneComposerView: View {
     @ViewBuilder
     private var attachmentMenu: some View {
         if model.draft.attachments.isEmpty {
-            Menu {
-                Button {
-                    showingFilePicker = true
-                } label: {
-                    Label("Files", systemImage: "folder")
-                }
-                PhotosPicker(selection: $photoSelection, matching: .images) {
-                    Label("Photos", systemImage: "photo")
-                }
-                Button {
-                    pasteFromPasteboard()
-                } label: {
-                    Label("Paste", systemImage: "doc.on.clipboard")
-                }
+            Button {
+                showingAttachmentSource = true
             } label: {
                 Image(systemName: "paperclip")
                     .font(.system(size: 16))
@@ -153,6 +161,7 @@ struct PhoneComposerView: View {
                     .frame(width: 28, height: 44)
                     .contentShape(.interaction, ComposerLeadingHitShape())
             }
+            .buttonStyle(.plain)
             .accessibilityLabel("Add attachment")
         } else {
             Button {
@@ -183,26 +192,27 @@ struct PhoneComposerView: View {
     }
 
     private func loadPhoto(_ item: PhotosPickerItem) {
+        // Issue #314 P4: plain `loadTransferable(type: Data.self)` returns
+        // nil for HEIF/HEIC (the iPhone camera default), so the photo
+        // silently disappeared. Ask for the asset's concrete type first and
+        // fall back through the common image formats.
         Task {
+            // Plain `Data.self` fails for HEIF (the camera default); asking
+            // for the image representation covers every format the picker
+            // can return, encoded back to PNG.
             if let data = try? await item.loadTransferable(type: Data.self) {
                 let name = item.supportedContentTypes.first.map { ext in
                     "photo.\(ext.preferredFilenameExtension ?? "png")"
                 } ?? "photo.png"
                 model.addAttachment(name: name, data: data)
+                return
+            }
+            if let data = try? await item.loadTransferable(type: PhotoImageData.self) {
+                model.addAttachment(name: "photo.png", data: data.value)
             }
         }
     }
 
-    private func pasteFromPasteboard() {
-        let pasteboard = UIPasteboard.general
-        if let url = pasteboard.url, let data = try? Data(contentsOf: url) {
-            model.addAttachment(name: url.lastPathComponent, data: data)
-            return
-        }
-        if let image = pasteboard.image, let data = image.pngData() {
-            model.addAttachment(name: "pasted.png", data: data)
-        }
-    }
 }
 
 /// iPad input area: the same controls in the wider layout the web central
@@ -214,6 +224,9 @@ struct PadComposerView: View {
     @State private var showingAttachments = false
     @State private var showingMessageOptions = false
     @State private var photoSelection: [PhotosPickerItem] = []
+    /// Issue #314 P4: PhotosPicker never presents from inside a Menu; the
+    /// paperclip opens this sheet where PhotosPicker is a real control.
+    @State private var showingAttachmentSource = false
     @State private var editorFocused = false
 
     @Environment(\.skinPalette) private var palette
@@ -263,6 +276,11 @@ struct PadComposerView: View {
                     restoreCursor: model.isTakeOver ? nil : model.textCursor,
                     onCursorChanged: { offset, composing in
                         model.textCursorChanged(offset, composing: composing)
+                    },
+                    onPasteImage: { data in
+                        // Issue #314 P5: pasting an image in the editor
+                        // attaches it instead of being refused.
+                        model.addAttachment(name: "pasted.png", data: data)
                     }
                 )
                 .frame(minHeight: 44)
@@ -299,6 +317,18 @@ struct PadComposerView: View {
                 loadPhoto(item)
             }
             photoSelection = []
+            showingAttachmentSource = false
+        }
+        .sheet(isPresented: $showingAttachmentSource) {
+            AttachmentSourceSheet(
+                onPickFiles: {
+                    showingAttachmentSource = false
+                    showingFilePicker = true
+                },
+                photoSelection: $photoSelection
+            )
+            .presentationDetents([.height(180)])
+            .presentationCornerRadius(20)
         }
         .sheet(isPresented: $showingMessageOptions) {
             HStack(alignment: .top, spacing: 0) {
@@ -370,20 +400,8 @@ struct PadComposerView: View {
     @ViewBuilder
     private var attachmentMenu: some View {
         if model.draft.attachments.isEmpty {
-            Menu {
-                Button {
-                    showingFilePicker = true
-                } label: {
-                    Label("Files", systemImage: "folder")
-                }
-                PhotosPicker(selection: $photoSelection, matching: .images) {
-                    Label("Photos", systemImage: "photo")
-                }
-                Button {
-                    pasteFromPasteboard()
-                } label: {
-                    Label("Paste", systemImage: "doc.on.clipboard")
-                }
+            Button {
+                showingAttachmentSource = true
             } label: {
                 Image(systemName: "paperclip")
                     .font(.system(size: 16))
@@ -394,6 +412,7 @@ struct PadComposerView: View {
                     .frame(width: 28, height: 44)
                     .contentShape(.interaction, ComposerLeadingHitShape())
             }
+            .buttonStyle(.plain)
             .accessibilityLabel("Add attachment")
         } else {
             Button {
@@ -424,24 +443,105 @@ struct PadComposerView: View {
     }
 
     private func loadPhoto(_ item: PhotosPickerItem) {
+        // Issue #314 P4: plain `loadTransferable(type: Data.self)` returns
+        // nil for HEIF/HEIC (the iPhone camera default), so the photo
+        // silently disappeared. Ask for the asset's concrete type first and
+        // fall back through the common image formats.
         Task {
+            // Plain `Data.self` fails for HEIF (the camera default); asking
+            // for the image representation covers every format the picker
+            // can return, encoded back to PNG.
             if let data = try? await item.loadTransferable(type: Data.self) {
                 let name = item.supportedContentTypes.first.map { ext in
                     "photo.\(ext.preferredFilenameExtension ?? "png")"
                 } ?? "photo.png"
                 model.addAttachment(name: name, data: data)
+                return
+            }
+            if let data = try? await item.loadTransferable(type: PhotoImageData.self) {
+                model.addAttachment(name: "photo.png", data: data.value)
             }
         }
     }
 
-    private func pasteFromPasteboard() {
-        let pasteboard = UIPasteboard.general
-        if let url = pasteboard.url, let data = try? Data(contentsOf: url) {
-            model.addAttachment(name: url.lastPathComponent, data: data)
-            return
+}
+
+/// Issue #314 P4: the attachment source picker. PhotosPicker never presents
+/// from inside a Menu on iOS, so the paperclip opens this sheet where
+/// Files is a plain button and Photos is a real PhotosPicker control.
+struct AttachmentSourceSheet: View {
+    let onPickFiles: () -> Void
+    @Binding var photoSelection: [PhotosPickerItem]
+
+    @Environment(\.skinPalette) private var palette
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Capsule()
+                .fill(palette.color(.metadataText))
+                .frame(width: 36, height: 4)
+                .padding(.top, 8)
+            Text("Add attachment")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(palette.color(.primaryText))
+                .padding(.top, 14)
+            VStack(spacing: 8) {
+                Button(action: onPickFiles) {
+                    HStack(spacing: 10) {
+                        DesignIcon("DesignSymbolFolder", size: 18)
+                            .foregroundStyle(palette.color(.secondaryText))
+                        Text("Files")
+                            .font(.system(size: 15, weight: .medium))
+                            .foregroundStyle(palette.color(.primaryText))
+                        Spacer()
+                    }
+                    .padding(.horizontal, 16)
+                    .frame(minHeight: 44)
+                    .background(
+                        palette.color(.fieldBackground),
+                        in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    )
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Choose files")
+
+                PhotosPicker(selection: $photoSelection, matching: .images) {
+                    HStack(spacing: 10) {
+                        DesignIcon("DesignSymbolPhoto", size: 18)
+                            .foregroundStyle(palette.color(.secondaryText))
+                        Text("Photos")
+                            .font(.system(size: 15, weight: .medium))
+                            .foregroundStyle(palette.color(.primaryText))
+                        Spacer()
+                    }
+                    .padding(.horizontal, 16)
+                    .frame(minHeight: 44)
+                    .background(
+                        palette.color(.fieldBackground),
+                        in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    )
+                }
+                .accessibilityLabel("Choose photos")
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 14)
+            .padding(.bottom, 16)
+            Spacer(minLength: 0)
         }
-        if let image = pasteboard.image, let data = image.pngData() {
-            model.addAttachment(name: "pasted.png", data: data)
+        .background(palette.color(.navigationBackground))
+    }
+}
+
+
+/// Raw image bytes from a PhotosPickerItem (issue #314 P4). Asking for this
+/// concrete Transferable covers HEIF/HEIC where plain `Data` fails.
+struct PhotoImageData: Transferable {
+    let value: Data
+
+    static var transferRepresentation: some TransferRepresentation {
+        DataRepresentation(importedContentType: .data) { data in
+            Self(value: data)
         }
     }
 }

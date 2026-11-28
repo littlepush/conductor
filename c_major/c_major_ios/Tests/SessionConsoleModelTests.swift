@@ -814,7 +814,11 @@ final class SessionConsoleModelTests: XCTestCase {
         ]])
         let model = makeModel(transport: transport)
         model.start()
-        try await waitUntil(timeout: 15) { model.phase == .live }
+        // Issue #314 P3: the console goes live once turns and messages are
+        // in; per-turn jobs keep paging afterwards, so wait for the jobs.
+        try await waitUntil(timeout: 15) {
+            model.state.turns["tn_1"]?.jobs.count == jobTotal
+        }
         let entry = try XCTUnwrap(model.state.turns["tn_1"])
         XCTAssertEqual(entry.jobs.count, jobTotal, "jobs are read past the first page")
         XCTAssertEqual(Set(entry.jobs.map { $0.jobID }).count, jobTotal, "no duplicate jobs across pages")
