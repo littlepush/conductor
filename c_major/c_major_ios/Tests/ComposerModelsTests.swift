@@ -24,8 +24,8 @@ final class ComposerModelsTests: XCTestCase {
     func testComposerUsesMeasuredCampusDimensions() {
         XCTAssertEqual(ComposerLayout.phoneWidthInset, 10)
         XCTAssertEqual(ComposerLayout.padWidthInset, 20)
-        XCTAssertEqual(ComposerLayout.phoneHeight, 78)
-        XCTAssertEqual(ComposerLayout.padHeight, 73)
+        XCTAssertEqual(ComposerLayout.phoneHeight, 96)
+        XCTAssertEqual(ComposerLayout.padHeight, 91)
         XCTAssertEqual(ComposerLayout.optionsHitHeight, 44)
         XCTAssertEqual(ComposerLayout.choiceRowHeight, 35)
         XCTAssertEqual(ComposerLayout.choiceRowSpacing, 3)
@@ -280,19 +280,14 @@ final class ComposerModelsTests: XCTestCase {
         XCTAssertEqual(ComposerLayout.padNewSessionSendWidth, 134)
         XCTAssertEqual(ComposerLayout.padNewSessionSendTopInset, 20)
         XCTAssertEqual(
-            ComposerLayout.optionsHeight + ComposerLayout.textMinimumHeight + 8,
+            ComposerLayout.actionRowHeight + ComposerLayout.textMinimumHeight + 8,
             ComposerLayout.phoneHeight
         )
         XCTAssertEqual(
-            ComposerLayout.optionsHeight + ComposerLayout.textMinimumHeight + 3,
+            ComposerLayout.actionRowHeight + ComposerLayout.textMinimumHeight + 3,
             ComposerLayout.padHeight
         )
         XCTAssertEqual(ComposerLayout.padActionSurfaceHeight, 32)
-        let hitBounds = ComposerOptionsHitShape()
-            .path(in: CGRect(x: 0, y: 0, width: 44, height: ComposerLayout.optionsHeight))
-            .boundingRect
-        XCTAssertEqual(hitBounds.height, ComposerLayout.optionsHitHeight)
-        XCTAssertEqual(hitBounds.maxY, ComposerLayout.optionsHeight)
         let toggleHitBounds = ComposerCompactToggleHitShape()
             .path(in: CGRect(
                 x: 0, y: 0,

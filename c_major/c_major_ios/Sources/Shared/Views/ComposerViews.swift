@@ -21,13 +21,15 @@ struct PhoneComposerView: View {
 
     var body: some View {
         let inputState = model.inputState
+        // Issue #315 redesign: the editor spans the full width on top and
+        // one action row sits below it — paperclip, message options, then
+        // the send slot on the trailing edge. The old layout stacked an
+        // options summary above the editor and squeezed the send button
+        // beside the text, which left it under the keyboard once the draft
+        // and attachments grew.
         VStack(alignment: .leading, spacing: 0) {
             if model.isTakeOver {
                 takeoverHeader
-            } else {
-                ComposerOptionsSummary(model: model) {
-                    showingMessageOptions = true
-                }
             }
             if let error = model.uploadError {
                 Text(error)
@@ -35,31 +37,31 @@ struct PhoneComposerView: View {
                     .foregroundStyle(palette.color(.err))
             }
             ComposerSkillMenu(model: model)
-            HStack(alignment: .bottom, spacing: 4) {
-                if !model.isTakeOver {
-                    attachmentMenu
+            ComposerTextView(
+                text: model.isTakeOver
+                    ? Binding(get: { model.answerText }, set: { model.answerText = $0 })
+                    : Binding(get: { model.draft.text }, set: { model.draft.text = $0 }),
+                prompt: model.isTakeOver
+                    ? "Answer the waiting step"
+                    : inputState.draftPrompt,
+                focused: $editorFocused,
+                restoreCursor: model.isTakeOver ? nil : model.textCursor,
+                onCursorChanged: { offset, composing in
+                    model.textCursorChanged(offset, composing: composing)
+                },
+                onPasteImage: { data in
+                    // Issue #314 P5: pasting an image in the editor
+                    // attaches it instead of being refused.
+                    model.addAttachment(name: "pasted.png", data: data)
                 }
-                ComposerTextView(
-                    text: model.isTakeOver
-                        ? Binding(get: { model.answerText }, set: { model.answerText = $0 })
-                        : Binding(get: { model.draft.text }, set: { model.draft.text = $0 }),
-                    prompt: model.isTakeOver
-                        ? "Answer the waiting step"
-                        : inputState.draftPrompt,
-                    focused: $editorFocused,
-                    restoreCursor: model.isTakeOver ? nil : model.textCursor,
-                    onCursorChanged: { offset, composing in
-                        model.textCursorChanged(offset, composing: composing)
-                    },
-                    onPasteImage: { data in
-                        // Issue #314 P5: pasting an image in the editor
-                        // attaches it instead of being refused.
-                        model.addAttachment(name: "pasted.png", data: data)
-                    }
-                )
-                .frame(minHeight: 44)
-                ComposerActionButtons(model: model)
-            }
+            )
+            .frame(minHeight: ComposerLayout.textMinimumHeight)
+            ComposerActionBar(
+                model: model,
+                onOpenOptions: { showingMessageOptions = true },
+                onAddAttachment: { showingAttachmentSource = true },
+                onShowAttachments: { showingAttachments = true }
+            )
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 4)
@@ -82,13 +84,13 @@ struct PhoneComposerView: View {
         ) { result in
             if let urls = try? result.get() {
                 for url in urls {
-                    importFileURL(url)
+                    model.importAttachment(from: url)
                 }
             }
         }
         .onChange(of: photoSelection) { items in
             for item in items {
-                loadPhoto(item)
+                model.importAttachment(from: item)
             }
             photoSelection = []
             showingAttachmentSource = false
@@ -123,12 +125,10 @@ struct PhoneComposerView: View {
             .presentationCornerRadius(20)
         }
         .sheet(isPresented: $showingAttachments) {
+            // Issue #315 T8: the list embeds the Files and Photos pickers
+            // itself — one sheet, no chained source sheet.
             ComposerAttachmentList(
                 model: model,
-                onAddFiles: {
-                    showingAttachments = false
-                    showingAttachmentSource = true
-                },
                 onClose: { showingAttachments = false }
             )
             .presentationDetents([.medium, .large])
@@ -145,75 +145,6 @@ struct PhoneComposerView: View {
                 .font(.caption2)
                 .foregroundStyle(palette.color(.textSecondary))
             Spacer()
-        }
-    }
-
-    /// With no files the button opens the source menu. Once files exist it
-    /// opens their status list; that list contains the Add Files action.
-    @ViewBuilder
-    private var attachmentMenu: some View {
-        if model.draft.attachments.isEmpty {
-            Button {
-                showingAttachmentSource = true
-            } label: {
-                Image(systemName: "paperclip")
-                    .font(.system(size: 16))
-                    .foregroundStyle(palette.color(.secondaryText))
-                    // The design hugs the paperclip against the input text.
-                    // The visible frame is narrow; the tap area stays 44 pt
-                    // wide by extending 8 pt into the container padding.
-                    .frame(width: 28, height: 44)
-                    .contentShape(.interaction, ComposerLeadingHitShape())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Add attachment")
-        } else {
-            Button {
-                showingAttachments = true
-            } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: "paperclip")
-                        .font(.system(size: 16))
-                    Text("\(model.draft.attachments.count)")
-                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                }
-                .foregroundStyle(palette.color(.activeText))
-                .frame(width: 28, height: 44)
-                .contentShape(.interaction, ComposerLeadingHitShape())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Show \(model.draft.attachments.count) attachments")
-        }
-    }
-
-    private func importFileURL(_ url: URL) {
-        let accessing = url.startAccessingSecurityScopedResource()
-        defer { if accessing { url.stopAccessingSecurityScopedResource() } }
-        guard let data = try? Data(contentsOf: url) else {
-            return
-        }
-        model.addAttachment(name: url.lastPathComponent, data: data)
-    }
-
-    private func loadPhoto(_ item: PhotosPickerItem) {
-        // Issue #314 P4: plain `loadTransferable(type: Data.self)` returns
-        // nil for HEIF/HEIC (the iPhone camera default), so the photo
-        // silently disappeared. Ask for the asset's concrete type first and
-        // fall back through the common image formats.
-        Task {
-            // Plain `Data.self` fails for HEIF (the camera default); asking
-            // for the image representation covers every format the picker
-            // can return, encoded back to PNG.
-            if let data = try? await item.loadTransferable(type: Data.self) {
-                let name = item.supportedContentTypes.first.map { ext in
-                    "photo.\(ext.preferredFilenameExtension ?? "png")"
-                } ?? "photo.png"
-                model.addAttachment(name: name, data: data)
-                return
-            }
-            if let data = try? await item.loadTransferable(type: PhotoImageData.self) {
-                model.addAttachment(name: "photo.png", data: data.value)
-            }
         }
     }
 
@@ -238,26 +169,11 @@ struct PadComposerView: View {
 
     var body: some View {
         let inputState = model.inputState
+        // Same redesign as the phone: full-width editor on top, one action
+        // row below (paperclip, options, terminal, then the send slot).
         VStack(alignment: .leading, spacing: 0) {
             if model.isTakeOver {
                 takeoverHeader
-            } else {
-                HStack(spacing: 8) {
-                    ComposerOptionsSummary(model: model) {
-                        showingMessageOptions = true
-                    }
-                        .frame(maxWidth: .infinity)
-                    if let onOpenTerminal {
-                        Button(action: onOpenTerminal) {
-                            Label("Terminal", systemImage: "terminal")
-                                .font(.system(size: 13))
-                                .frame(minHeight: 44)
-                        }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(palette.color(.textSecondary))
-                        .accessibilityLabel("Open the server terminal")
-                    }
-                }
             }
             if let error = model.uploadError {
                 Text(error)
@@ -265,31 +181,32 @@ struct PadComposerView: View {
                     .foregroundStyle(palette.color(.err))
             }
             ComposerSkillMenu(model: model)
-            HStack(alignment: .bottom, spacing: 4) {
-                if !model.isTakeOver {
-                    attachmentMenu
+            ComposerTextView(
+                text: model.isTakeOver
+                    ? Binding(get: { model.answerText }, set: { model.answerText = $0 })
+                    : Binding(get: { model.draft.text }, set: { model.draft.text = $0 }),
+                prompt: model.isTakeOver
+                    ? "Answer the waiting step"
+                    : inputState.draftPrompt,
+                focused: $editorFocused,
+                restoreCursor: model.isTakeOver ? nil : model.textCursor,
+                onCursorChanged: { offset, composing in
+                    model.textCursorChanged(offset, composing: composing)
+                },
+                onPasteImage: { data in
+                    // Issue #314 P5: pasting an image in the editor
+                    // attaches it instead of being refused.
+                    model.addAttachment(name: "pasted.png", data: data)
                 }
-                ComposerTextView(
-                    text: model.isTakeOver
-                        ? Binding(get: { model.answerText }, set: { model.answerText = $0 })
-                        : Binding(get: { model.draft.text }, set: { model.draft.text = $0 }),
-                    prompt: model.isTakeOver
-                        ? "Answer the waiting step"
-                        : inputState.draftPrompt,
-                    focused: $editorFocused,
-                    restoreCursor: model.isTakeOver ? nil : model.textCursor,
-                    onCursorChanged: { offset, composing in
-                        model.textCursorChanged(offset, composing: composing)
-                    },
-                    onPasteImage: { data in
-                        // Issue #314 P5: pasting an image in the editor
-                        // attaches it instead of being refused.
-                        model.addAttachment(name: "pasted.png", data: data)
-                    }
-                )
-                .frame(minHeight: 44)
-                ComposerActionButtons(model: model)
-            }
+            )
+            .frame(minHeight: ComposerLayout.textMinimumHeight)
+            ComposerActionBar(
+                model: model,
+                onOpenOptions: { showingMessageOptions = true },
+                onAddAttachment: { showingAttachmentSource = true },
+                onShowAttachments: { showingAttachments = true },
+                onOpenTerminal: onOpenTerminal
+            )
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 1.5)
@@ -312,13 +229,13 @@ struct PadComposerView: View {
         ) { result in
             if let urls = try? result.get() {
                 for url in urls {
-                    importFileURL(url)
+                    model.importAttachment(from: url)
                 }
             }
         }
         .onChange(of: photoSelection) { items in
             for item in items {
-                loadPhoto(item)
+                model.importAttachment(from: item)
             }
             photoSelection = []
             showingAttachmentSource = false
@@ -367,12 +284,9 @@ struct PadComposerView: View {
             .presentationCornerRadius(0)
         }
         .popover(isPresented: $showingAttachments, arrowEdge: .bottom) {
+            // Issue #315 T8: pickers embedded — no chained source sheet.
             ComposerAttachmentList(
                 model: model,
-                onAddFiles: {
-                    showingAttachments = false
-                    showingAttachmentSource = true
-                },
                 onClose: { showingAttachments = false }
             )
             .frame(idealWidth: 420, maxHeight: 480)
@@ -404,73 +318,126 @@ struct PadComposerView: View {
         }
     }
 
-    @ViewBuilder
-    private var attachmentMenu: some View {
-        if model.draft.attachments.isEmpty {
-            Button {
-                showingAttachmentSource = true
-            } label: {
-                Image(systemName: "paperclip")
-                    .font(.system(size: 16))
-                    .foregroundStyle(palette.color(.secondaryText))
-                    // The design hugs the paperclip against the input text.
-                    // The visible frame is narrow; the tap area stays 44 pt
-                    // wide by extending 8 pt into the container padding.
-                    .frame(width: 28, height: 44)
-                    .contentShape(.interaction, ComposerLeadingHitShape())
+}
+
+/// The single row under the editor (issue #315 redesign): paperclip,
+/// message options — and on iPad the terminal entry — with the send slot
+/// on the trailing edge. It replaces the summary row that sat above the
+/// editor plus the send button that was squeezed beside the text.
+struct ComposerActionBar: View {
+    @ObservedObject var model: ComposerModel
+    let onOpenOptions: () -> Void
+    /// Opens the compact Files/Photos source sheet (no attachments yet).
+    let onAddAttachment: () -> Void
+    /// Opens the attachments list (attachments exist).
+    let onShowAttachments: () -> Void
+    var onOpenTerminal: (() -> Void)? = nil
+
+    @Environment(\.skinPalette) private var palette
+
+    var body: some View {
+        HStack(spacing: 10) {
+            if !model.isTakeOver {
+                attachmentTrigger
+                optionsTrigger
+                if let onOpenTerminal {
+                    Button(action: onOpenTerminal) {
+                        Label("Terminal", systemImage: "terminal")
+                            .font(.system(size: 13))
+                            .frame(height: ComposerLayout.actionRowHeight)
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(palette.color(.textSecondary))
+                    .accessibilityLabel("Open the server terminal")
+                }
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Add attachment")
-        } else {
-            Button {
-                showingAttachments = true
-            } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: "paperclip")
-                        .font(.system(size: 16))
+            Spacer(minLength: 0)
+            ComposerActionButtons(model: model)
+        }
+        .frame(height: ComposerLayout.actionRowHeight)
+    }
+
+    /// The paperclip doubles as the attachment state: bare it starts an
+    /// attachment, with a count badge it opens the list.
+    private var attachmentTrigger: some View {
+        Button {
+            if model.draft.attachments.isEmpty {
+                onAddAttachment()
+            } else {
+                onShowAttachments()
+            }
+        } label: {
+            HStack(spacing: 4) {
+                DesignIcon("DesignSymbolPaperclip", size: 15)
+                if !model.draft.attachments.isEmpty {
                     Text("\(model.draft.attachments.count)")
                         .font(.system(size: 11, weight: .semibold, design: .monospaced))
                 }
-                .foregroundStyle(palette.color(.activeText))
-                .frame(width: 28, height: 44)
-                .contentShape(.interaction, ComposerLeadingHitShape())
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Show \(model.draft.attachments.count) attachments")
+            .foregroundStyle(
+                model.draft.attachments.isEmpty
+                    ? palette.color(.secondaryText)
+                    : palette.color(.activeText)
+            )
+            .frame(height: ComposerLayout.actionRowHeight)
+            .contentShape(.rect)
         }
+        .buttonStyle(.plain)
+        .accessibilityLabel(
+            model.draft.attachments.isEmpty
+                ? "Add attachment"
+                : "Show \(model.draft.attachments.count) attachments"
+        )
     }
 
-    private func importFileURL(_ url: URL) {
+    /// Opens the full options sheet. The icon turns active while a template
+    /// is set, so the row stays one-line yet still shows draft state.
+    private var optionsTrigger: some View {
+        Button(action: onOpenOptions) {
+            DesignIcon("DesignSymbolSliderHorizontal3", size: 13)
+                .foregroundStyle(
+                    model.draft.template == nil
+                        ? palette.color(.secondaryText)
+                        : palette.color(.activeText)
+                )
+                .frame(height: ComposerLayout.actionRowHeight)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Open message options")
+    }
+}
+
+// MARK: - Picked-attachment import paths
+
+extension ComposerModel {
+    /// Reads a file-importer URL (security-scoped) into a new attachment.
+    func importAttachment(from url: URL) {
         let accessing = url.startAccessingSecurityScopedResource()
         defer { if accessing { url.stopAccessingSecurityScopedResource() } }
         guard let data = try? Data(contentsOf: url) else {
             return
         }
-        model.addAttachment(name: url.lastPathComponent, data: data)
+        addAttachment(name: url.lastPathComponent, data: data)
     }
 
-    private func loadPhoto(_ item: PhotosPickerItem) {
-        // Issue #314 P4: plain `loadTransferable(type: Data.self)` returns
-        // nil for HEIF/HEIC (the iPhone camera default), so the photo
-        // silently disappeared. Ask for the asset's concrete type first and
-        // fall back through the common image formats.
-        Task {
-            // Plain `Data.self` fails for HEIF (the camera default); asking
-            // for the image representation covers every format the picker
-            // can return, encoded back to PNG.
+    /// Loads a photo-picker item into a new attachment. Plain `Data.self`
+    /// fails for HEIF/HEIC (the iPhone camera default), so the concrete
+    /// image representation is the fallback (issue #314 P4).
+    func importAttachment(from item: PhotosPickerItem) {
+        Task { @MainActor in
             if let data = try? await item.loadTransferable(type: Data.self) {
                 let name = item.supportedContentTypes.first.map { ext in
                     "photo.\(ext.preferredFilenameExtension ?? "png")"
                 } ?? "photo.png"
-                model.addAttachment(name: name, data: data)
+                addAttachment(name: name, data: data)
                 return
             }
             if let data = try? await item.loadTransferable(type: PhotoImageData.self) {
-                model.addAttachment(name: "photo.png", data: data.value)
+                addAttachment(name: "photo.png", data: data.value)
             }
         }
     }
-
 }
 
 /// Issue #314 P4: the attachment source picker. PhotosPicker never presents

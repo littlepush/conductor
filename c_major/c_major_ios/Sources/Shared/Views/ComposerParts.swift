@@ -1,11 +1,16 @@
+import PhotosUI
 import SwiftUI
 import UIKit
 
 enum ComposerLayout {
     static let phoneWidthInset: CGFloat = 10
     static let padWidthInset: CGFloat = 20
-    static let phoneHeight: CGFloat = 78
-    static let padHeight: CGFloat = 73
+    /// Editor row + action row + the 4 pt vertical padding on both sides.
+    static let phoneHeight: CGFloat = 96
+    /// Editor row + action row + the 1.5 pt vertical padding on both sides.
+    static let padHeight: CGFloat = 91
+    /// The paperclip / options / send row under the editor.
+    static let actionRowHeight: CGFloat = 44
     static let optionsHeight: CGFloat = 26
     static let optionsHitHeight: CGFloat = 44
     static let textMinimumHeight: CGFloat = 44
@@ -196,19 +201,6 @@ enum ComposerLayout {
     }
 }
 
-struct ComposerOptionsHitShape: Shape {
-    func path(in rect: CGRect) -> Path {
-        Path(
-            CGRect(
-                x: rect.minX,
-                y: rect.maxY - ComposerLayout.optionsHitHeight,
-                width: rect.width,
-                height: ComposerLayout.optionsHitHeight
-            )
-        )
-    }
-}
-
 /// A 44 pt target around the compact 22 × 12 pt switch. The target grows
 /// upward so it does not cover the message editor below the options row.
 struct ComposerCompactToggleHitShape: Shape {
@@ -285,22 +277,6 @@ struct ComposerAutoChooseToggle: View {
             .contentShape(.interaction, ComposerCompactToggleHitShape())
             .accessibilityLabel("Auto choose")
             .accessibilityValue(isOn ? "On" : "Off")
-    }
-}
-
-/// A 44 pt-wide tap area around the 28 pt-wide paperclip: it reaches 8 pt
-/// into the container's leading padding and 8 pt toward the text field, so
-/// the touch target stays at 44 pt while the visible icon hugs the input.
-struct ComposerLeadingHitShape: Shape {
-    func path(in rect: CGRect) -> Path {
-        Path(
-            CGRect(
-                x: rect.minX - 8,
-                y: rect.minY,
-                width: rect.width + 16,
-                height: rect.height
-            )
-        )
     }
 }
 
@@ -1058,77 +1034,21 @@ struct MessageOptionsView: View {
     }
 }
 
-/// The compact options row above the message field. It shows the current
-/// template or provider and opens the full editor without placing five
-/// menus inside the composer.
-struct ComposerOptionsSummary: View {
-    @ObservedObject var model: ComposerModel
-    let onOpen: () -> Void
-
-    @Environment(\.skinPalette) private var palette
-
-    var body: some View {
-        HStack(spacing: 8) {
-            DesignIcon(
-                model.draft.template == nil ? "DesignSymbolCpu" : "DesignSymbolSquareStack3dUp",
-                size: 11
-            )
-                .foregroundStyle(palette.color(.metadataText))
-            HStack(spacing: 4) {
-                Text(model.draft.template ?? model.draft.provider ?? "Message options")
-                    .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(palette.color(.secondaryText))
-                    .lineLimit(1)
-                if model.draft.template != nil {
-                    DesignIcon("DesignSymbolChevronDown", size: 7)
-                        .foregroundStyle(palette.color(.metadataText))
-                }
-            }
-            if model.draft.template != nil {
-                ComposerAutoChooseToggle(isOn: Binding(
-                    get: { model.draft.autoChooseEnabled },
-                    set: { model.draft.autoChooseEnabled = $0 }
-                ))
-                Text("Auto choose")
-                    .font(.system(size: 11))
-                    .foregroundStyle(palette.color(.secondaryText))
-            }
-            Spacer(minLength: 0)
-            Button(action: onOpen) {
-                DesignIcon("DesignSymbolSliderHorizontal3", size: 12)
-                    .frame(
-                        width: ComposerLayout.trailingOptionsControlWidth,
-                        height: ComposerLayout.optionsHeight
-                    )
-            }
-            .buttonStyle(.plain)
-            // Keep the visible button inside the 26 pt row. Its interaction
-            // shape grows upward to 44 pt, away from the text editor below.
-            .contentShape(.interaction, ComposerTrailingOptionsHitShape())
-            .foregroundStyle(palette.color(.secondaryText))
-            .accessibilityLabel("Open message options")
-        }
-        .frame(height: ComposerLayout.optionsHeight)
-    }
-}
-
 /// The attachment list shown from the count in the composer. Uploading,
 /// failed and ready items keep their individual cancel or retry action.
+/// The Files and Photos pickers sit directly in this list (issue #315 T8):
+/// adding while managing is one step, with no chained source sheet.
 struct ComposerAttachmentList: View {
     @ObservedObject var model: ComposerModel
-    let onAddFiles: () -> Void
     let onClose: () -> Void
+
+    @State private var showingFilePicker = false
+    @State private var photoSelection: [PhotosPickerItem] = []
 
     @Environment(\.skinPalette) private var palette
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            if isPhone {
-                Capsule()
-                    .fill(palette.color(.metadataText))
-                    .frame(width: 36, height: 4)
-                    .frame(maxWidth: .infinity)
-            }
             HStack {
                 Text("Attachments")
                     .font(.system(size: 18, weight: .semibold))
@@ -1163,23 +1083,57 @@ struct ComposerAttachmentList: View {
                 }
                 .frame(maxHeight: 320)
             }
-            Button(action: onAddFiles) {
-                HStack(spacing: 6) {
-                    DesignIcon("DesignSymbolPlus", size: 15)
-                    Text("Add attachment")
-                }
+            HStack(spacing: 8) {
+                Button(action: { showingFilePicker = true }) {
+                    HStack(spacing: 6) {
+                        DesignIcon("DesignSymbolFolder", size: 15)
+                        Text("Files")
+                    }
                     .font(.system(size: 15, weight: .medium))
                     .frame(maxWidth: .infinity, minHeight: 44)
                     .background(
                         palette.color(.fieldBackground),
                         in: RoundedRectangle(cornerRadius: 7, style: .continuous)
                     )
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Choose files")
+
+                PhotosPicker(selection: $photoSelection, matching: .images) {
+                    HStack(spacing: 6) {
+                        DesignIcon("DesignSymbolPhoto", size: 15)
+                        Text("Photos")
+                    }
+                    .font(.system(size: 15, weight: .medium))
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .background(
+                        palette.color(.fieldBackground),
+                        in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    )
+                }
+                .accessibilityLabel("Choose photos")
             }
-            .buttonStyle(.plain)
         }
         .padding(16)
         .foregroundStyle(palette.color(.primaryText))
         .background(palette.color(.navigationBackground))
+        .fileImporter(
+            isPresented: $showingFilePicker,
+            allowedContentTypes: [.data],
+            allowsMultipleSelection: true
+        ) { result in
+            if let urls = try? result.get() {
+                for url in urls {
+                    model.importAttachment(from: url)
+                }
+            }
+        }
+        .onChange(of: photoSelection) { items in
+            for item in items {
+                model.importAttachment(from: item)
+            }
+            photoSelection = []
+        }
     }
 
     private var isPhone: Bool {
@@ -1579,6 +1533,10 @@ struct ComposerTextView: UIViewRepresentable {
         view.backgroundColor = .clear
         view.textContainerInset = UIEdgeInsets(top: topInset, left: 6, bottom: 10, right: 6)
         view.isScrollEnabled = false
+        // The app-wide appearance dismisses the keyboard on scroll (issue
+        // #315 T3); the editor opts out so scrolling long draft text keeps
+        // the keyboard up.
+        view.keyboardDismissMode = .none
         view.delegate = context.coordinator
         view.accessibilityLabel = prompt
         let placeholder = UILabel()

@@ -91,10 +91,6 @@ struct NewSessionView: View {
         .popover(isPresented: $showingAttachments, arrowEdge: .bottom) {
             ComposerAttachmentList(
                 model: composer,
-                onAddFiles: {
-                    showingAttachments = false
-                    showingFilePicker = true
-                },
                 onClose: { showingAttachments = false }
             )
             .frame(idealWidth: 420, idealHeight: 430)

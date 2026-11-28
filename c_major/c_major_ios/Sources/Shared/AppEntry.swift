@@ -9,6 +9,15 @@ import UIKit
 struct CMajorApp: App {
     @StateObject private var services = AppServices.standard()
 
+    init() {
+        // Issue #315 T3: dragging any scroll view — the message timeline
+        // above all — dismisses the keyboard interactively. Set through the
+        // appearance proxy so SwiftUI-backed scroll views pick it up too;
+        // the composer's text editor overrides this back to .none so
+        // scrolling a long draft keeps the keyboard.
+        UIScrollView.appearance().keyboardDismissMode = .interactive
+    }
+
     var body: some Scene {
         WindowGroup {
             Group {
