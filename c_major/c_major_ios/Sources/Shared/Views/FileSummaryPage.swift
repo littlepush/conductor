@@ -85,23 +85,47 @@ struct FileSummaryPage: View {
 
 /// The DIFF view: the edit tool call's unified diff, lines colored by kind
 /// (web S2.8 parity). Display only — no semantic merging.
+///
+/// Render caps (issue #315): a large edit's diff can hold thousands of
+/// lines or single over-long lines; both were freezing the page. The parse
+/// runs once at init and the rendered rows stay bounded.
 struct DiffTextView: View {
-    let diffText: String
+    static let renderedLineLimit = 2_000
+    static let renderedLineLengthLimit = 2_000
+
+    private let displayLines: [FileSummary.DiffLine]
+    private let totalLineCount: Int
+    private let truncatedLineCount: Int
 
     @Environment(\.skinPalette) private var palette
 
+    init(diffText: String) {
+        let parsed = FileSummary.parseUnifiedDiff(FileSummary.coerceDiffText(diffText))
+        totalLineCount = parsed.count
+        var truncated = 0
+        displayLines = parsed.prefix(Self.renderedLineLimit).map { line in
+            guard line.text.count > Self.renderedLineLengthLimit else { return line }
+            truncated += 1
+            return FileSummary.DiffLine(
+                kind: line.kind,
+                text: String(line.text.prefix(Self.renderedLineLengthLimit))
+                    + " … line cut for display (\(line.text.count) characters total)"
+            )
+        }
+        truncatedLineCount = truncated
+    }
+
     var body: some View {
-        let lines = FileSummary.parseUnifiedDiff(FileSummary.coerceDiffText(diffText))
         ScrollView {
-            if lines.isEmpty {
+            if displayLines.isEmpty {
                 Text("This edit carries no diff.")
                     .font(.footnote)
                     .foregroundStyle(palette.color(.textSecondary))
                     .padding()
             } else {
-                VStack(alignment: .leading, spacing: 0) {
-                    ForEach(lines.indices, id: \.self) { index in
-                        let line = lines[index]
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(displayLines.indices, id: \.self) { index in
+                        let line = displayLines[index]
                         Text(line.text)
                             .font(.system(.footnote, design: .monospaced))
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -109,6 +133,26 @@ struct DiffTextView: View {
                             .padding(.horizontal, 8)
                             .background(background(for: line.kind))
                             .foregroundStyle(foreground(for: line.kind))
+                    }
+                    if totalLineCount > Self.renderedLineLimit || truncatedLineCount > 0 {
+                        VStack(alignment: .leading, spacing: 4) {
+                            if totalLineCount > Self.renderedLineLimit {
+                                Label(
+                                    "Showing the first \(Self.renderedLineLimit) of \(totalLineCount) diff lines.",
+                                    systemImage: "scissors"
+                                )
+                            }
+                            if truncatedLineCount > 0 {
+                                Label(
+                                    "\(truncatedLineCount) line(s) longer than \(Self.renderedLineLengthLimit) characters were cut for display.",
+                                    systemImage: "scissors"
+                                )
+                            }
+                        }
+                        .font(.caption)
+                        .foregroundStyle(palette.color(.warn))
+                        .padding(.top, 8)
+                        .padding(.horizontal, 8)
                     }
                 }
                 .padding(.vertical, 4)
@@ -163,17 +207,50 @@ struct MarkdownPreviewView: View {
 /// Renders the block structure that SwiftUI's single Markdown `Text` drops:
 /// headings, paragraphs, lists and code blocks keep separate lines while
 /// inline emphasis and links still use Foundation's Markdown parser.
+///
+/// Render caps (issue #315): the file preview serves up to 2 MiB, and
+/// parsing plus text-shaping that much on the main thread froze the page.
+/// The parse runs once at init; blocks and block sizes are bounded.
 struct CampusMarkdownView: View {
-    let text: String
+    static let blockLimit = 500
+    static let blockLengthLimit = 5_000
 
-    private var blocks: [CampusMarkdownBlock] {
-        CampusMarkdownParser.parse(text)
+    private let blocks: [CampusMarkdownBlock]
+    private let truncated: Bool
+
+    init(text: String) {
+        let parsed = CampusMarkdownParser.parse(text)
+        truncated = parsed.count > Self.blockLimit
+        blocks = parsed.prefix(Self.blockLimit).map(Self.capped)
+    }
+
+    /// Cuts one block's content at the display limit, keeping its kind.
+    private static func capped(_ block: CampusMarkdownBlock) -> CampusMarkdownBlock {
+        switch block {
+        case .heading(let level, let text):
+            return .heading(level: level, text: String(text.prefix(blockLengthLimit)) + cutMark(text))
+        case .paragraph(let text):
+            return .paragraph(String(text.prefix(blockLengthLimit)) + cutMark(text))
+        case .listItem(let marker, let text):
+            return .listItem(marker: marker, text: String(text.prefix(blockLengthLimit)) + cutMark(text))
+        case .code(let text):
+            return .code(String(text.prefix(blockLengthLimit)) + cutMark(text))
+        }
+    }
+
+    private static func cutMark(_ content: String) -> String {
+        content.count > blockLengthLimit ? "\n… cut for display" : ""
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
                 blockView(block)
+            }
+            if truncated {
+                Label("Showing the first \(Self.blockLimit) blocks of this document.", systemImage: "scissors")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

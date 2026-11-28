@@ -20,7 +20,26 @@ final class FileContentModelTests: XCTestCase {
     func testNumberedSourcePreservesBlankAndTrailingLines() {
         let source = NumberedSourceView(text: "first\n\nthird\n")
 
-        XCTAssertEqual(source.lines, ["first", "", "third", ""])
+        XCTAssertEqual(source.displayLines, ["first", "", "third", ""])
+    }
+
+    func testNumberedSourceCapsRenderedLinesAndLength() {
+        let longLine = String(repeating: "a", count: NumberedSourceView.renderedLineLengthLimit + 50)
+        let source = NumberedSourceView(text: longLine)
+
+        // One over-long line renders cut, with its full length reported.
+        XCTAssertEqual(source.displayLines.count, 1)
+        XCTAssertTrue(
+            source.displayLines[0].hasSuffix("\(longLine.count) characters total)"),
+            "the cut line reports its full length"
+        )
+
+        let many = (0..<(NumberedSourceView.renderedLineLimit + 10))
+            .map(String.init)
+            .joined(separator: "\n")
+        let capped = NumberedSourceView(text: many)
+
+        XCTAssertEqual(capped.displayLines.count, NumberedSourceView.renderedLineLimit)
     }
 
     func testMarkdownParserPreservesBlockStructure() {

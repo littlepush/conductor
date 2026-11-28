@@ -427,16 +427,43 @@ struct FileContentView: View {
 }
 /// Monospaced source with a stable line-number column. The text scrolls in
 /// both directions as one unit, so numbers and source never drift apart.
+///
+/// Render caps (issue #315): the server serves text previews up to 2 MiB,
+/// and a minified JSON or a one-line log of that size freezes text shaping
+/// on the main thread. Lines beyond the cap and over-long single lines are
+/// cut for display; the download keeps serving the full file.
 struct NumberedSourceView: View {
+    static let renderedLineLimit = 2_000
+    static let renderedLineLengthLimit = 2_000
+
     let text: String
 
+    /// The capped, display-ready rows (visible to tests).
+    private(set) var displayLines: [String]
+    private let totalLineCount: Int
+    private let truncatedLineCount: Int
+
     @Environment(\.skinPalette) private var palette
+
+    init(text: String) {
+        self.text = text
+        let all = text.components(separatedBy: "\n")
+        totalLineCount = all.count
+        var truncated = 0
+        displayLines = all.prefix(Self.renderedLineLimit).map { line in
+            guard line.count > Self.renderedLineLengthLimit else { return line }
+            truncated += 1
+            return String(line.prefix(Self.renderedLineLengthLimit))
+                + " … line cut for display (\(line.count) characters total)"
+        }
+        truncatedLineCount = truncated
+    }
 
     var body: some View {
         GeometryReader { geometry in
             ScrollView([.horizontal, .vertical]) {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
+                    ForEach(Array(displayLines.enumerated()), id: \.offset) { index, line in
                         HStack(alignment: .top, spacing: 12) {
                             Text("\(index + 1)")
                                 .foregroundStyle(palette.color(.textDim))
@@ -447,6 +474,25 @@ struct NumberedSourceView: View {
                         }
                         .font(.system(size: 12, weight: .regular, design: .monospaced))
                         .frame(minHeight: 26, alignment: .leading)
+                    }
+                    if totalLineCount > Self.renderedLineLimit || truncatedLineCount > 0 {
+                        VStack(alignment: .leading, spacing: 4) {
+                            if totalLineCount > Self.renderedLineLimit {
+                                Label(
+                                    "Showing the first \(Self.renderedLineLimit) of \(totalLineCount) lines. Download for the full file.",
+                                    systemImage: "scissors"
+                                )
+                            }
+                            if truncatedLineCount > 0 {
+                                Label(
+                                    "\(truncatedLineCount) line(s) longer than \(Self.renderedLineLengthLimit) characters were cut for display.",
+                                    systemImage: "scissors"
+                                )
+                            }
+                        }
+                        .font(.caption)
+                        .foregroundStyle(palette.color(.warn))
+                        .padding(.top, 8)
                     }
                 }
                 .frame(
@@ -461,12 +507,8 @@ struct NumberedSourceView: View {
         .padding(.bottom, 16)
     }
 
-    var lines: [String] {
-        text.components(separatedBy: "\n")
-    }
-
     private var numberWidth: CGFloat {
-        CGFloat(max(2, String(lines.count).count) * 8)
+        CGFloat(max(2, String(totalLineCount).count) * 8)
     }
 }
 
