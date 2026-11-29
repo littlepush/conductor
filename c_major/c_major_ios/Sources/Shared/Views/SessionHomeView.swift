@@ -548,6 +548,6 @@ final class SessionListModelHolder: ObservableObject {
             newModel.start(loadImmediately: true)
             return
         }
-        model?.start()
+        model?.start(loadImmediately: true)
     }
 }

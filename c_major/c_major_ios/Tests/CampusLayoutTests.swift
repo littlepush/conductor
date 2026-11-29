@@ -98,10 +98,15 @@ final class CampusLayoutTests: XCTestCase {
             .environment(\.skinPalette, SkinPalette(.silver))
             .environment(\.dynamicTypeSize, .accessibility5)
             .frame(width: 330)
+        let expandedToolRow = ToolCallRowView(
+            tool: tool, onOpenFile: { _ in }, detailsExpanded: true
+        )
+        .environment(\.skinPalette, SkinPalette(.silver))
+        .frame(width: 330)
+        .background(Color.white)
         let toolList = VStack(spacing: 0) {
             ForEach(0..<4, id: \.self) { _ in
                 ToolCallRowView(tool: tool, onOpenFile: { _ in })
-                    .padding(.vertical, 5)
             }
         }
         .environment(\.skinPalette, SkinPalette(.silver))
@@ -111,15 +116,21 @@ final class CampusLayoutTests: XCTestCase {
         let toolHeight = try XCTUnwrap(ImageRenderer(content: toolRow).uiImage).size.height
         let regularHeight = try XCTUnwrap(ImageRenderer(content: regularRow).uiImage).size.height
         let enlargedHeight = try XCTUnwrap(ImageRenderer(content: enlargedToolRow).uiImage).size.height
+        let expandedImage = try XCTUnwrap(ImageRenderer(content: expandedToolRow).uiImage)
         let listImage = try XCTUnwrap(ImageRenderer(content: toolList).uiImage)
-        XCTAssertLessThanOrEqual(toolHeight, 32)
+        XCTAssertEqual(toolHeight, CampusControlMetrics.touchTarget)
         XCTAssertGreaterThanOrEqual(regularHeight, CampusControlMetrics.touchTarget)
         XCTAssertGreaterThan(enlargedHeight, toolHeight)
-        XCTAssertLessThanOrEqual(listImage.size.height, 168)
+        XCTAssertGreaterThan(expandedImage.size.height, toolHeight)
+        XCTAssertLessThanOrEqual(listImage.size.height, 176)
         let attachment = XCTAttachment(image: listImage)
         attachment.name = "Collapsed tool rows"
         attachment.lifetime = .keepAlways
         add(attachment)
+        let expandedAttachment = XCTAttachment(image: expandedImage)
+        expandedAttachment.name = "Expanded tool row"
+        expandedAttachment.lifetime = .keepAlways
+        add(expandedAttachment)
     }
 
     func testActionPlacementKeepsEqualRowHeightsAndWrapsCompleteActions() {

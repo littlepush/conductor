@@ -9,7 +9,10 @@ struct NativeTimelineRow: Equatable, Identifiable {
         case artifacts(count: Int)
         case jobHeader(Job, number: Int)
         case groupHeader(name: String, count: Int, collapsed: Bool, key: String)
-        case record(ConsoleRow, inGroup: Bool, lastInGroup: Bool, thinkingExpanded: Bool)
+        case record(
+            ConsoleRow, inGroup: Bool, lastInGroup: Bool,
+            thinkingExpanded: Bool, toolExpanded: Bool, rawExpanded: Bool
+        )
     }
 
     let id: String
@@ -50,6 +53,8 @@ enum NativeTimelineRows {
         turnExpanded: Bool,
         collapsedGroups: Set<String>,
         expandedThinking: Set<String>,
+        expandedTools: Set<String> = [],
+        expandedRawTools: Set<String> = [],
         showsArtifacts: Bool
     ) -> NativeTimelineSection {
         let turnID = entry.turn.turnID
@@ -69,9 +74,12 @@ enum NativeTimelineRows {
             default:
                 thinkingKey = nil
             }
+            let toolKey = "\(turnID)/\(item.id)"
             return row(item.id, .record(
                 item, inGroup: inGroup, lastInGroup: lastInGroup,
-                thinkingExpanded: thinkingKey.map { expandedThinking.contains($0) } ?? false
+                thinkingExpanded: thinkingKey.map { expandedThinking.contains($0) } ?? false,
+                toolExpanded: expandedTools.contains(toolKey),
+                rawExpanded: expandedRawTools.contains(toolKey)
             ))
         }
 
@@ -136,6 +144,8 @@ final class NativeTimelineSectionStore {
         let expanded: Bool
         let collapsedGroups: Set<String>
         let expandedThinking: Set<String>
+        let expandedTools: Set<String>
+        let expandedRawTools: Set<String>
         let showsArtifacts: Bool
         let section: NativeTimelineSection
     }
@@ -150,6 +160,8 @@ final class NativeTimelineSectionStore {
         collapsedTurns: Set<String>,
         collapsedGroups: Set<String>,
         expandedThinking: Set<String>,
+        expandedTools: Set<String> = [],
+        expandedRawTools: Set<String> = [],
         showsArtifacts: Bool
     ) -> [NativeTimelineSection] {
         var result: [NativeTimelineSection] = []
@@ -158,12 +170,17 @@ final class NativeTimelineSectionStore {
             let artifacts = artifactsByTurn[turnID] ?? []
             let transitions = transitionsByTurn[turnID] ?? []
             let expanded = !collapsedTurns.contains(turnID)
+            let prefix = "\(turnID)/"
+            let turnExpandedTools = Set(expandedTools.filter { $0.hasPrefix(prefix) })
+            let turnExpandedRawTools = Set(expandedRawTools.filter { $0.hasPrefix(prefix) })
             if let previous = saved[turnID],
                previous.artifacts == artifacts,
                previous.transitions == transitions,
                previous.expanded == expanded,
                previous.collapsedGroups == collapsedGroups,
                previous.expandedThinking == expandedThinking,
+               previous.expandedTools == turnExpandedTools,
+               previous.expandedRawTools == turnExpandedRawTools,
                previous.showsArtifacts == showsArtifacts,
                previous.section.rows.first == NativeTimelineRow(
                    id: "\(turnID)/header", turnID: turnID,
@@ -186,6 +203,8 @@ final class NativeTimelineSectionStore {
                 turnExpanded: expanded,
                 collapsedGroups: collapsedGroups,
                 expandedThinking: expandedThinking,
+                expandedTools: turnExpandedTools,
+                expandedRawTools: turnExpandedRawTools,
                 showsArtifacts: showsArtifacts
             )
             nextRevision += 1
@@ -193,7 +212,8 @@ final class NativeTimelineSectionStore {
             saved[turnID] = Stored(
                 entry: entry, artifacts: artifacts, transitions: transitions,
                 expanded: expanded, collapsedGroups: collapsedGroups,
-                expandedThinking: expandedThinking, showsArtifacts: showsArtifacts,
+                expandedThinking: expandedThinking, expandedTools: turnExpandedTools,
+                expandedRawTools: turnExpandedRawTools, showsArtifacts: showsArtifacts,
                 section: section
             )
             result.append(section)
@@ -242,7 +262,7 @@ struct NativeTimelineTable: UIViewRepresentable {
         table.estimatedRowHeight = 64
         table.sectionHeaderHeight = .leastNormalMagnitude
         table.sectionFooterHeight = .leastNormalMagnitude
-        table.keyboardDismissMode = .interactive
+        table.keyboardDismissMode = .onDrag
         table.dataSource = context.coordinator
         table.delegate = context.coordinator
         table.register(UITableViewCell.self, forCellReuseIdentifier: "timeline")
@@ -440,6 +460,7 @@ struct NativeTimelineTable: UIViewRepresentable {
                     if !wasNearBottom { restore(position, in: table) }
                 } else if !appended.isEmpty || !changed.isEmpty {
                     contentChanged = true
+                    if appended.isEmpty { tailChanged = false }
                     isApplyingBatch = true
                     UIView.performWithoutAnimation {
                         table.performBatchUpdates {
@@ -449,7 +470,7 @@ struct NativeTimelineTable: UIViewRepresentable {
                             if next.followRequestID > self.lastFollowRequest {
                                 self.scrollToBottom(table, animated: false)
                                 self.setUnread(false)
-                            } else if wasNearBottom {
+                            } else if wasNearBottom && !appended.isEmpty {
                                 self.scrollToBottom(table, animated: false)
                             } else {
                                 self.restore(position, in: table)

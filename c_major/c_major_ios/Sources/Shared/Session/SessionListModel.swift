@@ -60,7 +60,6 @@ final class SessionListModel: ObservableObject {
     private var channel: SessionChannel?
     private var consumeTask: Task<Void, Never>?
     private var searchTask: Task<Void, Never>?
-    private var skipFirstSubscriptionReload = false
 
     /// Sessions read from the list pages for the current search (§4.3).
     private var pagedSessions: [SessionItem] = []
@@ -133,9 +132,7 @@ final class SessionListModel: ObservableObject {
             }
         }
         if loadImmediately {
-            // HTTP can complete even when the subscription is slow to connect.
-            // The first acknowledgement must not start the same reads again.
-            skipFirstSubscriptionReload = true
+            // Show the list without waiting for the server subscription.
             Task { [weak self] in await self?.reload() }
         }
     }
@@ -146,7 +143,6 @@ final class SessionListModel: ObservableObject {
         channel?.stop()
         channel = nil
         searchTask?.cancel()
-        skipFirstSubscriptionReload = false
     }
 
     /// Puts the cached unfiltered list on screen before any request runs
@@ -187,11 +183,9 @@ final class SessionListModel: ObservableObject {
         switch event {
         case .subscribed:
             connected = true
-            if skipFirstSubscriptionReload {
-                skipFirstSubscriptionReload = false
-            } else {
-                await reload()
-            }
+            // Re-read after subscribing so changes between the first HTTP
+            // request and the socket acknowledgement are not missed.
+            await reload()
         case .frame(let frame):
             switch frame {
             case .sessionsChanged:

@@ -292,7 +292,9 @@ struct CampusDataRow<Trailing: View>: View {
         }
         .frame(
             maxWidth: .infinity,
-            minHeight: CampusLayoutMetrics.dataRowMinimumHeight,
+            minHeight: compactExpandableRow
+                ? CampusControlMetrics.touchTarget
+                : CampusLayoutMetrics.dataRowMinimumHeight,
             alignment: .leading
         )
     }

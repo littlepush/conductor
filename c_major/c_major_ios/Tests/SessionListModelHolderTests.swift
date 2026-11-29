@@ -96,6 +96,28 @@ final class SessionListModelHolderTests: XCTestCase {
         XCTAssertGreaterThan(sessionListRequests, 0, "the bound model starts and reloads on its own")
     }
 
+    func testReturningToSessionsReloadsTheExistingModel() async throws {
+        var sessionListRequests = 0
+        MockURLProtocol.handler = { request in
+            if request.url?.path == "/api/sessions" {
+                sessionListRequests += 1
+            }
+            let response = HTTPURLResponse(
+                url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1",
+                headerFields: ["Content-Type": "application/json"]
+            )!
+            return (response, Data(#"{"items": [], "total": 0}"#.utf8))
+        }
+        try manager.addConnection(makeServer(name: "first"), credential: nil)
+        holder.bind(manager: manager)
+        try await waitUntil { sessionListRequests > 0 }
+        let firstCount = sessionListRequests
+
+        holder.stop()
+        holder.bind(manager: manager)
+        try await waitUntil { sessionListRequests > firstCount }
+    }
+
     func testModelUpdatesReachTheHolderViews() async throws {
         installSessionListHandler()
         try manager.addConnection(makeServer(name: "first"), credential: nil)

@@ -193,6 +193,8 @@ struct MessageTimelineView: View {
 
     @State private var collapsedTurnIDs: Set<String> = []
     @State private var expandedThinkingKeys: Set<String> = []
+    @State private var expandedToolKeys: Set<String> = []
+    @State private var expandedRawToolKeys: Set<String> = []
     @State private var unreadTail = false
     @State private var manualFollowRequestID = 0
     @State private var sectionStore = NativeTimelineSectionStore()
@@ -207,6 +209,8 @@ struct MessageTimelineView: View {
             collapsedTurns: collapsedTurnIDs,
             collapsedGroups: collapsedGroups,
             expandedThinking: expandedThinkingKeys,
+            expandedTools: expandedToolKeys,
+            expandedRawTools: expandedRawToolKeys,
             showsArtifacts: onOpenArtifacts != nil
         )
         return NativeTimelineTable(
@@ -314,11 +318,15 @@ struct MessageTimelineView: View {
                 .padding(.leading, inset + CampusSessionLayoutMetrics.expandedTurnInset)
                 .padding(.trailing, inset)
                 .padding(.top, 5)
-            case .record(let item, let inGroup, let lastInGroup, _):
+            case .record(let item, let inGroup, let lastInGroup, _, let toolExpanded, let rawExpanded):
+                let verticalInset: CGFloat = {
+                    if case .tool = item { return 0 }
+                    return inGroup ? 4 : 5
+                }()
                 if inGroup {
-                    rowView(item, entry: entry)
+                    rowView(item, entry: entry, toolExpanded: toolExpanded, rawExpanded: rawExpanded)
                         .padding(.horizontal, 10)
-                        .padding(.vertical, 4)
+                        .padding(.vertical, verticalInset)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(
                             palette.color(.bgElevated),
@@ -332,10 +340,10 @@ struct MessageTimelineView: View {
                         .padding(.leading, inset + CampusSessionLayoutMetrics.expandedTurnInset)
                         .padding(.trailing, inset)
                 } else {
-                    rowView(item, entry: entry)
+                    rowView(item, entry: entry, toolExpanded: toolExpanded, rawExpanded: rawExpanded)
                         .padding(.leading, inset + CampusSessionLayoutMetrics.expandedTurnInset)
                         .padding(.trailing, inset)
-                        .padding(.vertical, 5)
+                        .padding(.vertical, verticalInset)
                 }
             }
         }
@@ -363,7 +371,10 @@ struct MessageTimelineView: View {
     // MARK: - Rows
 
     @ViewBuilder
-    private func rowView(_ row: ConsoleRow, entry: TurnEntry) -> some View {
+    private func rowView(
+        _ row: ConsoleRow, entry: TurnEntry,
+        toolExpanded: Bool, rawExpanded: Bool
+    ) -> some View {
         switch row {
         case .jobHeader:
             EmptyView()
@@ -393,7 +404,23 @@ struct MessageTimelineView: View {
                 LiveMessageRowView(live: live)
             }
         case .tool(let tool):
-            ToolCallRowView(tool: tool, onOpenFile: onOpenFile)
+            let key = "\(entry.turn.turnID)/\(row.id)"
+            ToolCallRowView(
+                tool: tool,
+                onOpenFile: onOpenFile,
+                detailsExpanded: toolExpanded,
+                rawExpanded: rawExpanded,
+                onToggleDetails: {
+                    if !expandedToolKeys.insert(key).inserted {
+                        expandedToolKeys.remove(key)
+                    }
+                },
+                onToggleRaw: {
+                    if !expandedRawToolKeys.insert(key).inserted {
+                        expandedRawToolKeys.remove(key)
+                    }
+                }
+            )
         case .humanRequest(let request, let answers, let outcome):
             HumanRequestRecordRowView(request: request, answers: answers, outcome: outcome)
         case .formatter(let job, let ordinal):
@@ -828,10 +855,12 @@ struct ToolCallDisplayDetails: Equatable, Sendable {
 struct ToolCallRowView: View {
     let tool: ToolCallRecord
     let onOpenFile: (FileOpenAction) -> Void
+    var detailsExpanded = false
+    var rawExpanded = false
+    var onToggleDetails: () -> Void = {}
+    var onToggleRaw: () -> Void = {}
 
     @Environment(\.skinPalette) private var palette
-    @State private var detailsExpanded = false
-    @State private var rawExpanded = false
 
     /// The plausible file targets of a file-changing tool call.
     private var fileTargets: [String] {
@@ -865,7 +894,7 @@ struct ToolCallRowView: View {
             titleStyle: .command,
             isExpanded: details.isEmpty ? nil : detailsExpanded,
             compactExpandableRow: true,
-            onToggleExpansion: details.isEmpty ? nil : { detailsExpanded.toggle() }
+            onToggleExpansion: details.isEmpty ? nil : onToggleDetails
         ) {
             Text(tool.isTerminal
                 ? TurnPresentation.duration(
@@ -919,7 +948,7 @@ struct ToolCallRowView: View {
             }
             if let rawText = details.rawText {
                 Button {
-                    rawExpanded.toggle()
+                    onToggleRaw()
                 } label: {
                     Label("Raw", systemImage: rawExpanded ? "chevron.down" : "chevron.right")
                         .campusTextStyle(.metadata)

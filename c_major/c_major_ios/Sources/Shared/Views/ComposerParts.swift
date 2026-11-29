@@ -1533,9 +1533,8 @@ struct ComposerTextView: UIViewRepresentable {
         view.backgroundColor = .clear
         view.textContainerInset = UIEdgeInsets(top: topInset, left: 6, bottom: 10, right: 6)
         view.isScrollEnabled = false
-        // The app-wide appearance dismisses the keyboard on scroll (issue
-        // #315 T3); the editor opts out so scrolling long draft text keeps
-        // the keyboard up.
+        // Scrolling a long draft stays inside the editor without dismissing
+        // its keyboard.
         view.keyboardDismissMode = .none
         view.delegate = context.coordinator
         view.accessibilityLabel = prompt

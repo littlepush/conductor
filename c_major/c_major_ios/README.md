@@ -50,7 +50,8 @@ The session home reads its first page and the opened-session list concurrently.
 The opened-list request includes session summaries, so sessions outside the
 first page do not require separate detail requests. On an older Podium server,
 the client fetches missing details in groups of eight. The first HTTP refresh
-starts immediately; the initial WebSocket acknowledgement does not repeat it.
+starts immediately on entry and on return to the page. The WebSocket
+acknowledgement refreshes again so changes made while connecting are included.
 
 The console fetches the newest three complete turns before showing its timeline.
 Pull down at the top to fetch each older group of three turns. Fetching and
@@ -59,6 +60,9 @@ reuses cells per message and tool record, including records inside a long turn.
 It keeps measured row heights as estimates and invalidates only rows whose
 content changes or when the available width changes. Older pages insert table
 sections without rebuilding the rows already displayed.
+Tool disclosure state belongs to the timeline rather than reusable cells, and
+dragging the table dismisses the keyboard. Collapsed tool rows keep a 44-point
+touch target without additional vertical padding.
 Complete terminal turns are cached individually in the system caches directory,
 with a device-wide limit of 500 turns. Cache reads refresh the least recently
 used order. The session cache keeps only the newest three turns for an offline

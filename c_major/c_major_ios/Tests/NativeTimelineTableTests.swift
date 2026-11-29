@@ -141,4 +141,31 @@ final class NativeTimelineTableTests: XCTestCase {
 
         XCTAssertNotEqual(after.revision, before.revision)
     }
+
+    func testExpandingToolChangesOnlyItsRow() {
+        var state = TimelineState()
+        TimelineReducer.upsertTurn(&state, Fixtures.completedTurn(id: "tn_2"))
+        let first = Fixtures.toolCallEvent(
+            seq: 1, eventID: "tool_1", toolCallID: "first", status: "completed"
+        )
+        let second = Fixtures.toolCallEvent(
+            seq: 2, eventID: "tool_2", toolCallID: "second", status: "completed"
+        )
+        TimelineReducer.applyEvent(&state, event: first, frameTurnID: "tn_2", frameJobID: nil)
+        TimelineReducer.applyEvent(&state, event: second, frameTurnID: "tn_2", frameJobID: nil)
+        let store = NativeTimelineSectionStore()
+        func rows(expandedTools: Set<String>) -> [NativeTimelineRow] {
+            store.sections(
+                state: state, artifactsByTurn: [:], transitionsByTurn: [:],
+                collapsedTurns: [], collapsedGroups: [], expandedThinking: [],
+                expandedTools: expandedTools, showsArtifacts: false
+            )[0].rows
+        }
+
+        let before = rows(expandedTools: [])
+        let after = rows(expandedTools: ["tn_2/tfirst"])
+        let plan = NativeTimelineAppendPlan.make(before: before, after: after)
+        XCTAssertEqual(plan?.changedRows.map { after[$0].id }, ["tn_2/tfirst"])
+        XCTAssertTrue(plan?.appendedRows.isEmpty == true)
+    }
 }
