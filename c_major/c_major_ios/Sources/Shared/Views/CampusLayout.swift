@@ -62,6 +62,7 @@ enum CampusDataRowPlacement {
 private struct CampusTrailingColumnLayout: Layout {
     let horizontalSpacing: CGFloat
     let verticalSpacing: CGFloat
+    let centerColumns: Bool
 
     func sizeThatFits(
         proposal: ProposedViewSize,
@@ -177,6 +178,26 @@ private struct CampusTrailingColumnLayout: Layout {
             )
         }
 
+        if centerColumns {
+            let rowHeight = max(title.height, trailing.height)
+            let detailY = hasDetail ? rowHeight + verticalSpacing : 0
+            return Measurement(
+                size: CGSize(
+                    width: width,
+                    height: hasDetail ? detailY + detail.height : rowHeight
+                ),
+                titleOrigin: CGPoint(x: 0, y: (rowHeight - title.height) / 2),
+                detailOrigin: CGPoint(x: 0, y: detailY),
+                trailingOrigin: CGPoint(
+                    x: max(0, width - trailing.width),
+                    y: (rowHeight - trailing.height) / 2
+                ),
+                titleProposal: titleProposal,
+                detailProposal: detailProposal,
+                trailingProposal: trailingProposal
+            )
+        }
+
         let leadingBaseline = title[VerticalAlignment.firstTextBaseline]
         let trailingBaseline = trailing[VerticalAlignment.firstTextBaseline]
         let titleY = max(0, trailingBaseline - leadingBaseline)
@@ -284,7 +305,8 @@ struct CampusDataRow<Trailing: View>: View {
     private var rowContent: some View {
         CampusTrailingColumnLayout(
             horizontalSpacing: CampusLayoutMetrics.iconLabelSpacing,
-            verticalSpacing: CampusLayoutMetrics.titleDetailSpacing
+            verticalSpacing: CampusLayoutMetrics.titleDetailSpacing,
+            centerColumns: compactExpandableRow
         ) {
             titleContent
             detailContent

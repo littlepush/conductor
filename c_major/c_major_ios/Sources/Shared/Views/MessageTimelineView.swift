@@ -891,7 +891,9 @@ struct ToolCallRowView: View {
         // read as double-spaced next to the message rows.
         VStack(alignment: .leading, spacing: 4) {
             toolHeader
-            targetChips
+            if !fileTargets.isEmpty {
+                targetChips
+            }
             if detailsExpanded {
                 detailContent
             }
@@ -915,7 +917,7 @@ struct ToolCallRowView: View {
                     finishedAt: tool.endedAt,
                     now: Date()
                 )
-                : "Active")
+                : tool.status == "pending" ? "Pending" : "Running")
                 .campusTextStyle(.metadata)
                 .foregroundStyle(tool.isTerminal
                     ? palette.color(.textSecondary)
@@ -928,6 +930,10 @@ struct ToolCallRowView: View {
     private var toolStatusIndicator: some View {
         if tool.isTerminal {
             Image(systemName: TurnPresentation.statusSymbol(tool.status))
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(statusColor)
+        } else if tool.status == "pending" {
+            Image(systemName: "circle")
                 .font(.system(size: 10, weight: .semibold))
                 .foregroundStyle(statusColor)
         } else {
@@ -1012,9 +1018,9 @@ struct ToolCallRowView: View {
 
     private var statusColor: Color {
         switch tool.status {
-        case "success": return palette.color(.ok)
-        case "error", "timeout": return palette.color(.err)
-        case "cancelled", "aborted": return palette.color(.warn)
+        case "completed": return palette.color(.ok)
+        case "failed": return palette.color(.err)
+        case "cancelled": return palette.color(.warn)
         default: return palette.color(.info)
         }
     }

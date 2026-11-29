@@ -78,7 +78,10 @@ Tool disclosure state belongs to the timeline rather than reusable cells, and
 dragging the table dismisses the keyboard. A reconnect updates the existing
 timeline in place while it fetches missed changes; only the first load replaces
 the table with a loading view. Collapsed tool rows use the shared 28-point data
-row height without additional vertical padding. Long Raw tool output scrolls
+row height without additional vertical padding or a hosting cell minimum height.
+Tool status and disclosure content share the row's vertical center; pending
+calls show a static indicator, running calls show progress, and terminal calls
+use their recorded outcome. Long Raw tool output scrolls
 inside a bounded native text view, leaving its collapse control visible; the
 formatted JSON is created only when Raw is open. The composer always opens the
 same attachment panel, including when the list is empty, and that panel keeps

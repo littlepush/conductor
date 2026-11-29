@@ -1,8 +1,65 @@
+import SwiftUI
+import UIKit
 import XCTest
 @testable import c_major_ios
 
 @MainActor
 final class NativeTimelineTableTests: XCTestCase {
+    func testCollapsedToolCellsUseCompactHeightInTheTable() throws {
+        var state = TimelineState()
+        TimelineReducer.upsertTurn(&state, Fixtures.runningTurn(id: "tn_2"))
+        let statuses = ["pending", "in_progress", "completed", "failed", "cancelled"]
+        state.turns["tn_2"]?.toolCalls = (0..<5).map { index in
+            ToolCallRecord(
+                toolCallID: "tool-\(index)", turnID: "tn_2", jobID: nil,
+                subagent: nil, title: "Bash", name: "bash", kind: nil,
+                action: "other", status: statuses[index], targets: nil,
+                content: nil, startedAt: "2026-11-01T10:00:00Z",
+                endedAt: index < 2 ? nil : "2026-11-01T10:00:01Z",
+                raw: .object(["rawInput": .string("pwd")])
+            )
+        }
+        let timeline = MessageTimelineView(
+            state: state, collapsedGroups: [], onToggleGroup: { _ in },
+            onOpenFile: { _ in }
+        )
+        .environment(\.skinPalette, SkinPalette(.silver))
+        let host = UIHostingController(rootView: timeline)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        host.view.frame = window.bounds
+        host.view.layoutIfNeeded()
+
+        func findTable(in view: UIView) -> UITableView? {
+            if let table = view as? UITableView { return table }
+            for child in view.subviews {
+                if let table = findTable(in: child) { return table }
+            }
+            return nil
+        }
+        let table = try XCTUnwrap(findTable(in: host.view))
+        table.layoutIfNeeded()
+        XCTAssertEqual(table.numberOfRows(inSection: 0), 6)
+        let heights = (1..<6).map { table.rectForRow(at: IndexPath(row: $0, section: 0)).height }
+        XCTAssertTrue(heights.allSatisfy { $0 <= 32 }, "tool row heights: \(heights)")
+        let toolCalls = try XCTUnwrap(state.turns["tn_2"]?.toolCalls)
+        let statusList = VStack(spacing: 0) {
+            ForEach(toolCalls, id: \.toolCallID) { tool in
+                ToolCallRowView(tool: tool, onOpenFile: { _ in })
+            }
+        }
+        .environment(\.skinPalette, SkinPalette(.silver))
+        .frame(width: 346)
+        .background(Color.white)
+        let image = try XCTUnwrap(ImageRenderer(content: statusList).uiImage)
+        let attachment = XCTAttachment(image: image)
+        attachment.name = "Tool status rows"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
     func testFollowStatePausesForManualScrollAndResumesAtBottomOrButton() {
         var follow = NativeTimelineFollowState()
         XCTAssertTrue(follow.shouldFollow(incrementalContent: true))

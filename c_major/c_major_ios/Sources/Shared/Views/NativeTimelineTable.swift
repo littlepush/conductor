@@ -342,6 +342,7 @@ struct NativeTimelineTable: UIViewRepresentable {
                 content.environment(\.skinPalette, palette)
             }
             .margins(.all, 0)
+            .minSize(height: 0)
             .background(.clear)
             return cell
         }
