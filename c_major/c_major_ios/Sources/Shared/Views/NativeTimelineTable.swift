@@ -209,13 +209,12 @@ final class NativeTimelineSectionStore {
             && before.messages.last == after.messages.last
             && before.jobs.count == after.jobs.count
             && before.jobs.last == after.jobs.last
-            && before.toolCalls.count == after.toolCalls.count
-            && before.toolCalls.last == after.toolCalls.last
+            && before.toolCalls == after.toolCalls
             && before.humanRequests.count == after.humanRequests.count
             && before.humanRequests.last == after.humanRequests.last
             && before.usage.count == after.usage.count
             && before.usage.last == after.usage.last
-            && before.liveMessages.count == after.liveMessages.count
+            && before.liveMessages == after.liveMessages
     }
 }
 

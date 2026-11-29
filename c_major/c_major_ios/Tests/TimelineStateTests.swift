@@ -152,6 +152,30 @@ final class TimelineStateTests: XCTestCase {
         XCTAssertEqual(state.turns["tn_1"]?.liveMessages.isEmpty, true, "no stream restarts on a closed terminal turn")
     }
 
+    func testReplayingClosedMessageChunksDoesNotRestoreWritingInRunningTurn() {
+        var state = TimelineState()
+        TimelineReducer.upsertTurn(&state, Fixtures.runningTurn(id: "tn_2"))
+        TimelineReducer.loadMessages(
+            &state, turnID: "tn_2",
+            [Fixtures.messageItem(
+                id: 1, text: "Complete response", messageID: "mA",
+                turnID: "tn_2", jobID: "jb_1"
+            )]
+        )
+
+        TimelineReducer.applyEvent(
+            &state,
+            event: Fixtures.chunkEvent(
+                seq: 1, eventID: "old_chunk", messageID: "mA", text: "Complete response"
+            ),
+            frameTurnID: "tn_2", frameJobID: "jb_1"
+        )
+
+        let entry = state.turns["tn_2"]!
+        XCTAssertTrue(entry.liveMessages.isEmpty)
+        XCTAssertEqual(entry.messages.count, 1)
+    }
+
     func testJobsSharingOneLiveIdentityAppendIntoOneRow() {
         var state = TimelineState()
         TimelineReducer.upsertTurn(&state, Fixtures.runningTurn(id: "tn_2"))
@@ -237,6 +261,52 @@ final class TimelineStateTests: XCTestCase {
         let calls = state.turns["tn_2"]?.toolCalls ?? []
         XCTAssertEqual(calls.count, 1, "each update replaces the one record")
         XCTAssertEqual(calls.first?.status, "success")
+    }
+
+    func testToolEventTimePlacesItBetweenMessagesAndSurvivesLateBackfill() {
+        var state = TimelineState()
+        TimelineReducer.upsertTurn(&state, Fixtures.runningTurn(id: "tn_2"))
+        let before = Fixtures.message("""
+        {"id": 1, "turn_id": "tn_2", "session_id": "cs_1", "message_id": "before",
+         "role": "assistant", "subagent": null, "origin": "agent", "content": [],
+         "text": "Before", "started_at": "2026-11-01T10:04:00.000Z",
+         "ended_at": null, "job_id": "jb_1", "request_id": null}
+        """)
+        let after = Fixtures.message("""
+        {"id": 2, "turn_id": "tn_2", "session_id": "cs_1", "message_id": "after",
+         "role": "assistant", "subagent": null, "origin": "agent", "content": [],
+         "text": "After", "started_at": "2026-11-01T10:06:00.000Z",
+         "ended_at": null, "job_id": "jb_1", "request_id": null}
+        """)
+        TimelineReducer.loadMessages(&state, turnID: "tn_2", [before, after])
+
+        func event(_ seq: Int, _ status: String, _ time: String) -> StoredEvent {
+            let base = Fixtures.toolCallEvent(
+                seq: seq, eventID: "tool_\(seq)", toolCallID: "tool", status: status
+            )
+            return StoredEvent(
+                seq: base.seq, eventID: base.eventID, turnID: base.turnID,
+                sessionID: base.sessionID, event: base.event, ts: time,
+                jobID: base.jobID, stepID: base.stepID,
+                subagent: base.subagent, data: base.data
+            )
+        }
+
+        // The live completion can arrive before the historical start event.
+        TimelineReducer.applyEvent(
+            &state, event: event(2, "completed", "2026-11-01T10:05:10.000Z"),
+            frameTurnID: "tn_2", frameJobID: "jb_1"
+        )
+        TimelineReducer.applyEvent(
+            &state, event: event(1, "in_progress", "2026-11-01T10:05:00.000Z"),
+            frameTurnID: "tn_2", frameJobID: "jb_1"
+        )
+
+        let entry = state.turns["tn_2"]!
+        XCTAssertEqual(entry.toolCalls.first?.status, "completed")
+        XCTAssertEqual(entry.toolCalls.first?.startedAt, "2026-11-01T10:05:00.000Z")
+        XCTAssertEqual(entry.toolCalls.first?.endedAt, "2026-11-01T10:05:10.000Z")
+        XCTAssertEqual(ConsoleRowBuilder.rows(for: entry).map(\.id), ["m1", "ttool", "m2"])
     }
 
     // MARK: - Human requests

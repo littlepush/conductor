@@ -432,7 +432,19 @@ enum TimelineReducer {
         // is no place to put the record.
         guard let ownerID = record.turnID, var entry = state.turns[ownerID] else { return }
         if let index = entry.toolCalls.firstIndex(where: { $0.toolCallID == record.toolCallID }) {
-            entry.toolCalls[index] = record
+            let previous = entry.toolCalls[index]
+            let firstSeen = [previous.startedAt, record.startedAt].compactMap { $0 }.min()
+            let lastFinished = [previous.endedAt, record.endedAt].compactMap { $0 }.max()
+            // A backfill can arrive after the live completion frame. Its
+            // earlier in-progress snapshot supplies the true start time,
+            // but must not reopen the finished tool or replace its content.
+            let usePrevious = previous.isTerminal && (!record.isTerminal
+                || (previous.endedAt ?? "") > (record.endedAt ?? ""))
+            let latest = usePrevious ? previous : record
+            entry.toolCalls[index] = latest.replacingTiming(
+                startedAt: firstSeen,
+                endedAt: latest.isTerminal ? lastFinished : nil
+            )
         } else {
             entry.toolCalls.append(record)
         }
@@ -459,6 +471,16 @@ enum TimelineReducer {
         // D3 — previously this only guarded when the closed message had
         // already landed, leaving ghost rows in the gap).
         if entry.turn.isTerminal {
+            return
+        }
+        // The history page can load a closed message before its old chunks
+        // are replayed. Once closed, those chunks must never create another
+        // "Writing" row, even while the turn itself is still running.
+        let ownerJobID = frameJobID ?? event.jobID
+        if entry.messages.contains(where: {
+            $0.messageID == messageID && $0.role == role && $0.subagent == subagent
+                && ($0.jobID == ownerJobID || $0.jobID == nil || ownerJobID == nil)
+        }) {
             return
         }
         let key = LiveMessage.key(messageID: messageID, role: role, subagent: subagent)

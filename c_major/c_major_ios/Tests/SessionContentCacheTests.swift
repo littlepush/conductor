@@ -45,7 +45,7 @@ final class SessionContentCacheTests: XCTestCase {
         }
         TimelineReducer.loadTurns(&state, turns)
         return SessionContentCache.Entry(
-            schema: SessionContentCache.schemaVersion,
+            schema: SessionContentCache.contentSchemaVersion,
             savedAt: Date(),
             state: state,
             seqCursors: ["tn_0": 42]
@@ -60,7 +60,18 @@ final class SessionContentCacheTests: XCTestCase {
 
         XCTAssertEqual(loaded?.state.order, ["tn_0", "tn_1", "tn_2"])
         XCTAssertEqual(loaded?.seqCursors["tn_0"], 42)
-        XCTAssertEqual(loaded?.schema, SessionContentCache.schemaVersion)
+        XCTAssertEqual(loaded?.schema, SessionContentCache.contentSchemaVersion)
+    }
+
+    @MainActor
+    func testConsoleCacheSkipsAnOldRunningTurn() {
+        var state = entry(turnCount: 2).state
+        TimelineReducer.upsertTurn(&state, Fixtures.runningTurn(id: "tn_running"))
+        let older = state.turns["tn_0"]!.turn.turnID
+        let recent = SessionConsoleModel.cacheableState(state)
+
+        XCTAssertEqual(recent.order, [older, "tn_1"])
+        XCTAssertNil(recent.turns["tn_running"])
     }
 
     func testOlderScheduledWriteCannotReplaceNewerState() async {
@@ -77,10 +88,11 @@ final class SessionContentCacheTests: XCTestCase {
         XCTAssertNil(cache.load(serverID: "srv", sessionID: "cs_missing"))
 
         var foreign = entry(turnCount: 1)
-        foreign.schema = SessionContentCache.schemaVersion + 1
+        foreign.schema = SessionContentCache.schemaVersion
         cache.save(foreign, serverID: "srv", sessionID: "cs_1")
 
-        XCTAssertNil(cache.load(serverID: "srv", sessionID: "cs_1"))
+        XCTAssertNil(cache.load(serverID: "srv", sessionID: "cs_1"),
+                     "old content with missing tool times must be fetched again")
     }
 
     func testRemoveClearsOneSession() {

@@ -8,8 +8,10 @@ import Foundation
 /// A schema version guards format drift: a file written by another build is
 /// discarded and rebuilt from the network, never crashed on.
 struct SessionContentCache: Sendable {
-    /// Bump when TimelineState's coding shape changes.
+    /// The list format is independent of turn content.
     static let schemaVersion = 2
+    /// Discard content written before tool event ordering was fixed.
+    static let contentSchemaVersion = 3
     /// Sessions kept per server; a save evicts beyond this by oldest write.
     static let sessionCapacity = 40
 
@@ -54,7 +56,7 @@ struct SessionContentCache: Sendable {
     func load(serverID: String, sessionID: String) -> Entry? {
         guard let data = try? Data(contentsOf: fileURL(serverID: serverID, sessionID: sessionID)),
               let entry = try? JSONDecoder().decode(Entry.self, from: data),
-              entry.schema == Self.schemaVersion else {
+              entry.schema == Self.contentSchemaVersion else {
             return nil
         }
         return entry
@@ -172,7 +174,7 @@ actor TerminalTurnCache {
         let url = fileURL(serverID: serverID, sessionID: sessionID, turnID: turnID)
         guard let data = try? Data(contentsOf: url),
               let record = try? JSONDecoder().decode(Record.self, from: data),
-              record.schema == SessionContentCache.schemaVersion,
+              record.schema == SessionContentCache.contentSchemaVersion,
               record.entry.turn.isTerminal,
               record.entry.turn.turnID == turnID else { return nil }
         try? files.setAttributes([.modificationDate: Date()], ofItemAtPath: url.path)
@@ -188,7 +190,7 @@ actor TerminalTurnCache {
             at: url.deletingLastPathComponent(), withIntermediateDirectories: true
         )
         guard let data = try? JSONEncoder().encode(Record(
-            schema: SessionContentCache.schemaVersion, entry: entry
+            schema: SessionContentCache.contentSchemaVersion, entry: entry
         )) else { return }
         guard (try? data.write(to: url, options: .atomic)) != nil else { return }
         evictIfNeeded()

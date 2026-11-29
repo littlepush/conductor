@@ -126,6 +126,15 @@ struct ToolCallRecord: Codable, Equatable, Identifiable, Sendable {
         )
     }
 
+    func replacingTiming(startedAt: String?, endedAt: String?) -> ToolCallRecord {
+        ToolCallRecord(
+            toolCallID: toolCallID, turnID: turnID, jobID: jobID,
+            subagent: subagent, title: title, name: name, kind: kind,
+            action: action, status: status, targets: targets,
+            content: content, startedAt: startedAt, endedAt: endedAt, raw: raw
+        )
+    }
+
     /// Terminal tool statuses (same set the web client treats as closed).
     var isTerminal: Bool {
         // The baton protocol's five tool states are pending / in_progress /
@@ -145,6 +154,7 @@ struct ToolCallRecord: Codable, Equatable, Identifiable, Sendable {
         guard let toolCallID = data["tool_call_id"]?.stringValue, !toolCallID.isEmpty else {
             return nil
         }
+        let status = data["status"]?.stringValue ?? "pending"
         return ToolCallRecord(
             toolCallID: toolCallID,
             // The event envelope's turn id is authoritative when podium
@@ -156,11 +166,15 @@ struct ToolCallRecord: Codable, Equatable, Identifiable, Sendable {
             name: data["name"]?.stringValue,
             kind: data["kind"]?.stringValue,
             action: data["action"]?.stringValue ?? "other",
-            status: data["status"]?.stringValue ?? "pending",
+            status: status,
             targets: data["targets"],
             content: data["content"],
-            startedAt: data["started_at"]?.stringValue,
-            endedAt: data["ended_at"]?.stringValue,
+            // Baton tool events do not normally carry these fields. Their
+            // envelope timestamp is the only ordering information until the
+            // terminal snapshot synthesizes the first and last timestamps.
+            startedAt: data["started_at"]?.stringValue ?? event.ts,
+            endedAt: data["ended_at"]?.stringValue
+                ?? (["completed", "failed", "cancelled"].contains(status) ? event.ts : nil),
             raw: data["raw"]
         )
     }

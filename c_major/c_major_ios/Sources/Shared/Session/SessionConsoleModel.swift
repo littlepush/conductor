@@ -278,17 +278,30 @@ final class SessionConsoleModel: ObservableObject {
 
     // MARK: - Content cache
 
-    /// Retains the last three cached turns for a failed connection. A normal
-    /// open waits for the server's complete newest page before showing them.
+    /// Retains completed recent turns for a failed connection. A running
+    /// turn's old stream is incomplete and must be fetched again.
     private func applyCachedContentIfAvailable() {
         guard let cached = contentCache?.load(serverID: server.id.uuidString, sessionID: sessionID),
               !cached.state.order.isEmpty else { return }
-        let newest = Set(cached.state.order.suffix(SessionRepository.turnPageSize))
-        var recent = cached.state
-        recent.turns = recent.turns.filter { newest.contains($0.key) }
-        recent.order = recent.order.filter { newest.contains($0) }
+        let recent = Self.cacheableState(cached.state)
         state = recent
-        seqCursors = cached.seqCursors
+        seqCursors = cached.seqCursors.filter { recent.turns[$0.key] != nil }
+    }
+
+    /// Old app versions may have saved an unfinished turn. Exclude it on
+    /// read as well as write so an offline reopen cannot show stale Writing
+    /// rows or tool calls without their start times.
+    static func cacheableState(_ source: TimelineState) -> TimelineState {
+        var recent = TimelineState()
+        recent.order = source.order.suffix(SessionRepository.turnPageSize).filter {
+            source.turns[$0]?.turn.isTerminal == true
+        }
+        for turnID in recent.order {
+            recent.turns[turnID] = source.turns[turnID]
+        }
+        recent.queue = source.queue
+        recent.title = source.title
+        return recent
     }
 
     /// Copies the current value and writes it off the main actor. Encoding
@@ -298,16 +311,10 @@ final class SessionConsoleModel: ObservableObject {
         guard let cacheWriter else { return }
         cacheRevision += 1
         let revision = cacheRevision
-        var recent = TimelineState()
-        recent.order = Array(state.order.suffix(SessionRepository.turnPageSize))
-        for turnID in recent.order {
-            recent.turns[turnID] = state.turns[turnID]
-        }
-        recent.queue = state.queue
-        recent.title = state.title
+        let recent = Self.cacheableState(state)
         let newest = Set(recent.order)
         let entry = SessionContentCache.Entry(
-            schema: SessionContentCache.schemaVersion,
+            schema: SessionContentCache.contentSchemaVersion,
             savedAt: Date(),
             state: recent,
             seqCursors: seqCursors.filter { newest.contains($0.key) }

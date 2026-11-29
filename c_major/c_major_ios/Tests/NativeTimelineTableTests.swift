@@ -112,4 +112,33 @@ final class NativeTimelineTableTests: XCTestCase {
             before: rows(collapsed: false), after: rows(collapsed: true)
         ))
     }
+
+    func testTerminalSectionRefreshesWhenAnEarlierToolTimeChanges() {
+        var state = TimelineState()
+        TimelineReducer.upsertTurn(&state, Fixtures.completedTurn(id: "tn_2"))
+        let first = Fixtures.toolCallEvent(
+            seq: 1, eventID: "tool_1", toolCallID: "first", status: "completed"
+        )
+        let second = Fixtures.toolCallEvent(
+            seq: 2, eventID: "tool_2", toolCallID: "second", status: "completed"
+        )
+        TimelineReducer.applyEvent(&state, event: first, frameTurnID: "tn_2", frameJobID: nil)
+        TimelineReducer.applyEvent(&state, event: second, frameTurnID: "tn_2", frameJobID: nil)
+        let store = NativeTimelineSectionStore()
+        func section() -> NativeTimelineSection {
+            store.sections(
+                state: state, artifactsByTurn: [:], transitionsByTurn: [:],
+                collapsedTurns: [], collapsedGroups: [], expandedThinking: [],
+                showsArtifacts: false
+            )[0]
+        }
+        let before = section()
+        let previous = state.turns["tn_2"]!.toolCalls[0]
+        state.turns["tn_2"]!.toolCalls[0] = previous.replacingTiming(
+            startedAt: "2026-11-01T09:00:00.000Z", endedAt: previous.endedAt
+        )
+        let after = section()
+
+        XCTAssertNotEqual(after.revision, before.revision)
+    }
 }
