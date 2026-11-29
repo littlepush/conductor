@@ -1728,6 +1728,7 @@ struct ComposerTextView: UIViewRepresentable {
             guard !suppressDelegateReports else { return }
             latestUserText = view.text
             parent.text = view.text
+            view.invalidateIntrinsicContentSize()
             reportCursor(view)
             updateScrolling(in: view)
         }
@@ -1950,6 +1951,7 @@ struct ComposerTextView: UIViewRepresentable {
             suppressDelegateReports = true
             view.text = text
             view.selectedRange = NSRange(location: location, length: length)
+            view.invalidateIntrinsicContentSize()
             suppressDelegateReports = false
 
             if updateBinding {

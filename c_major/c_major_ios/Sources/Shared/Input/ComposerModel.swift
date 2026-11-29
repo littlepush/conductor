@@ -264,8 +264,15 @@ final class ComposerModel: ObservableObject {
         self.networkSession = networkSession
         if SettingsVisualFixture.usesRunningSessionData || SettingsVisualFixture.usesQueueDeckData {
             self.draft = Draft(
-                text: SettingsVisualFixture.usesQueueDeckData
-                    ? "" : "双写期间出问题怎么回退",
+                text: ProcessInfo.processInfo.arguments.contains(
+                    SettingsVisualFixture.queueDeckLongDraftArgument
+                ) ? "A long draft stays inside the composer while the queue is visible. "
+                    + "The editor should grow as text wraps across several lines, "
+                    + "and the message list should give it room above the keyboard. "
+                    + "Keep writing here to check that the queue and input never overlap. "
+                    + "The last lines stay reachable by scrolling inside the editor."
+                    : SettingsVisualFixture.usesQueueDeckData
+                        ? "" : "双写期间出问题怎么回退",
                 workdir: "~/projects/conductor",
                 template: "dev-pipeline",
                 provider: "conductor",

@@ -416,6 +416,8 @@ struct ConsoleBodyView: View {
                 .padding(.bottom, 4)
         }
         pinnedControls
+            .fixedSize(horizontal: false, vertical: true)
+            .layoutPriority(1)
     }
 
     private var phoneHumanAnswerPresentation: Binding<Bool> {

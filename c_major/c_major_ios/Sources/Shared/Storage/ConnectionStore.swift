@@ -23,6 +23,7 @@ enum SettingsVisualFixture {
     static let runningSessionNightArgument = "--running-session-campus-night"
     static let stopThisTurnArgument = "--stop-this-turn-campus"
     static let queueDeckArgument = "--queue-deck-campus"
+    static let queueDeckLongDraftArgument = "--queue-deck-long-draft"
     static let queueDeckTallArgument = "--queue-deck-tall-campus"
     static let queueEditArgument = "--queue-edit-in-composer-campus"
     static let invalidTemplateArgument = "--settings-template-invalid-destination"
@@ -131,6 +132,7 @@ enum SettingsVisualFixture {
     static var usesQueueDeckData: Bool {
         let arguments = ProcessInfo.processInfo.arguments
         return arguments.contains(queueDeckArgument)
+            || arguments.contains(queueDeckLongDraftArgument)
             || arguments.contains(queueDeckTallArgument)
             || arguments.contains(queueEditArgument)
     }
@@ -148,6 +150,7 @@ enum SettingsVisualFixture {
             || usesConductorAccountNightData
             || usesConductorServicesData
             || ProcessInfo.processInfo.arguments.contains(runningSessionNightArgument)
+            || ProcessInfo.processInfo.arguments.contains(queueDeckLongDraftArgument)
     }
 
     static var visualSensitiveInput: String {
