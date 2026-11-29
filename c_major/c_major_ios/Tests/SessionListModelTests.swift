@@ -86,14 +86,14 @@ final class SessionListModelTests: XCTestCase {
         XCTAssertEqual(SessionRowStatus.of(model.rows[1].session), .failed)
     }
 
-    func testReloadPublishesRowsAfterBothListsFinish() async throws {
+    func testReloadPublishesSessionPageBeforeOpenedListFinishes() async throws {
         MockURLProtocol.handler = { request in
             let response = HTTPURLResponse(
                 url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1",
                 headerFields: ["Content-Type": "application/json"]
             )!
             if request.url?.path == "/api/opened-sessions" {
-                Thread.sleep(forTimeInterval: 0.25)
+                Thread.sleep(forTimeInterval: 0.5)
                 return (response, Data(#"{"items": [], "total": 0}"#.utf8))
             }
             return (response, Data("""
@@ -105,10 +105,10 @@ final class SessionListModelTests: XCTestCase {
         }
         let model = makeModel()
         let loading = Task { await model.reload() }
-        try await Task.sleep(nanoseconds: 100_000_000)
+        try await Task.sleep(nanoseconds: 200_000_000)
 
         XCTAssertTrue(model.isLoading)
-        XCTAssertTrue(model.rows.isEmpty)
+        XCTAssertEqual(model.rows.map(\.session.title), ["Ready"])
 
         await loading.value
         XCTAssertFalse(model.isLoading)

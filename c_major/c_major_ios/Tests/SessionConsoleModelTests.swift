@@ -191,6 +191,125 @@ final class SessionConsoleModelTests: XCTestCase {
         model.stop()
     }
 
+    func testLiveFrameIsAppliedWhileHistorySnapshotLoads() async throws {
+        installHistoryHandler()
+        let original = MockURLProtocol.handler
+        MockURLProtocol.handler = { request in
+            if request.url?.path == "/api/sessions/cs_1/turns/tn_done/snapshot" {
+                Thread.sleep(forTimeInterval: 1)
+            }
+            return try original!(request)
+        }
+        let transport = ReplayingWebSocketTransport(scripts: [[
+            #"{"frame":"hello","version":"p","protocol":1}"#,
+            #"{"frame":"sub_ack","sub_id":"s1","scope":{"session_id":"cs_1"}}"#,
+            #"{"frame":"session_title","session_id":"cs_1","title":"Live title","source":"user"}"#,
+        ]])
+        let model = makeModel(transport: transport)
+        model.start()
+        try await waitUntil { model.state.title == "Live title" }
+        XCTAssertEqual(model.phase, .loading)
+        try await waitUntil { model.phase == .live }
+        XCTAssertEqual(model.state.title, "Live title", "a slower detail response cannot replace the live frame")
+        model.stop()
+    }
+
+    func testReadyTurnAppearsBeforeAnotherTurnFinishesLoading() async throws {
+        installHistoryHandler()
+        let original = MockURLProtocol.handler
+        MockURLProtocol.handler = { request in
+            let path = request.url?.path ?? ""
+            if path == "/api/sessions/cs_1/turns" {
+                let (response, data) = try original!(request)
+                var page = try! JSONSerialization.jsonObject(with: data) as! [String: Any]
+                let newest = (page["items"] as! [[String: Any]])[0]
+                var older = newest
+                older["turn_id"] = "tn_old"
+                older["created_at"] = "2026-10-31T10:00:00.000Z"
+                page["items"] = [newest, older]
+                page["total"] = 2
+                return (response, try! JSONSerialization.data(withJSONObject: page))
+            }
+            if path.hasPrefix("/api/sessions/cs_1/turns/tn_old/") {
+                if path.hasSuffix("/snapshot") {
+                    Thread.sleep(forTimeInterval: 1)
+                }
+                let response = HTTPURLResponse(
+                    url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1",
+                    headerFields: ["Content-Type": "application/json"]
+                )!
+                let body = path.hasSuffix("/snapshot")
+                    ? #"{"tool_calls": [], "usage": [], "human_requests": []}"#
+                    : #"{"items": [], "total": 0}"#
+                return (response, Data(body.utf8))
+            }
+            return try original!(request)
+        }
+        let transport = ReplayingWebSocketTransport(scripts: [[
+            #"{"frame":"hello","version":"p","protocol":1}"#,
+            #"{"frame":"sub_ack","sub_id":"s1","scope":{"session_id":"cs_1"}}"#,
+        ]])
+        let model = makeModel(transport: transport)
+        model.start()
+        try await waitUntil { model.state.order == ["tn_done"] }
+        XCTAssertEqual(model.phase, .live)
+        try await waitUntil { model.state.order == ["tn_old", "tn_done"] }
+        model.stop()
+    }
+
+    func testRunningTurnAppearsBeforeLaterEventPagesFinish() async throws {
+        installHistoryHandler()
+        let original = MockURLProtocol.handler
+        var laterPageFinished = false
+        MockURLProtocol.handler = { request in
+            let path = request.url?.path ?? ""
+            let response = HTTPURLResponse(
+                url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1",
+                headerFields: ["Content-Type": "application/json"]
+            )!
+            if path == "/api/sessions/cs_1/turns" {
+                let (response, data) = try original!(request)
+                var page = try! JSONSerialization.jsonObject(with: data) as! [String: Any]
+                var running = (page["items"] as! [[String: Any]])[0]
+                running["turn_id"] = "tn_run"
+                running["status"] = "running"
+                page["items"] = [running]
+                return (response, try! JSONSerialization.data(withJSONObject: page))
+            }
+            if path == "/api/sessions/cs_1/turns/tn_run/events" {
+                let query = request.url?.query ?? ""
+                func event(_ seq: Int) -> String {
+                    """
+                    {"seq":\(seq),"event_id":"e\(seq)","turn_id":"tn_run",\
+                    "session_id":"cs_1","event":"tool_call","ts":"t","job_id":"jb_1",\
+                    "step_id":null,"payload":{"event_id":"e\(seq)","event":"tool_call",\
+                    "ts":"t","subagent":null,"data":{"tool_call_id":"t\(seq)",\
+                    "name":"Read","status":"pending","action":"read"}}}
+                    """
+                }
+                if query.contains("after_seq=0&limit=100") {
+                    let items = (1...100).map(event).joined(separator: ",")
+                    return (response, Data("{\"items\":[\(items)]}".utf8))
+                }
+                Thread.sleep(forTimeInterval: 1)
+                laterPageFinished = true
+                return (response, Data("{\"items\":[\(event(101))]}".utf8))
+            }
+            return try original!(request)
+        }
+        let transport = ReplayingWebSocketTransport(scripts: [[
+            #"{"frame":"hello","version":"p","protocol":1}"#,
+            #"{"frame":"sub_ack","sub_id":"s1","scope":{"session_id":"cs_1"}}"#,
+        ]])
+        let model = makeModel(transport: transport)
+        model.start()
+        try await waitUntil { model.state.turns["tn_run"]?.toolCalls.count == 100 }
+        XCTAssertEqual(model.phase, .live)
+        XCTAssertFalse(laterPageFinished, "later event pages must not block the first visible turn")
+        try await waitUntil { model.state.turns["tn_run"]?.toolCalls.count == 101 }
+        model.stop()
+    }
+
     func testLiveChunkFramesStreamAfterLoad() async throws {
         installHistoryHandler()
         let transport = ReplayingWebSocketTransport(scripts: [[
@@ -287,7 +406,7 @@ final class SessionConsoleModelTests: XCTestCase {
         XCTAssertEqual(model.phase, .live)
         XCTAssertEqual(phases.filter { $0 == .loading }.count, 1,
                        "reconnecting keeps the existing timeline visible")
-        XCTAssertTrue(eventsRequested.contains("after_seq=0&limit=500"))
+        XCTAssertTrue(eventsRequested.contains("after_seq=0&limit=100"))
         XCTAssertTrue(eventsRequested.contains("after_seq=1&limit=500"), "the reconnect refilled from the per-turn cursor")
         phaseSubscription.cancel()
         model.stop()

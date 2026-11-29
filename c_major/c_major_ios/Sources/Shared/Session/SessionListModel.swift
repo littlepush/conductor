@@ -61,6 +61,7 @@ final class SessionListModel: ObservableObject {
     private var consumeTask: Task<Void, Never>?
     private var searchTask: Task<Void, Never>?
     private var statusTask: Task<Void, Never>?
+    private var startupReloadTask: Task<Void, Never>?
     private let statusRefreshInterval: Duration
 
     /// Sessions read from the list pages for the current search (§4.3).
@@ -119,6 +120,7 @@ final class SessionListModel: ObservableObject {
         channel?.stop()
         searchTask?.cancel()
         statusTask?.cancel()
+        startupReloadTask?.cancel()
     }
 
     /// Starts the server-scope subscription and loads the lists.
@@ -152,7 +154,7 @@ final class SessionListModel: ObservableObject {
         }
         if loadImmediately {
             // Show the list without waiting for the server subscription.
-            Task { [weak self] in await self?.reload() }
+            startupReloadTask = Task { [weak self] in await self?.reload() }
         }
     }
 
@@ -164,6 +166,8 @@ final class SessionListModel: ObservableObject {
         searchTask?.cancel()
         statusTask?.cancel()
         statusTask = nil
+        startupReloadTask?.cancel()
+        startupReloadTask = nil
     }
 
     /// Puts the cached unfiltered list on screen before any request runs
@@ -204,9 +208,21 @@ final class SessionListModel: ObservableObject {
         switch event {
         case .subscribed:
             connected = true
-            // Re-read after subscribing so changes between the first HTTP
-            // request and the socket acknowledgement are not missed.
-            await reload()
+            // Let the first read publish before checking for changes made
+            // while the socket connected. Waiting here would stop the
+            // channel from processing incoming status and title frames.
+            let startup = startupReloadTask
+            Task { [weak self] in
+                await startup?.value
+                guard let self, self.channel != nil else { return }
+                async let sessions: Void = self.refreshSessions(
+                    userInitiated: false, showLoading: false
+                )
+                async let opened: Void = self.refreshOpened(
+                    userInitiated: false, showLoading: false
+                )
+                _ = await (sessions, opened)
+            }
         case .frame(let frame):
             switch frame {
             case .sessionsChanged:
@@ -223,62 +239,15 @@ final class SessionListModel: ObservableObject {
         }
     }
 
-    /// Entry, reconnect, search change and pull-to-refresh: fetch both lists
-    /// together and publish their combined rows once. The opened response
-    /// can then use the page's sessions before requesting missing details.
+    /// Fetch both resources at once. Each response publishes its own rows
+    /// when ready, so a slow request cannot hold the other list off screen.
     func reload() async {
         if SettingsVisualFixture.usesMessageData {
             return
         }
-        sessionsGeneration += 1
-        openedGeneration += 1
-        let sessionsRequest = sessionsGeneration
-        let openedRequest = openedGeneration
-        beginRefresh()
-        defer { endRefresh() }
-
-        let query = effectiveQuery()
-        let sessionsTask = Task {
-            try await repository.listSessions(limit: Self.pageSize, offset: 0, query: query)
-        }
-        let openedTask = Task { try await repository.openedSessions(includeSession: true) }
-        let sessionsResult = await sessionsTask.result
-        let openedResult = await openedTask.result
-        let applySessions = sessionsRequest == sessionsGeneration
-        let applyOpenedList = openedRequest == openedGeneration
-        guard applySessions || applyOpenedList else { return }
-
-        if applySessions {
-            switch sessionsResult {
-            case .success(let page):
-                pagedSessions = page.items
-                loadedFromPages = page.items.count
-                total = page.total
-                let pageIDs = Set(pagedSessions.map { $0.sessionID })
-                extraSessions.removeAll { pageIDs.contains($0.sessionID) }
-                sessionsError = nil
-            case .failure(let failure):
-                sessionsError = (failure as? LocalizedError)?.errorDescription
-                    ?? "Loading the sessions failed."
-            }
-        }
-        if applyOpenedList {
-            switch openedResult {
-            case .success(let opened):
-                applyOpened(opened)
-                openedError = nil
-            case .failure(let failure):
-                openedError = (failure as? LocalizedError)?.errorDescription
-                    ?? "Loading the opened sessions failed."
-            }
-        }
-
-        await syncOpenedExtras()
-        guard (applySessions && sessionsRequest == sessionsGeneration)
-                || (applyOpenedList && openedRequest == openedGeneration) else { return }
-        rebuildRows()
-        saveListCache()
-        publishError()
+        async let sessions: Void = refreshSessions()
+        async let opened: Void = refreshOpened()
+        _ = await (sessions, opened)
     }
 
     /// Re-reads the session list for the current search (§4.3).
@@ -308,9 +277,11 @@ final class SessionListModel: ObservableObject {
             }
             total = page.total
             let pageIDs = Set(pagedSessions.map { $0.sessionID })
-            extraSessions.removeAll { pageIDs.contains($0.sessionID) }
-            await syncOpenedExtras()
-            guard generation == sessionsGeneration else { return }
+            if effectiveQuery() == nil {
+                extraSessions.removeAll { pageIDs.contains($0.sessionID) }
+            } else {
+                extraSessions = []
+            }
             rebuildRows()
             saveListCache()
             sessionsError = nil
@@ -339,6 +310,16 @@ final class SessionListModel: ObservableObject {
             let opened = try await repository.openedSessions(includeSession: true)
             guard generation == openedGeneration else { return }
             applyOpened(opened)
+            let pageIDs = Set(pagedSessions.map { $0.sessionID })
+            let previous = Dictionary(uniqueKeysWithValues: extraSessions.map { ($0.sessionID, $0) })
+            extraSessions = effectiveQuery() == nil
+                ? openedOrder.compactMap { sessionID in
+                    pageIDs.contains(sessionID) ? nil : openedSessionsByID[sessionID] ?? previous[sessionID]
+                } : []
+            rebuildRows()
+            saveListCache()
+            openedError = nil
+            publishError()
             await syncOpenedExtras()
             guard generation == openedGeneration else { return }
             rebuildRows()
@@ -409,12 +390,14 @@ final class SessionListModel: ObservableObject {
     /// rows are dropped — otherwise searching would list sessions whose
     /// title matches nothing.
     private func syncOpenedExtras() async {
+        let generation = openedGeneration
         guard effectiveQuery() == nil else {
             extraSessions = []
             return
         }
         let knownIDs = Set(pagedSessions.map { $0.sessionID })
-        var byID = openedSessionsByID
+        var byID = Dictionary(uniqueKeysWithValues: extraSessions.map { ($0.sessionID, $0) })
+        byID.merge(openedSessionsByID) { _, fresh in fresh }
         let missing = openedOrder.filter { !knownIDs.contains($0) && byID[$0] == nil }
         for start in stride(from: 0, to: missing.count, by: 8) {
             let batch = Array(missing[start..<min(start + 8, missing.count)])
@@ -426,6 +409,9 @@ final class SessionListModel: ObservableObject {
             for (sessionID, task) in tasks {
                 byID[sessionID] = await task.value
             }
+            guard generation == openedGeneration, effectiveQuery() == nil else { return }
+            extraSessions = openedOrder.compactMap { knownIDs.contains($0) ? nil : byID[$0] }
+            rebuildRows()
         }
         extraSessions = openedOrder.compactMap { knownIDs.contains($0) ? nil : byID[$0] }
     }

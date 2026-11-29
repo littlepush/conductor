@@ -52,6 +52,8 @@ first page do not require separate detail requests. On an older Podium server,
 the client fetches missing details in groups of eight. The first HTTP refresh
 starts immediately on entry and on return to the page. The WebSocket
 acknowledgement refreshes again so changes made while connecting are included.
+Each response updates the visible list when it arrives; missing details from
+older servers appear in groups rather than delaying all rows.
 While the list is visible, it refreshes opened-session status every eight
 seconds without showing a loading indicator. Leaving the page stops these
 requests.
@@ -59,8 +61,11 @@ requests.
 The console shows recently viewed turns from memory as soon as it reopens,
 including the running turn. A fresh page then fills missed changes without
 clearing those rows. After an app restart, completed turns can be shown from
-disk before the server responds. A first visit fetches the newest three turns
-before showing its timeline.
+disk before the server responds. A first visit fetches the latest turn first,
+then the next two together. A running turn appears after its first 100 events;
+later event pages update the visible timeline. A completed turn appears after
+its snapshot is ready. Live frames keep updating the model during those
+requests. Older groups still appear as one batch to preserve scroll position.
 Pull down at the top to fetch each older group of three turns. Fetching and
 assembling a group finishes before it appears in the native table. The table
 reuses cells per message and tool record, including records inside a long turn.

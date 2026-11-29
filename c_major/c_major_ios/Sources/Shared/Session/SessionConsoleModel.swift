@@ -148,7 +148,9 @@ final class SessionConsoleModel: ObservableObject {
     private var seqCursors: [String: Int] = [:]
     private var historyLoaded = false
     private var consumeTask: Task<Void, Never>?
+    private var historyLoadTask: Task<Void, Never>?
     private var loadGeneration = 0
+    private var queueFrameRevision = 0
     /// The scheduled clear of the "queued instruction started" line.
     private var queueStatusClearTask: Task<Void, Never>?
     private var withdrawnToastTask: Task<Void, Never>?
@@ -172,6 +174,7 @@ final class SessionConsoleModel: ObservableObject {
     /// Total turn count from the newest page — decides whether older pages
     /// exist for an explicit history request.
     private var olderTurnsTotal: Int?
+    private var loadedFromTurnPages = 0
     /// One explicit older-page fetch at a time.
     private var olderFetchInFlight = false
     private var terminalCaptureInFlight: Set<String> = []
@@ -227,6 +230,7 @@ final class SessionConsoleModel: ObservableObject {
 
     deinit {
         consumeTask?.cancel()
+        historyLoadTask?.cancel()
         queueStatusClearTask?.cancel()
         withdrawnToastTask?.cancel()
         cacheSaveTask?.cancel()
@@ -267,6 +271,8 @@ final class SessionConsoleModel: ObservableObject {
         loadGeneration += 1
         consumeTask?.cancel()
         consumeTask = nil
+        historyLoadTask?.cancel()
+        historyLoadTask = nil
         queueStatusClearTask?.cancel()
         withdrawnToastTask?.cancel()
         for task in artifactTrailingTasks.values {
@@ -868,14 +874,19 @@ final class SessionConsoleModel: ObservableObject {
     private func handle(_ event: SessionChannelEvent) async {
         switch event {
         case .subscribed:
+            historyLoadTask?.cancel()
             if historyLoaded {
                 // Keep the existing table visible while missed changes are
                 // fetched. Only the first history load needs a loading view.
                 phase = .live
-                await refillAfterReconnect()
+                historyLoadTask = Task { [weak self] in
+                    await self?.refillAfterReconnect()
+                }
             } else {
                 phase = .loading
-                await loadHistory()
+                historyLoadTask = Task { [weak self] in
+                    await self?.loadHistory()
+                }
             }
         case .frame(let frame):
             applyFrame(frame)
@@ -902,6 +913,9 @@ final class SessionConsoleModel: ObservableObject {
     }
 
     private func applyNow(_ frame: SessionFrame) {
+        if case .queue = frame {
+            queueFrameRevision += 1
+        }
         if case .event(let event, let frameTurnID, _) = frame {
             if event.seq == nil {
                 // Live frames register dedup only; the cursor stays on REST
@@ -933,18 +947,19 @@ final class SessionConsoleModel: ObservableObject {
     // message) are gone: opens read the disk cache and one newest turn
     // page, older pages arrive on demand (issue #315).
 
-    private struct TurnHistory {
+    private struct TurnHistory: Sendable {
         let turn: Turn
         let messages: [MessageItem]
         let jobs: [Job]
         let snapshot: TurnSnapshotResponse?
         let events: [StoredEvent]
         let lastSeq: Int
+        let hasMoreEvents: Bool
         let cachedEntry: TurnEntry?
     }
 
-    /// Fetches complete detail without changing observable state. A page
-    /// becomes visible only after every one of its turns has been fetched.
+    /// Fetches one turn. Its independent message, job, and history requests
+    /// run together. Running turns fetch only the first event page here.
     private func fetchTurnHistory(_ turn: Turn) async throws -> TurnHistory {
         if turn.isTerminal,
            let cached = await terminalCache?.load(
@@ -954,57 +969,68 @@ final class SessionConsoleModel: ObservableObject {
            ) {
             return TurnHistory(
                 turn: turn, messages: [], jobs: [], snapshot: nil,
-                events: [], lastSeq: 0, cachedEntry: cached
+                events: [], lastSeq: 0, hasMoreEvents: false, cachedEntry: cached
             )
         }
+        async let messages = fetchMessages(turnID: turn.turnID)
+        async let jobs = fetchJobs(turnID: turn.turnID)
+        if turn.isTerminal {
+            async let snapshot = repository.snapshot(
+                sessionID: sessionID, turnID: turn.turnID
+            )
+            return try await TurnHistory(
+                turn: turn, messages: messages, jobs: jobs,
+                snapshot: snapshot, events: [], lastSeq: 0,
+                hasMoreEvents: false, cachedEntry: nil
+            )
+        }
+        async let eventHistory = fetchEvents(turnID: turn.turnID)
+        let (events, lastSeq, hasMoreEvents) = try await eventHistory
+        return try await TurnHistory(
+            turn: turn, messages: messages, jobs: jobs,
+            snapshot: nil, events: events, lastSeq: lastSeq,
+            hasMoreEvents: hasMoreEvents, cachedEntry: nil
+        )
+    }
+
+    private func fetchMessages(turnID: String) async throws -> [MessageItem] {
         var messages: [MessageItem] = []
         var offset = 0
         while true {
             let page = try await repository.turnMessagesPage(
-                sessionID: sessionID, turnID: turn.turnID,
+                sessionID: sessionID, turnID: turnID,
                 limit: SessionRepository.turnDetailPageSize, offset: offset
             )
             messages.append(contentsOf: page.items)
             offset += page.items.count
             if page.items.isEmpty || offset >= page.total { break }
         }
+        return messages
+    }
+
+    private func fetchJobs(turnID: String) async throws -> [Job] {
         var jobs: [Job] = []
-        offset = 0
+        var offset = 0
         while true {
             let page = try await repository.jobPage(
-                sessionID: sessionID, turnID: turn.turnID,
+                sessionID: sessionID, turnID: turnID,
                 limit: SessionRepository.turnDetailPageSize, offset: offset
             )
             jobs.append(contentsOf: page.items)
             offset += page.items.count
             if page.items.isEmpty || offset >= page.total { break }
         }
-        if turn.isTerminal {
-            let snapshot = try await repository.snapshot(
-                sessionID: sessionID, turnID: turn.turnID
-            )
-            return TurnHistory(
-                turn: turn, messages: messages, jobs: jobs,
-                snapshot: snapshot, events: [], lastSeq: 0, cachedEntry: nil
-            )
-        }
-        var events: [StoredEvent] = []
-        var cursor = 0
-        while true {
-            let page = try await repository.events(
-                sessionID: sessionID, turnID: turn.turnID, afterSeq: cursor
-            )
-            events.append(contentsOf: page)
-            guard page.count >= 500, let next = page.compactMap(\.seq).max(), next > cursor else {
-                if let last = page.compactMap(\.seq).max() { cursor = last }
-                break
-            }
-            cursor = next
-        }
-        return TurnHistory(
-            turn: turn, messages: messages, jobs: jobs,
-            snapshot: nil, events: events, lastSeq: cursor, cachedEntry: nil
+        return jobs
+    }
+
+    private func fetchEvents(turnID: String) async throws -> ([StoredEvent], Int, Bool) {
+        // A running turn may have hundreds of events. The first small page
+        // makes the turn visible; the remaining pages join the live timeline.
+        let page = try await repository.events(
+            sessionID: sessionID, turnID: turnID, afterSeq: 0, limit: 100
         )
+        let cursor = page.compactMap(\.seq).max() ?? 0
+        return (page, cursor, page.count == 100 && cursor > 0)
     }
 
     private func applyHistories(_ histories: [TurnHistory]) {
@@ -1026,6 +1052,16 @@ final class SessionConsoleModel: ObservableObject {
                 TimelineReducer.loadSnapshot(&updated, turnID: turnID, snapshot: snapshot)
             }
             seqCursors[turnID] = max(seqCursors[turnID] ?? 0, history.lastSeq)
+            if history.hasMoreEvents {
+                let generation = loadGeneration
+                let sessionID = sessionID
+                Task { [weak self] in
+                    await self?.replayEvents(
+                        sessionID: sessionID, turnID: turnID,
+                        fromSeq: history.lastSeq, generation: generation
+                    )
+                }
+            }
             if history.turn.isTerminal, history.cachedEntry == nil,
                let entry = updated.turns[turnID], let terminalCache {
                 let serverID = server.id.uuidString
@@ -1040,8 +1076,8 @@ final class SessionConsoleModel: ObservableObject {
         state = updated
     }
 
-    /// Opens with the newest three complete turns. Earlier pages require a
-    /// pull from the top of the timeline.
+    /// Publishes the newest turn first, then the other turns as they are
+    /// ready. Older pages still require a pull from the top.
     private func loadHistory() async {
         loadGeneration += 1
         let generation = loadGeneration
@@ -1059,26 +1095,65 @@ final class SessionConsoleModel: ObservableObject {
                 offset: 0
             )
             guard generation == loadGeneration else { return }
-            var histories: [TurnHistory] = []
-            for turn in page.items {
-                histories.append(try await fetchTurnHistory(turn))
-                guard generation == loadGeneration else { return }
-            }
-            let queue = try await repository.queue(sessionID: sessionID)
-            let detail = try? await repository.sessionDetail(sessionID: sessionID)
-            guard generation == loadGeneration else { return }
-            state = TimelineState()
             olderTurnsTotal = page.total
-            applyHistories(histories)
-            TimelineReducer.loadQueue(&state, queue)
-            state.title = detail?.title
-            loadError = nil
+            loadedFromTurnPages = page.items.count
+            historyLoaded = true
+            if page.items.isEmpty {
+                phase = .live
+            }
+            let queueRevision = queueFrameRevision
+            let queueTask = Task { try? await repository.queue(sessionID: sessionID) }
+            let detailTask = Task { try? await repository.sessionDetail(sessionID: sessionID) }
+            defer {
+                queueTask.cancel()
+                detailTask.cancel()
+            }
+            var failedTurns = 0
+            if let newest = page.items.first {
+                if let history = try? await fetchTurnHistory(newest) {
+                    guard generation == loadGeneration, !Task.isCancelled else { return }
+                    applyHistories([history])
+                    phase = .live
+                    objectWillChange.send()
+                } else {
+                    failedTurns += 1
+                }
+            }
+            await withTaskGroup(of: TurnHistory?.self) { group in
+                for turn in page.items.dropFirst() {
+                    group.addTask { [self] in
+                        try? await fetchTurnHistory(turn)
+                    }
+                }
+                for await history in group {
+                    guard generation == loadGeneration, !Task.isCancelled else {
+                        group.cancelAll()
+                        return
+                    }
+                    guard let history else {
+                        failedTurns += 1
+                        continue
+                    }
+                    applyHistories([history])
+                    phase = .live
+                    objectWillChange.send()
+                }
+            }
+            guard generation == loadGeneration, !Task.isCancelled else { return }
+            if let queue = await queueTask.value,
+               queueRevision == queueFrameRevision {
+                TimelineReducer.loadQueue(&state, queue)
+            }
+            if let detail = await detailTask.value, state.title == nil {
+                state.title = detail.title
+            }
+            loadError = failedTurns == 0 ? nil : "Some turns could not be loaded. Try again."
+            phase = state.order.isEmpty && !page.items.isEmpty ? .offline : .live
             writeCacheNow()
         } catch {
             loadError = (error as? LocalizedError)?.errorDescription ?? "Loading the session history failed."
+            phase = .offline
         }
-        historyLoaded = true
-        phase = loadError == nil ? .live : .offline
         objectWillChange.send()
     }
 
@@ -1086,8 +1161,7 @@ final class SessionConsoleModel: ObservableObject {
     /// existing timeline remains visible until the complete page is ready.
     func loadOlderTurns() async {
         guard !olderFetchInFlight else { return }
-        let loaded = state.order.count
-        guard let total = olderTurnsTotal, loaded < total else { return }
+        guard let total = olderTurnsTotal, loadedFromTurnPages < total else { return }
         olderFetchInFlight = true
         defer { olderFetchInFlight = false }
         let generation = loadGeneration
@@ -1095,15 +1169,23 @@ final class SessionConsoleModel: ObservableObject {
             let page = try await repository.turnPage(
                 sessionID: sessionID,
                 limit: SessionRepository.turnPageSize,
-                offset: loaded
+                offset: loadedFromTurnPages
             )
-            var histories: [TurnHistory] = []
-            for turn in page.items {
-                histories.append(try await fetchTurnHistory(turn))
-                guard generation == loadGeneration else { return }
+            let histories = try await withThrowingTaskGroup(of: TurnHistory.self) { group in
+                for turn in page.items {
+                    group.addTask { [self] in
+                        try await fetchTurnHistory(turn)
+                    }
+                }
+                var collected: [TurnHistory] = []
+                for try await history in group {
+                    collected.append(history)
+                }
+                return collected
             }
             guard generation == loadGeneration else { return }
             olderTurnsTotal = page.total
+            loadedFromTurnPages += page.items.count
             applyHistories(histories)
             loadError = nil
             writeCacheNow()
@@ -1126,6 +1208,7 @@ final class SessionConsoleModel: ObservableObject {
                 // console current, and a later reconnect replays the gap.
                 break
             }
+            guard generation == loadGeneration, !Task.isCancelled else { return }
             let fresh = deduper.mergeBackfill(items)
             for event in fresh {
                 TimelineReducer.applyEvent(&state, event: event, frameTurnID: turnID, frameJobID: event.jobID)
@@ -1133,16 +1216,17 @@ final class SessionConsoleModel: ObservableObject {
             if items.isEmpty { break }
             if let maxSeq = items.compactMap({ $0.seq }).max() {
                 cursor = maxSeq
+                seqCursors[turnID] = max(seqCursors[turnID] ?? 0, cursor)
             } else {
                 // Items without seq cannot advance the cursor; avoid looping.
                 break
             }
+            objectWillChange.send()
             if items.count < 500 {
                 break
             }
         }
-        seqCursors[turnID] = cursor
-        objectWillChange.send()
+        seqCursors[turnID] = max(seqCursors[turnID] ?? 0, cursor)
     }
 
     // MARK: - Reconnect refill
@@ -1169,19 +1253,36 @@ final class SessionConsoleModel: ObservableObject {
             )
             guard generation == loadGeneration else { return }
             olderTurnsTotal = page.total
-            TimelineReducer.loadTurns(&state, page.items)
+            loadedFromTurnPages = max(
+                loadedFromTurnPages + page.items.filter { !knownTurnIDs.contains($0.turnID) }.count,
+                page.items.count
+            )
+            TimelineReducer.loadTurns(&state, page.items.filter {
+                knownTurnIDs.contains($0.turnID)
+            })
             objectWillChange.send()
 
             let changed = page.items.filter {
                 !knownTurnIDs.contains($0.turnID)
                     || (previouslyActive.contains($0.turnID) && $0.isTerminal)
             }
-            var histories: [TurnHistory] = []
-            for turn in changed {
-                histories.append(try await fetchTurnHistory(turn))
-                guard generation == loadGeneration else { return }
+            await withTaskGroup(of: TurnHistory?.self) { group in
+                for turn in changed {
+                    group.addTask { [self] in
+                        try? await fetchTurnHistory(turn)
+                    }
+                }
+                for await history in group {
+                    guard generation == loadGeneration, !Task.isCancelled else {
+                        group.cancelAll()
+                        return
+                    }
+                    guard let history else { continue }
+                    applyHistories([history])
+                    objectWillChange.send()
+                }
             }
-            applyHistories(histories)
+            guard generation == loadGeneration, !Task.isCancelled else { return }
 
             for turn in page.items where knownTurnIDs.contains(turn.turnID)
                 && !turn.isTerminal {
@@ -1192,9 +1293,12 @@ final class SessionConsoleModel: ObservableObject {
                         generation: generation
                     )
             }
+            let queueRevision = queueFrameRevision
             let queue = try await repository.queue(sessionID: sessionID)
             guard generation == loadGeneration else { return }
-            TimelineReducer.loadQueue(&state, queue)
+            if queueRevision == queueFrameRevision {
+                TimelineReducer.loadQueue(&state, queue)
+            }
             loadError = nil
             writeCacheNow()
         } catch {
@@ -1208,10 +1312,15 @@ final class SessionConsoleModel: ObservableObject {
     func retryLoad() {
         guard phase != .loading else { return }
         phase = .loading
+        historyLoadTask?.cancel()
         if historyLoaded {
-            Task { await refillAfterReconnect() }
+            historyLoadTask = Task { [weak self] in
+                await self?.refillAfterReconnect()
+            }
         } else {
-            Task { await loadHistory() }
+            historyLoadTask = Task { [weak self] in
+                await self?.loadHistory()
+            }
         }
     }
 
