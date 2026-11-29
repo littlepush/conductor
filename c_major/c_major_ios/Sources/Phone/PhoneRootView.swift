@@ -103,7 +103,12 @@ struct PhoneRootView: View {
         .tint(palette.color(.accent))
         .sheet(isPresented: $showingSettings) {
             NavigationStack {
-                PhoneSettingsView(manager: manager, conductor: services.conductor)
+                PhoneSettingsView(
+                    manager: manager,
+                    conductor: services.conductor,
+                    appearanceModel: appearanceModel,
+                    preferences: preferences
+                )
             }
             .environment(\.skinPalette, palette)
             .preferredColorScheme(palette.preferredColorScheme)
@@ -130,10 +135,55 @@ struct PhoneRootView: View {
 private struct PhoneSettingsView: View {
     @ObservedObject var manager: ConnectionManager
     @ObservedObject var conductor: ConductorAccountStore
+    @ObservedObject var appearanceModel: AppearanceModel
+    @ObservedObject var preferences: PadPreferencesStore
     @Environment(\.dismiss) private var dismiss
+
+    private var appearanceName: String {
+        guard let server = manager.activeServer else {
+            return AppearanceChoice.defaultValue.displayName
+        }
+        let choice = preferences.appearance(for: server.id)
+        if choice == .custom,
+           let skinID = preferences.skinID(for: server.id),
+           let skin = appearanceModel.skins.first(where: { $0.id == skinID }) {
+            return skin.name
+        }
+        return choice.displayName
+    }
 
     var body: some View {
         List {
+            Section("Appearance") {
+                NavigationLink {
+                    PhoneAppearanceSettingsView(
+                        manager: manager,
+                        appearanceModel: appearanceModel,
+                        preferences: preferences
+                    )
+                } label: {
+                    HStack {
+                        Label("Appearance", systemImage: "paintpalette")
+                        Spacer()
+                        Text(appearanceName)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+
+            Section("Insights") {
+                NavigationLink {
+                    PhoneStatisticsSettingsView(manager: manager)
+                } label: {
+                    Label("Statistics", systemImage: "chart.bar")
+                }
+                NavigationLink {
+                    PhoneAboutSettingsView(manager: manager)
+                } label: {
+                    Label("About", systemImage: "info.circle")
+                }
+            }
+
             Section {
                 NavigationLink {
                     ConnectionListView(
