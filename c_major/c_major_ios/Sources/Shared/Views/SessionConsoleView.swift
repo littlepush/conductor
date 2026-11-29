@@ -374,7 +374,8 @@ struct ConsoleBodyView: View {
         // The timeline owns the only scroll container on this screen. The
         // waiting summary stays below the session header and above the
         // reading flow. The queue and composer remain pinned below it.
-        if model.phase == .connecting || model.phase == .loading {
+        if (model.phase == .connecting || model.phase == .loading)
+            && model.state.order.isEmpty {
             ProgressView("Loading the latest turns")
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {

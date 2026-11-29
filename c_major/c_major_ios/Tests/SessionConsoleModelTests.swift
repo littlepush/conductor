@@ -88,7 +88,10 @@ final class SessionConsoleModelTests: XCTestCase {
         _ = eventsPage
     }
 
-    private func makeModel(transport: ReplayingWebSocketTransport) -> SessionConsoleModel {
+    private func makeModel(
+        transport: ReplayingWebSocketTransport,
+        contentCache: SessionContentCache? = nil
+    ) -> SessionConsoleModel {
         let client = PodiumClient(
             baseURL: URL(string: server.baseURL)!, auth: PodiumCredential(authKind: .none),
             session: MockURLProtocol.makeSession()
@@ -99,8 +102,42 @@ final class SessionConsoleModelTests: XCTestCase {
         )
         return SessionConsoleModel(
             server: server, sessionID: sessionID,
-            repository: SessionRepository(client: client), channel: channel
+            repository: SessionRepository(client: client), channel: channel,
+            contentCache: contentCache
         )
+    }
+
+    func testCachedReentryKeepsTimelineAndSkipsCompletedTurnDetails() async throws {
+        installHistoryHandler()
+        let directory = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("reentry-tests-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let cache = SessionContentCache(directory: directory)
+        var state = TimelineState()
+        TimelineReducer.upsertTurn(&state, Fixtures.completedTurn(id: "tn_done"))
+        state.title = "Cached title"
+        cache.save(
+            SessionContentCache.Entry(
+                schema: SessionContentCache.contentSchemaVersion,
+                savedAt: Date(), state: state, seqCursors: [:]
+            ),
+            serverID: server.id.uuidString, sessionID: sessionID
+        )
+        let transport = ReplayingWebSocketTransport(scripts: [[
+            #"{"frame":"hello","version":"p","protocol":1}"#,
+            #"{"frame":"sub_ack","sub_id":"s1","scope":{"session_id":"cs_1"}}"#,
+        ]])
+        let model = makeModel(transport: transport, contentCache: cache)
+        model.start()
+        XCTAssertEqual(model.state.order, ["tn_done"], "the cached turn appears before the network reply")
+        XCTAssertEqual(model.state.title, "Cached title")
+        try await waitUntil { model.phase == .live }
+        XCTAssertEqual(model.state.order, ["tn_done"])
+        XCTAssertFalse(MockURLProtocol.recordedRequests.contains {
+            $0.url?.path == "/api/sessions/cs_1/turns/tn_done/messages"
+        }, "a completed cached turn must not reload its full history")
+        model.stop()
+        RecentSessionStateStore.remove(serverID: server.id.uuidString, sessionID: sessionID)
     }
 
     func testCreatedSessionConsumesOnePendingFollowRequest() {

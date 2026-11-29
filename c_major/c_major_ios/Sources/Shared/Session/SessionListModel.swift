@@ -60,6 +60,8 @@ final class SessionListModel: ObservableObject {
     private var channel: SessionChannel?
     private var consumeTask: Task<Void, Never>?
     private var searchTask: Task<Void, Never>?
+    private var statusTask: Task<Void, Never>?
+    private let statusRefreshInterval: Duration
 
     /// Sessions read from the list pages for the current search (§4.3).
     private var pagedSessions: [SessionItem] = []
@@ -89,11 +91,13 @@ final class SessionListModel: ObservableObject {
         credential: PodiumCredential,
         session: URLSession = .shared,
         transportFactory: (@Sendable () -> any WebSocketTransport)? = nil,
-        listCache: SessionContentCache? = nil
+        listCache: SessionContentCache? = nil,
+        statusRefreshInterval: Duration = .seconds(8)
     ) {
         self.server = server
         self.credential = credential
         self.listCache = listCache
+        self.statusRefreshInterval = statusRefreshInterval
         let base = URL(string: server.baseURL) ?? URL(string: "http://invalid.local")!
         self.repository = SessionRepository(client: PodiumClient(baseURL: base, auth: credential, timeout: 10, session: session))
         if let transportFactory {
@@ -114,6 +118,7 @@ final class SessionListModel: ObservableObject {
         consumeTask?.cancel()
         channel?.stop()
         searchTask?.cancel()
+        statusTask?.cancel()
     }
 
     /// Starts the server-scope subscription and loads the lists.
@@ -131,6 +136,20 @@ final class SessionListModel: ObservableObject {
                 await self?.handle(event)
             }
         }
+        statusTask = Task { [weak self] in
+            guard let self else { return }
+            while !Task.isCancelled {
+                try? await Task.sleep(for: self.statusRefreshInterval)
+                guard !Task.isCancelled else { return }
+                if self.pendingRefreshes == 0 {
+                    if self.effectiveQuery() == nil {
+                        await self.refreshOpened(userInitiated: false, showLoading: false)
+                    } else {
+                        await self.refreshSessions(userInitiated: false, showLoading: false)
+                    }
+                }
+            }
+        }
         if loadImmediately {
             // Show the list without waiting for the server subscription.
             Task { [weak self] in await self?.reload() }
@@ -143,6 +162,8 @@ final class SessionListModel: ObservableObject {
         channel?.stop()
         channel = nil
         searchTask?.cancel()
+        statusTask?.cancel()
+        statusTask = nil
     }
 
     /// Puts the cached unfiltered list on screen before any request runs
@@ -263,11 +284,11 @@ final class SessionListModel: ObservableObject {
     /// Re-reads the session list for the current search (§4.3).
     /// `append: true` continues the loaded pages (load more); the default
     /// replaces them (entry, notifications, search, pull-to-refresh).
-    func refreshSessions(append: Bool = false, userInitiated: Bool = true) async {
+    func refreshSessions(append: Bool = false, userInitiated: Bool = true, showLoading: Bool = true) async {
         sessionsGeneration += 1
         let generation = sessionsGeneration
-        beginRefresh()
-        defer { endRefresh() }
+        if showLoading { beginRefresh() }
+        defer { if showLoading { endRefresh() } }
         do {
             let page = try await repository.listSessions(
                 limit: Self.pageSize,
@@ -309,11 +330,11 @@ final class SessionListModel: ObservableObject {
 
     /// Re-reads the opened-sessions list (§4.6) and refreshes the opened
     /// marks; the session rows themselves keep whatever the pages carry.
-    func refreshOpened(userInitiated: Bool = true) async {
+    func refreshOpened(userInitiated: Bool = true, showLoading: Bool = true) async {
         openedGeneration += 1
         let generation = openedGeneration
-        beginRefresh()
-        defer { endRefresh() }
+        if showLoading { beginRefresh() }
+        defer { if showLoading { endRefresh() } }
         do {
             let opened = try await repository.openedSessions(includeSession: true)
             guard generation == openedGeneration else { return }
@@ -349,6 +370,10 @@ final class SessionListModel: ObservableObject {
         openedAtByID = byID
         openedOrder = order
         openedSessionsByID = sessionsByID
+        // The opened response includes current turn status. Keep the page
+        // summaries in step so the displayed rows and disk list agree.
+        pagedSessions = pagedSessions.map { sessionsByID[$0.sessionID] ?? $0 }
+        extraSessions = extraSessions.map { sessionsByID[$0.sessionID] ?? $0 }
     }
 
     /// The sessions read is the home's primary read; its reason wins, and
@@ -454,6 +479,7 @@ final class SessionListModel: ObservableObject {
         }
         pagedSessions = pagedSessions.map(renamed)
         extraSessions = extraSessions.map(renamed)
+        openedSessionsByID = openedSessionsByID.mapValues(renamed)
         if changed {
             rebuildRows()
         }

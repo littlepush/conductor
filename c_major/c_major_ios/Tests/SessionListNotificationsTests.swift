@@ -201,6 +201,35 @@ final class SessionListNotificationsTests: XCTestCase {
         model.stop()
     }
 
+    func testOpenedStatusChangesWhileListRemainsVisible() async throws {
+        let counts = RequestCounts()
+        let completed = sessionJSON(id: "cs_1", title: "Work")
+            .replacingOccurrences(of: "\"last_turn_status\": null", with: "\"last_turn_status\": \"completed\"")
+        let running = completed.replacingOccurrences(
+            of: "\"last_turn_status\": \"completed\"",
+            with: "\"last_turn_status\": \"running\""
+        )
+        installHandler(
+            counts: counts,
+            sessionReads: [[completed]],
+            openedReads: [
+                "{\"items\": [{\"session_id\": \"cs_1\", \"opened_at\": \"2026-11-01T12:00:00.000Z\", \"session\": \(completed)}], \"total\": 1}",
+                "{\"items\": [{\"session_id\": \"cs_1\", \"opened_at\": \"2026-11-01T12:00:00.000Z\", \"session\": \(running)}], \"total\": 1}",
+            ]
+        )
+        let transport = ReplayingWebSocketTransport(scripts: [[Self.hello, Self.serverAck]])
+        let model = SessionListModel(
+            server: server, credential: PodiumCredential(authKind: .none),
+            session: MockURLProtocol.makeSession(),
+            transportFactory: { transport }, statusRefreshInterval: .milliseconds(200)
+        )
+        model.start()
+        try await waitUntil { model.rows.first?.session.lastTurnStatus == "completed" }
+        try await waitUntil { model.rows.first?.session.lastTurnStatus == "running" }
+        XCTAssertGreaterThanOrEqual(counts.count("/api/opened-sessions"), 2)
+        model.stop()
+    }
+
     func testSessionTitleFrameRenamesRowInPlace() async throws {
         let counts = RequestCounts()
         installHandler(

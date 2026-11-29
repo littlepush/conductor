@@ -243,3 +243,42 @@ actor SessionCacheWriter {
         cache.save(entry, serverID: serverID, sessionID: sessionID)
     }
 }
+
+/// Keeps a few recently viewed timelines in memory while the app is open.
+/// Unlike the disk cache, these snapshots include the current running turn;
+/// the next subscription fills any events missed while its page was closed.
+@MainActor
+enum RecentSessionStateStore {
+    private struct Key: Hashable {
+        let serverID: String
+        let sessionID: String
+    }
+
+    private static let capacity = 8
+    private static var entries: [Key: SessionContentCache.Entry] = [:]
+    private static var order: [Key] = []
+
+    static func load(serverID: String, sessionID: String) -> SessionContentCache.Entry? {
+        let key = Key(serverID: serverID, sessionID: sessionID)
+        guard let entry = entries[key] else { return nil }
+        order.removeAll { $0 == key }
+        order.append(key)
+        return entry
+    }
+
+    static func save(_ entry: SessionContentCache.Entry, serverID: String, sessionID: String) {
+        let key = Key(serverID: serverID, sessionID: sessionID)
+        entries[key] = entry
+        order.removeAll { $0 == key }
+        order.append(key)
+        if order.count > capacity {
+            entries.removeValue(forKey: order.removeFirst())
+        }
+    }
+
+    static func remove(serverID: String, sessionID: String) {
+        let key = Key(serverID: serverID, sessionID: sessionID)
+        entries.removeValue(forKey: key)
+        order.removeAll { $0 == key }
+    }
+}

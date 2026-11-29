@@ -282,11 +282,28 @@ final class SessionConsoleModel: ObservableObject {
     /// Retains completed recent turns for a failed connection. A running
     /// turn's old stream is incomplete and must be fetched again.
     private func applyCachedContentIfAvailable() {
-        guard let cached = contentCache?.load(serverID: server.id.uuidString, sessionID: sessionID),
+        guard contentCache != nil else { return }
+        let memory = RecentSessionStateStore.load(
+            serverID: server.id.uuidString, sessionID: sessionID
+        )
+        guard let cached = memory ?? contentCache?.load(serverID: server.id.uuidString, sessionID: sessionID),
               !cached.state.order.isEmpty else { return }
-        let recent = Self.cacheableState(cached.state)
+        let recent = memory == nil
+            ? Self.cacheableState(cached.state) : Self.recentState(cached.state)
         state = recent
         seqCursors = cached.seqCursors.filter { recent.turns[$0.key] != nil }
+        historyLoaded = true
+    }
+
+    static func recentState(_ source: TimelineState) -> TimelineState {
+        var recent = TimelineState()
+        recent.order = Array(source.order.suffix(SessionRepository.turnPageSize))
+        for turnID in recent.order {
+            recent.turns[turnID] = source.turns[turnID]
+        }
+        recent.queue = source.queue
+        recent.title = source.title
+        return recent
     }
 
     /// Old app versions may have saved an unfinished turn. Exclude it on
@@ -312,6 +329,17 @@ final class SessionConsoleModel: ObservableObject {
         guard let cacheWriter else { return }
         cacheRevision += 1
         let revision = cacheRevision
+        let visible = Self.recentState(state)
+        if !visible.order.isEmpty {
+            RecentSessionStateStore.save(
+                SessionContentCache.Entry(
+                    schema: SessionContentCache.contentSchemaVersion,
+                    savedAt: Date(), state: visible,
+                    seqCursors: seqCursors.filter { visible.turns[$0.key] != nil }
+                ),
+                serverID: server.id.uuidString, sessionID: sessionID
+            )
+        }
         let recent = Self.cacheableState(state)
         let newest = Set(recent.order)
         let entry = SessionContentCache.Entry(

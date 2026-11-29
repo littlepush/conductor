@@ -74,6 +74,23 @@ final class SessionContentCacheTests: XCTestCase {
         XCTAssertNil(recent.turns["tn_running"])
     }
 
+    @MainActor
+    func testRecentMemoryStateKeepsRunningTurnForReentry() {
+        var state = entry(turnCount: 2).state
+        TimelineReducer.upsertTurn(&state, Fixtures.runningTurn(id: "tn_running"))
+        let visible = SessionConsoleModel.recentState(state)
+        let record = SessionContentCache.Entry(
+            schema: SessionContentCache.contentSchemaVersion,
+            savedAt: Date(), state: visible, seqCursors: ["tn_running": 12]
+        )
+        RecentSessionStateStore.save(record, serverID: "memory-server", sessionID: "cs_1")
+        defer { RecentSessionStateStore.remove(serverID: "memory-server", sessionID: "cs_1") }
+
+        let reopened = RecentSessionStateStore.load(serverID: "memory-server", sessionID: "cs_1")
+        XCTAssertEqual(reopened?.state.order, ["tn_0", "tn_1", "tn_running"])
+        XCTAssertEqual(reopened?.seqCursors["tn_running"], 12)
+    }
+
     func testOlderScheduledWriteCannotReplaceNewerState() async {
         let cache = SessionContentCache(directory: directory)
         let writer = SessionCacheWriter(cache: cache)

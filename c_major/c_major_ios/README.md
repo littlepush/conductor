@@ -52,8 +52,15 @@ first page do not require separate detail requests. On an older Podium server,
 the client fetches missing details in groups of eight. The first HTTP refresh
 starts immediately on entry and on return to the page. The WebSocket
 acknowledgement refreshes again so changes made while connecting are included.
+While the list is visible, it refreshes opened-session status every eight
+seconds without showing a loading indicator. Leaving the page stops these
+requests.
 
-The console fetches the newest three complete turns before showing its timeline.
+The console shows recently viewed turns from memory as soon as it reopens,
+including the running turn. A fresh page then fills missed changes without
+clearing those rows. After an app restart, completed turns can be shown from
+disk before the server responds. A first visit fetches the newest three turns
+before showing its timeline.
 Pull down at the top to fetch each older group of three turns. Fetching and
 assembling a group finishes before it appears in the native table. The table
 reuses cells per message and tool record, including records inside a long turn.
@@ -81,8 +88,9 @@ Message option menus match the width of their fields. The menu border and
 shadow separate the choices from the sheet, and longer labels wrap at words.
 Complete terminal turns are cached individually in the system caches directory,
 with a device-wide limit of 500 turns. Cache reads refresh the least recently
-used order. The session cache keeps only the newest three turns for an offline
-reopen; active turns are refreshed from Podium.
+used order. The disk session cache keeps only the newest three completed turns
+for an offline reopen; the in-memory cache holds the eight most recently viewed
+sessions and includes running turns while the app is open.
 
 ## Build and test
 
