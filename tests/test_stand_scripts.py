@@ -77,6 +77,13 @@ def test_build_app_rejects_unknown_argument() -> None:
     _assert_english(result.stderr)
 
 
+def test_build_app_dmg_staging_skips_extended_attributes() -> None:
+    """DMG staging must work when the temporary directory rejects attributes."""
+    source = _BUILD_APP.read_text(encoding="utf-8")
+
+    assert 'cp -RX "${APP_DIR}" "${DMG_STAGE}/"' in source
+
+
 def test_release_path_check_accepts_files_without_private_prefixes(tmp_path: Path) -> None:
     """A reviewed third-party path may pass through an explicit allowlist."""
     release_dir = tmp_path / "Conductor.app"
@@ -191,7 +198,15 @@ def test_sign_notarize_help_succeeds_on_standard_output() -> None:
     [
         ((), "Usage: sign-notarize.sh"),
         (("unknown",), "Error: unknown command: unknown"),
+        (("doctor", "unexpected"), "Error: doctor does not accept arguments."),
+        (("mode", "unexpected"), "Error: mode does not accept arguments."),
         (("sign-app",), "Usage: sign-notarize.sh sign-app <app-directory>"),
+        (
+            ("notarize-staple",),
+            "Usage: sign-notarize.sh notarize-staple <app-directory>",
+        ),
+        (("sign-dmg",), "Usage: sign-notarize.sh sign-dmg <dmg-path>"),
+        (("notarize-dmg",), "Usage: sign-notarize.sh notarize-dmg <dmg-path>"),
     ],
 )
 def test_sign_notarize_rejects_parameter_errors(arguments: tuple[str, ...], expected: str) -> None:

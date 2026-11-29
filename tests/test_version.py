@@ -1,4 +1,4 @@
-"""Check package imports and version consistency across all five packages.
+"""Check package imports and version consistency across all four product packages.
 
 tools/sync-versions.sh updates every version definition (VERSION.md).
 Reject partial version updates during merge-request checks.
@@ -16,7 +16,6 @@ import pytest
 
 import baton
 import conductor
-import conductor_service
 import podium
 
 _MUSICAL_INIT = (
@@ -50,13 +49,12 @@ def test_version_exists() -> None:
 
 
 def test_versions_unified() -> None:
-    """All five packages must have the same version."""
+    """All four product packages must have the same version."""
     versions = {
         "conductor": conductor.__version__,
         "baton": baton.__version__,
         "podium": podium.__version__,
         "musical": _load_musical_version(),
-        "conductor-service": conductor_service.__version__,
     }
     assert len(set(versions.values())) == 1, (
         f"Package versions differ (see VERSION.md; "

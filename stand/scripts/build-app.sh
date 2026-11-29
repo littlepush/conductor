@@ -374,7 +374,9 @@ cleanup() {
 trap cleanup EXIT
 
 echo "==> [5/5] Creating DMG: ${DMG_NAME}"
-cp -R "${APP_DIR}" "${DMG_STAGE}/"
+# Code signatures and stapled tickets are regular bundle files. Do not copy
+# extended attributes because the temporary directory may be on a network share.
+cp -RX "${APP_DIR}" "${DMG_STAGE}/"
 ln -s /Applications "${DMG_STAGE}/Applications"
 
 mkdir -p "$(dirname "${DMG_PATH}")"

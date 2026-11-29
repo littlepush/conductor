@@ -4,7 +4,7 @@ Read and follow this file before changing the repository.
 
 ## Repository and environment
 
-Conductor is a uv workspace containing the root package plus Baton, Podium, Musical, and the Conductor service. Stand is a separate Swift package. C Major is a Universal Xcode project.
+Conductor is a uv workspace containing the root package plus Baton, Podium, and Musical. Stand is a separate Swift package. C Major is a Universal Xcode project.
 
 - Manage Python dependencies with `uv`; add a dependency with `uv add <package>`.
 - Run Python commands through `uv run`. Do not invoke `python` or `python3` directly.
@@ -12,10 +12,11 @@ Conductor is a uv workspace containing the root package plus Baton, Podium, Musi
 - Store temporary files only in a unique subdirectory under `$HOME/.agents/tmp/`.
 - Add or update tests for each functional change.
 - Keep generated Musical assets out of Git. Only `musical/src/conductor/musical/__init__.py` is tracked.
+- Keep the public account, device-authorization, site-page, and remote-proxy service in the separate `conductor-site` repository. This repository owns only the Podium connector, its loopback-only local management API, and the client integrations for that service.
 
 ## Web interface changes
 
-Before changing Musical, read `designs/web/README.md`, `design-tokens.md`, `design-spec.md`, `navigation.md`, and `components.md`. Update the Penpot board and export affected approved images before implementing a structural page or control change. Do not raise a pixel-difference threshold to compensate for an obsolete design image. Use documented CSS variables and the shared scrolling component.
+Before changing Musical, read `designs/web/README.md`, `design-tokens.md`, `design-spec.md`, `navigation.md`, and `components.md`. Update the Penpot board and export affected approved images before implementing a structural page or control change. Do not raise a pixel-difference threshold to compensate for an obsolete design image. Use documented CSS variables and the shared scrolling component. The separate `conductor-site` repository owns the current S4 site exports and site-specific implementation documentation.
 
 ## Code rules
 
@@ -29,6 +30,8 @@ Before changing Musical, read `designs/web/README.md`, `design-tokens.md`, `desi
 ## Documentation and language
 
 Write all new and updated repository documentation in English. This includes READMEs, protocol manuals, design specifications, skills, generated package instructions, and contributor guidance.
+
+After manually reviewing every documentation change, update `tests/documentation_language_review.json`. Its digest covers every tracked Markdown path and all of its content, including short paragraphs and table cells. Automated character and word checks help find errors but do not replace this manual review.
 
 Code identifiers, comments, docstrings, logs, errors, CLI output, help text, and built-in prompts must also use English. Preserve user input, agent output, and externally defined values verbatim. Any necessary non-English test value must have a path-specific allowance with an English explanation.
 

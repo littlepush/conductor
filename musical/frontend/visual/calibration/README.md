@@ -57,7 +57,7 @@ this table preserves the measurement and reason that justify each value.
 | `S2.7` | budget 1%; deviation 8.3%; bbox 6 px | Measured 5.329%; the terminal Close icon produces the 6 px right-bound difference. |
 | `S2.8` | budget 1%; deviation 5.1%; bbox 40 px | Measured 5.1% after the three-line composer moved the lower region by 36–39 px. |
 | `S3.2` | budget 1%; deviation 1.7%; bbox 7 px | Measured 1.239%; 1.7% and 7 px cover the confirmed renderer and bound differences. |
-| `S3.3` | budget 1%; deviation 4.7%; bbox 7 px | Measured 3.791%; the later typography update moved the upper bound by 3 px. |
+| `S3.3` | budget 1%; deviation 4.7%; bbox 7 px | The previous calibration measured 3.791%; the current approved image replaces the rule values with the English values rendered by the test data. The limits remain unchanged. |
 | `S3.3.1` | budget 1%; deviation 8.9%; bbox 380 px | The earlier calibration measured 9.303%. Removing Routes moved the right bound by 358 px; re-export the three-tab reference before reducing the limit. |
 | `S3.3.2` | budget 1%; deviation 8.5%; bbox 64 px | The approved image records the current three-tab human-step inspector and template-level column. Existing limits remain unchanged. |
 | `S3.3.3` | budget 1%; deviation 12.8%; bbox 31 px | Measured 10.231% before later approved list-state changes; accumulated row spacing and wrapped notes require 31 px. |
@@ -72,6 +72,10 @@ this table preserves the measurement and reason that justify each value.
 | `S3.3.7` | budget 1%; bbox 2 px | Uses the standard page limits; no exception is recorded. |
 | `S3.3.10` | budget 1%; bbox 2 px | Uses the standard page limits; no exception is recorded. |
 | `S3.3.8` | budget 1%; bbox 2 px | Uses the standard page limits; no exception is recorded. |
+
+## Layout assertion measurements
+
+`visual/layout-check.mjs` checks dimensions that are independent of the pixel-difference targets above. The approved S2.6 and S2.8 images measure the file drawer at 720 px wide and its Explorer tree at 220 px wide. In the 1800 px-high, 2x S2.7 image, the terminal panel's top border begins at physical row 1211, so its measured height is `(1800 - 1211) / 2 = 294.5` logical pixels. The browser rectangle used by the layout test rounds that measurement to 294 px. The older 280 px value in `design-spec.md` is not used by this assertion.
 
 ## Run the comparison
 

@@ -28,7 +28,6 @@ TEST_ORDER = (
     "podium/tests",
     "podium/tests/remote",
     "musical/tests",
-    "conductor/tests",
 )
 PUBLIC_LANGUAGE_TEST = "tests/test_public_language.py"
 PROTOCOL_DOCUMENTATION_TESTS = (
@@ -67,10 +66,7 @@ FULL_TEST_PREFIXES = (
     "installer/",
     "tools/",
 )
-SHARED_REMOTE_PROTOCOL_FILES = {
-    "conductor/src/conductor_service/proxy/protocol.py",
-    "podium/src/podium/remote/protocol.py",
-}
+SHARED_REMOTE_PROTOCOL_FILES = {"podium/src/podium/remote/protocol.py"}
 MARKDOWN_SUFFIXES = (".md", ".mdx")
 
 
@@ -122,7 +118,7 @@ def select_tests(changed_paths: Sequence[str]) -> TestSelection:
             continue
 
         if path in SHARED_REMOTE_PROTOCOL_FILES:
-            selected.update(("conductor/tests", "podium/tests/remote"))
+            selected.add("podium/tests/remote")
             reasons.append(f"{path}: shared remote protocol checks")
             continue
 
@@ -134,13 +130,6 @@ def select_tests(changed_paths: Sequence[str]) -> TestSelection:
         if path.startswith(("podium/src/", "podium/tests/")) or path == "podium/pyproject.toml":
             selected.add("podium/tests")
             reasons.append(f"{path}: Podium checks")
-            continue
-
-        if path.startswith(("conductor/src/", "conductor/tests/")) or path == (
-            "conductor/pyproject.toml"
-        ):
-            selected.add("conductor/tests")
-            reasons.append(f"{path}: conductor service checks")
             continue
 
         if path.startswith(("musical/src/", "musical/tests/")) or path == (

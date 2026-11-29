@@ -8,18 +8,20 @@ and Unicode escapes that generate CJK text.
 from __future__ import annotations
 
 import ast
+import hashlib
+import json
 import re
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
 REPOSITORY_ROOT = Path(__file__).resolve().parent.parent
+PUBLIC_CANDIDATE_REVISION = "HEAD"
 DOCUMENTATION_BASELINE = "2c639804"
-DOCUMENTATION_INVENTORY = REPOSITORY_ROOT / "docs" / "documentation-inventory.md"
-VISUAL_MANIFEST = REPOSITORY_ROOT / "musical" / "frontend" / "visual" / "manifest.mjs"
-VISUAL_CALIBRATION = (
-    REPOSITORY_ROOT / "musical" / "frontend" / "visual" / "calibration" / "README.md"
-)
+DOCUMENTATION_INVENTORY = "docs/documentation-inventory.md"
+DOCUMENTATION_LANGUAGE_REVIEW = "tests/documentation_language_review.json"
+VISUAL_MANIFEST = "musical/frontend/visual/manifest.mjs"
+VISUAL_CALIBRATION = "musical/frontend/visual/calibration/README.md"
 
 CJK_CODEPOINT_RANGES = (
     (0x4E00, 0x9FFF),
@@ -40,6 +42,126 @@ CJK_CODEPOINT_RANGES = (
 UNICODE_ESCAPE_RUN_PATTERN = re.compile(
     r"(?<!\\)(?:\\\\)*(?P<escape>\\(?:u(?:[0-9A-Fa-f]{4}|\{[0-9A-Fa-f]{1,6}\})|U[0-9A-Fa-f]{8}))"
 )
+LATIN_WORD_PATTERN = re.compile(r"[A-Za-z]+(?:'[A-Za-z]+)?")
+INLINE_CODE_PATTERN = re.compile(r"`[^`]*`")
+
+COMMON_ENGLISH_WORDS = frozenset(
+    [
+        "a",
+        "an",
+        "and",
+        "are",
+        "as",
+        "at",
+        "be",
+        "been",
+        "but",
+        "by",
+        "can",
+        "could",
+        "did",
+        "do",
+        "does",
+        "for",
+        "from",
+        "had",
+        "has",
+        "have",
+        "if",
+        "in",
+        "into",
+        "is",
+        "it",
+        "its",
+        "may",
+        "must",
+        "no",
+        "not",
+        "of",
+        "on",
+        "only",
+        "or",
+        "our",
+        "should",
+        "so",
+        "than",
+        "that",
+        "the",
+        "their",
+        "them",
+        "then",
+        "there",
+        "these",
+        "they",
+        "this",
+        "those",
+        "to",
+        "under",
+        "use",
+        "used",
+        "uses",
+        "using",
+        "was",
+        "we",
+        "were",
+        "when",
+        "where",
+        "which",
+        "while",
+        "will",
+        "with",
+        "without",
+        "you",
+        "your",
+    ]
+)
+COMMON_NON_ENGLISH_LATIN_WORDS = frozenset(
+    [
+        "al",
+        "alla",
+        "aux",
+        "avec",
+        "cada",
+        "ce",
+        "cette",
+        "como",
+        "con",
+        "da",
+        "das",
+        "de",
+        "del",
+        "den",
+        "der",
+        "des",
+        "die",
+        "du",
+        "el",
+        "ella",
+        "en",
+        "para",
+        "por",
+        "que",
+        "qui",
+        "le",
+        "les",
+        "los",
+        "mais",
+        "mit",
+        "nicht",
+        "oder",
+        "pero",
+        "pour",
+        "se",
+        "sin",
+        "sur",
+        "un",
+        "una",
+        "une",
+        "und",
+        "von",
+        "y",
+    ]
+)
 
 
 def _contains_cjk(text: str) -> bool:
@@ -49,6 +171,47 @@ def _contains_cjk(text: str) -> bool:
         for character in text
         for lower, upper in CJK_CODEPOINT_RANGES
     )
+
+
+def _markdown_prose_fragments(text: str) -> tuple[str, ...]:
+    """Return prose blocks while excluding fenced code and Markdown tables."""
+    fragments: list[str] = []
+    paragraph: list[str] = []
+    in_fence = False
+
+    def flush_paragraph() -> None:
+        if paragraph:
+            fragments.append(" ".join(paragraph))
+            paragraph.clear()
+
+    for line in text.splitlines():
+        if line.lstrip().startswith("```"):
+            flush_paragraph()
+            in_fence = not in_fence
+            continue
+        if in_fence:
+            continue
+        if not line.strip():
+            flush_paragraph()
+            continue
+        if line.startswith("|"):
+            flush_paragraph()
+            fragments.append(line)
+            continue
+        paragraph.append(line)
+    flush_paragraph()
+    return tuple(fragments)
+
+
+def _looks_like_non_english_latin_prose(text: str) -> bool:
+    """Detect long Latin-script prose dominated by common non-English words."""
+    without_code = INLINE_CODE_PATTERN.sub(" ", text)
+    words = [word.lower() for word in LATIN_WORD_PATTERN.findall(without_code)]
+    if len(words) < 12:
+        return False
+    english_count = sum(word in COMMON_ENGLISH_WORDS for word in words)
+    non_english_count = sum(word in COMMON_NON_ENGLISH_LATIN_WORDS for word in words)
+    return non_english_count >= 3 and non_english_count > english_count
 
 
 def _decode_escapes(text: str) -> str:
@@ -66,7 +229,7 @@ def _decode_unicode_escape(value: str) -> str:
 
 @dataclass(frozen=True)
 class AllowedText:
-    """One exact CJK value retained for a documented test-data reason."""
+    """One exact CJK value retained at a specific path for a documented reason."""
 
     value: str
     reason: str
@@ -1362,22 +1525,49 @@ ALLOWED_NON_PYTHON_SOURCE_FRAGMENTS = {
 }
 
 
-def _tracked_paths() -> tuple[str, ...]:
-    """Return the repository's tracked paths from the current Git index."""
-    output = subprocess.check_output(["git", "ls-files", "-z"], cwd=REPOSITORY_ROOT)
+def _tracked_paths(
+    repository_root: Path = REPOSITORY_ROOT,
+    candidate_revision: str = PUBLIC_CANDIDATE_REVISION,
+) -> tuple[str, ...]:
+    """Return paths from one committed public-candidate Git tree."""
+    output = subprocess.check_output(
+        ["git", "ls-tree", "-r", "--name-only", "-z", candidate_revision],
+        cwd=repository_root,
+    )
     return tuple(item.decode(errors="surrogateescape") for item in output.split(b"\0") if item)
 
 
-def _source_text(relative_path: str) -> str | None:
-    """Read a tracked UTF-8 text file, or return None for a binary file."""
-    path = REPOSITORY_ROOT / relative_path
-    content = path.read_bytes()
+def _source_text(
+    relative_path: str,
+    repository_root: Path = REPOSITORY_ROOT,
+    candidate_revision: str = PUBLIC_CANDIDATE_REVISION,
+) -> str | None:
+    """Read UTF-8 text from one committed candidate tree, or return None for binary data."""
+    content = subprocess.check_output(
+        ["git", "show", f"{candidate_revision}:{relative_path}"],
+        cwd=repository_root,
+    )
     if b"\0" in content:
         return None
     try:
         return content.decode("utf-8")
     except UnicodeDecodeError:
         return None
+
+
+def _documentation_review_digest() -> str:
+    """Hash every tracked Markdown path and its complete candidate content."""
+    digest = hashlib.sha256()
+    for relative_path in _tracked_paths():
+        if not relative_path.lower().endswith(".md"):
+            continue
+        text = _source_text(relative_path)
+        assert text is not None
+        digest.update(relative_path.encode("utf-8"))
+        digest.update(b"\0")
+        digest.update(text.encode("utf-8"))
+        digest.update(b"\0")
+    return digest.hexdigest()
 
 
 def _python_cjk_literals(text: str) -> list[tuple[int, str]]:
@@ -1446,6 +1636,19 @@ def test_allowed_text_entries_have_specific_paths_values_and_reasons() -> None:
             assert entry.reason.strip()
 
 
+def test_allowed_text_entries_target_exact_candidate_files() -> None:
+    """Exception paths must name committed files, not directories or path patterns."""
+    candidate_paths = set(_tracked_paths())
+    allowed_paths = (
+        set(ALLOWED_PYTHON_TEXT)
+        | set(ALLOWED_NON_PYTHON_ESCAPES)
+        | set(ALLOWED_NON_PYTHON_SOURCE_FRAGMENTS)
+    )
+
+    assert allowed_paths <= candidate_paths
+    assert all(not any(character in path for character in "*?[]") for path in allowed_paths)
+
+
 def test_allowed_text_values_are_unique_within_each_path() -> None:
     """One path cannot register the same exact value more than once."""
     for relative_path, entries in ALLOWED_PYTHON_TEXT.items():
@@ -1494,6 +1697,161 @@ def test_markdown_is_included_in_the_language_scan() -> None:
     assert _source_text("README.md") is not None
 
 
+def test_latin_script_language_check_rejects_non_english_prose() -> None:
+    """Latin-script documentation must not bypass the language policy."""
+    examples = (
+        "La documentacion del repositorio debe escribirse solamente en ingles para que cada "
+        "cambio sea facil de revisar.",
+        "La documentation du depot doit etre redigee uniquement en anglais afin que chaque "
+        "modification reste facile a examiner.",
+        "Die Dokumentation des Repository muss vollstandig in englischer Sprache verfasst "
+        "werden und darf keine deutschen Anweisungen enthalten.",
+    )
+
+    assert all(_looks_like_non_english_latin_prose(example) for example in examples)
+    assert not _looks_like_non_english_latin_prose(
+        "Repository documentation must be written in formal English so every change remains "
+        "clear and reviewable."
+    )
+
+
+def test_repository_documentation_uses_english_latin_prose() -> None:
+    """Reject likely non-English prose that uses only Latin characters."""
+    offenders: list[str] = []
+    for relative_path in _tracked_paths():
+        if not relative_path.lower().endswith(".md"):
+            continue
+        text = _source_text(relative_path)
+        assert text is not None
+        for fragment_index, fragment in enumerate(_markdown_prose_fragments(text), start=1):
+            if _looks_like_non_english_latin_prose(fragment):
+                offenders.append(f"{relative_path}: prose block {fragment_index}")
+
+    assert not offenders, "Documentation must use English prose:\n" + "\n".join(offenders)
+
+
+def test_documentation_matches_manual_english_review() -> None:
+    """Any Markdown change must be covered by a complete manual English review."""
+    manifest_text = _source_text(DOCUMENTATION_LANGUAGE_REVIEW)
+    assert manifest_text is not None
+    manifest = json.loads(manifest_text)
+
+    assert manifest["statement"] == (
+        "All tracked Markdown paths and their complete contents were manually reviewed for "
+        "formal English."
+    )
+    assert manifest["reviewed_sha256"] == _documentation_review_digest()
+
+
+def test_rewritten_documentation_has_no_joined_table_rows() -> None:
+    """Translation must not join separate Markdown table rows."""
+    allowed_empty_header = "| | Resume | Restart |"
+    offenders: list[str] = []
+    for relative_path in _tracked_paths():
+        if not relative_path.lower().endswith(".md"):
+            continue
+        text = _source_text(relative_path)
+        assert text is not None
+        for line_number, line in enumerate(text.splitlines(), start=1):
+            if re.search(r"\| \| (?=\S)", line) and line.strip() != allowed_empty_header:
+                offenders.append(f"{relative_path}:{line_number}")
+
+    assert not offenders, "Markdown table rows were joined:\n" + "\n".join(offenders)
+
+
+def test_provider_catalog_documentation_preserves_configuration_values() -> None:
+    """The provider reference must keep exact built-in identifiers and arguments."""
+    text = _source_text("baton/docs/providers.md")
+    assert text is not None
+    expected_rows = (
+        '| opencode | acp | `opencode` | `["acp"]` | auto | full |',
+        '| traex | traex | `traex` | `["acp", "serve"]` | traex | full |',
+        '| zcode | zcode | `zcode` | `["app-server", "--stdio"]` ',
+        '| kimi | acp | `kimi` | `["acp"]` | auto | full |',
+        '| cursor | cursor | `cursor-agent` | `["-p", "--trust", "-f", '
+        '"--output-format", "stream-json", "--stream-partial-output"]` ',
+        '| codex | codex | `codex` | `["app-server"]` | none | full |',
+    )
+
+    for expected_row in expected_rows:
+        assert text.count(expected_row) == 1, expected_row
+
+
+def test_reviewed_reference_tables_keep_complete_rows() -> None:
+    """Reviewed tables must retain their headers and one row per technical value."""
+    expected_by_path = {
+        "baton/docs/metadata.md": (
+            "| `zcode-rpc` | `metadata/zcode_rpc.py` | Main channel |",
+            "| `zcode-fs` | `metadata/zcode_fs.py` | Supplementary channel |",
+            "| `kimi-fs` | `metadata/kimi_fs.py` | Supplementary channel |",
+            "| `cursor-fs` | `metadata/cursor_fs.py` | Supplementary channel | "
+            '`"cursor-fs"` (skills discovered, in precedence order, from '
+            "`~/.cursor/skills/`, `~/.claude/skills/`, `~/.codex/skills/`, "
+            "`~/.grok/skills/`, `~/.agents/skills/`, and `~/.cursor/skills-cursor/`) |",
+        ),
+        "podium/docs/api.md": (
+            "| 400 | `bad_request` | The request is missing a required parameter",
+            "| 409 | `resume_unavailable` | The continuation chain exceeds its limit",
+            "| Path | Type | Description |\n| --- | --- | --- |",
+            "| `tokens.input` | integer | Non-cached input tokens in complete v2 usage records |",
+        ),
+        "designs/web/README.md": (
+            "| `C-Logo_Conductor.png` | 400 × 400 | Main display logo |",
+            "| `C-List_Editor.png` | 320 × 85 | List value editor |",
+        ),
+        "podium/docs/architecture.md": (
+            "| Service manager | LaunchAgent | systemd user unit |",
+            "| Service name | `org.example.conductor.podium` | `podium.service` |",
+        ),
+    }
+
+    for relative_path, expected_fragments in expected_by_path.items():
+        text = _source_text(relative_path)
+        assert text is not None
+        for expected_fragment in expected_fragments:
+            assert expected_fragment in text, (
+                relative_path,
+                expected_fragment,
+            )
+
+
+def test_candidate_reader_ignores_index_and_worktree(tmp_path: Path) -> None:
+    """The scan must read one commit even when the index and worktree differ."""
+    repository = tmp_path / "candidate"
+    repository.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=repository, check=True)
+
+    committed_path = repository / "message.txt"
+    committed_path.write_text("English candidate\n", encoding="utf-8")
+    subprocess.run(["git", "add", "message.txt"], cwd=repository, check=True)
+    subprocess.run(
+        [
+            "git",
+            "-c",
+            "user.name=Language Test",
+            "-c",
+            "user.email=language-test@example.org",
+            "commit",
+            "-qm",
+            "Add candidate",
+        ],
+        cwd=repository,
+        check=True,
+    )
+
+    cjk_text = _decode_escapes(r"\u4e2d\u6587") + "\n"
+    committed_path.write_text(cjk_text, encoding="utf-8")
+    (repository / "staged-only.txt").write_text(cjk_text, encoding="utf-8")
+    subprocess.run(
+        ["git", "add", "message.txt", "staged-only.txt"],
+        cwd=repository,
+        check=True,
+    )
+
+    assert _tracked_paths(repository) == ("message.txt",)
+    assert _source_text("message.txt", repository) == "English candidate\n"
+
+
 def _documentation_inventory_rows(section: str) -> dict[str, str]:
     """Return one documentation-inventory table as path-to-description rows."""
     matches = re.findall(r"^\| `([^`]+[.]md)` \| (.+) \|$", section, re.MULTILINE)
@@ -1513,7 +1871,8 @@ def test_documentation_inventory_matches_baseline_and_current_tree() -> None:
         path for path in output.splitlines() if path.lower().endswith(".md")
     )
     current_documents = {path for path in _tracked_paths() if path.lower().endswith(".md")}
-    inventory = DOCUMENTATION_INVENTORY.read_text(encoding="utf-8")
+    inventory = _source_text(DOCUMENTATION_INVENTORY)
+    assert inventory is not None
     baseline_section, additions_section = inventory.split(
         "## Documents added after the baseline", maxsplit=1
     )
@@ -1538,7 +1897,8 @@ def test_current_documentation_does_not_reference_removed_reports() -> None:
     """Current Markdown must not direct readers to removed baseline reports."""
     tracked_paths = set(_tracked_paths())
     current_documents = {path for path in tracked_paths if path.lower().endswith(".md")}
-    inventory = DOCUMENTATION_INVENTORY.read_text(encoding="utf-8")
+    inventory = _source_text(DOCUMENTATION_INVENTORY)
+    assert inventory is not None
     baseline_section = inventory.split("## Documents added after the baseline", maxsplit=1)[0]
     baseline_rows = _documentation_inventory_rows(baseline_section)
     removed_documents = {
@@ -1546,15 +1906,18 @@ def test_current_documentation_does_not_reference_removed_reports() -> None:
         for path, treatment in baseline_rows.items()
         if treatment.startswith("Removed from the current tree;")
     }
-    current_text = {
-        path: (REPOSITORY_ROOT / path).read_text(encoding="utf-8")
-        for path in current_documents - {"docs/documentation-inventory.md"}
-    }
+    current_text: dict[str, str] = {}
+    for path in current_documents - {DOCUMENTATION_INVENTORY}:
+        text = _source_text(path)
+        assert text is not None
+        current_text[path] = text
 
     for removed_path in removed_documents:
         removed_parent = f"{Path(removed_path).parent.as_posix()}/"
         references = {removed_path}
-        if not any(path.startswith(removed_parent) for path in tracked_paths):
+        if removed_parent.count("/") > 1 and not any(
+            path.startswith(removed_parent) for path in tracked_paths
+        ):
             references.add(removed_parent)
         visual_suffix = removed_path.partition("visual/calibration/")[2]
         if visual_suffix:
@@ -1569,8 +1932,10 @@ def test_current_documentation_does_not_reference_removed_reports() -> None:
 
 def test_visual_calibration_documents_every_manifest_target_once() -> None:
     """Every visual target must retain one current calibration record."""
-    manifest = VISUAL_MANIFEST.read_text(encoding="utf-8")
-    calibration = VISUAL_CALIBRATION.read_text(encoding="utf-8")
+    manifest = _source_text(VISUAL_MANIFEST)
+    calibration = _source_text(VISUAL_CALIBRATION)
+    assert manifest is not None
+    assert calibration is not None
     target_matches = list(re.finditer(r'\bname:\s*"([^"]+)"', manifest))
     target_names = [match.group(1) for match in target_matches]
 

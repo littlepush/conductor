@@ -16,11 +16,13 @@ flowchart TB
     end
 ```
 Division of labor within the app (`Sources/Stand` is the interface layer, `Sources/StandKit` is the core logic layer):
-| Components | Responsibilities | | --- | --- |
+| Component | Responsibility |
+| --- | --- |
 | `StandApp` / `AppDelegate` | Program entry, MenuBarExtra ('.menu' style, native system dropdown menu), one-time registration login entry for first startup, single-instance lock access, signal processor installation |
 | `Supervisor` | Podium subprocess hosting: start, stop, auto-restart during crashes, health polling, port identity determination, observe mode only |
 | `ShellEnv` | Log in to shell environment to resolve |
-| `PodiumEnvironment` | Subprocess environment variable assembly (overwriting stand's management variable on top of the login environment) | | `PodiumClient` | HTTP client: health / sessions / stats request and response parsing (including 'tokens_7d') |
+| `PodiumEnvironment` | Assemble subprocess environment variables, adding Stand's managed values to the login environment |
+| `PodiumClient` | HTTP client for health, sessions, and statistics requests and responses, including `tokens_7d` |
 | `StatusPoller` | Scheduled polling of menu statistics rows (sessions 15 seconds, stats 30 seconds) |
 | `SettingsStore` / `SettingsValidation` | stand.json Read and write (0600, atomic replacement) and field validation |
 | `RestartPolicy` | Crash restart interval policy (1 → 2 → 5 → 10 seconds) |
@@ -99,7 +101,8 @@ flowchart LR
 ## Polling Cycle Table
 | Polling | Cycle | Timeout | Purpose |
 | --- | --- | --- | --- |
-| '/api/health' (Supervisor Health Poll) | 5 seconds | Probe request 2 seconds | Running monitoring: After 3 consecutive failures and the child process is still and exceeds the startup grace period by 15 seconds→ Freezes and is considered crashed (SIGTERM, SIGKILL added after 10 seconds) | | `/api/sessions?limit=1000`(StatusPoller) | 15 seconds | Request 5 seconds | Wait for manual notification to retrieve the in-progress task details (active_turn non-empty sessions, check turn details one by one and fill in the wait_kind) |
+| `/api/health` (Supervisor health poll) | 5 seconds | 2-second probe request | Runtime monitoring: after three consecutive failures, if the child process is still running and the 15-second startup grace period has elapsed, treat it as unresponsive and terminate it with SIGTERM, followed by SIGKILL after 10 seconds |
+| `/api/sessions?limit=1000` (StatusPoller) | 15 seconds | 5-second request | Retrieve active turn details for manual-input notifications and read each turn's `wait_kind` |
 | `/api/stats`(StatusPoller) | 30 seconds | Request 5 seconds | Menu statistics line (Turns / Tokens in 7 days) "Wait for manual input" trigger (sessions.waiting changes from 0 to greater than 0 to send system notification) |
 Crash restart interval (`RestartPolicy`): 1 second for the 1st time, 2 seconds for the 2nd time, 5 seconds for the 3rd time, and 10 seconds thereafter; if it runs stably for 60 seconds, the count is reset, and the next crash will restart from 1 second.
 Each time the menu body is opened, it is re-evaluated and rebuilt by the system according to the latest state of the SwiftUI view (the native behavior of the `.menu` style), so no "refresh on open" mechanism is needed — the onAppear/window visibility notifications introduced by UI-2 for window panels to provide fallback refresh have been removed along with the panel.

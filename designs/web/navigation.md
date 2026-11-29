@@ -9,7 +9,9 @@ This document organizes the design draft S0 (navigation map and control list) co
 | S3 Settings Center | Appearance (= Appearance) |
 | S3.1 Server Management | |
 | S3.2 Template List | |
-| S3.3 Arrange Canvas | Template Editor | | S3.4 Providers | Model service provider | | S3.5 Storage | Store |
+| S3.3 Arrange Canvas | Template editor |
+| S3.4 Providers | Model service providers |
+| S3.5 Storage | Storage |
 | S3.6 About | About |
 | S3.8 Extensions | Extended configuration: MCP / AGENTS.md / skills unified management synchronization (S3.8.1 is drawer mode) |
 | S3.9 Debug | Debugging: Temporary switch to static directory in the web interface (work item #271; desktop settings only, no entry on mobile) |
@@ -188,7 +190,7 @@ Page = `#/settings/debug` (work item #271): Temporarily switch the Web interface
 | Page Description | Status: 'Temporary setting Restarting podium restores the startup directory.` |
 The four states (SAVED / CANDIDATES / SUBMITTING / SAVE FAILED) are shown in the final diagram in S3.9.1.
 ## S4 conductor website
-The S4 series is for the Conductor service's own website (not the musical console). The homepage and login page use Paper with an 82-high top bar; other S4 pages continue to use Terminal with the original 50-high top bar. No pages provide skin switching. The dashboard registration can be found in [README.md](README.md) 'Conductor Website (S4 Series)'.
+The S4 series is for the website provided by the separate `conductor-site` repository, not the Musical console. That repository owns the public route protocol at `docs/api.md` and the approved images under `designs/web/screens/`; this document records the control destinations. The homepage and login page use Paper with an 82-high top bar; other S4 pages continue to use Terminal with the original 50-high top bar. No pages provide skin switching. The artboard IDs and repository paths can be found in [README.md](README.md) 'Conductor Website (S4 Series)'.
 ### S4 Home Page (/)
 | Control | Destination · Result |
 | --- | --- |

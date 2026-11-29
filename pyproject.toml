@@ -1,7 +1,7 @@
 [project]
 name = "conductor"
 # Read the version from src/conductor/__init__.py; see VERSION.md.
-# tools/sync-versions.sh updates all five versions together; see VERSION.md.
+# tools/sync-versions.sh updates all product versions together; see VERSION.md.
 dynamic = ["version"]
 description = "Coordinate multiple agents in workflows to complete user tasks"
 readme = "README.md"
@@ -24,7 +24,6 @@ dev = [
     "baton",
     "podium",
     "musical",
-    "conductor-service",
     "pytest-asyncio>=1.4.0",
     "aiohttp>=3.14.5",
     "pillow>=13.0.0",
@@ -32,13 +31,12 @@ dev = [
 
 # ---- Workspace members and dependency sources ----
 [tool.uv.workspace]
-members = ["baton", "podium", "musical", "conductor"]
+members = ["baton", "podium", "musical"]
 
 [tool.uv.sources]
 baton = { workspace = true }
 podium = { workspace = true }
 musical = { workspace = true }
-conductor-service = { workspace = true }
 
 # ---- Build backend ----
 [build-system]
@@ -55,7 +53,7 @@ path = "src/conductor/__init__.py"
 # ---- Ruff formatting and linting ----
 [tool.ruff]
 line-length = 100
-src = ["src", "tests", "baton/src", "baton/tests", "podium/src", "podium/tests", "musical/src", "musical/tests", "conductor/src", "conductor/tests"]
+src = ["src", "tests", "baton/src", "baton/tests", "podium/src", "podium/tests", "musical/src", "musical/tests"]
 
 [tool.ruff.lint]
 select = [
@@ -73,5 +71,5 @@ ignore = [
 
 # ---- Pytest ----
 [tool.pytest.ini_options]
-testpaths = ["tests", "baton/tests", "podium/tests", "musical/tests", "conductor/tests"]
+testpaths = ["tests", "baton/tests", "podium/tests", "musical/tests"]
 addopts = "-ra"

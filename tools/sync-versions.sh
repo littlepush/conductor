@@ -6,10 +6,10 @@
 #   tools/sync-versions.sh 0.3.0 --dry-run
 #
 # The script updates these files:
-#   1-6. Package and generated-template __version__ assignments.
-#   7.   The top-level version in musical/frontend/package.json.
-#   8.   The two root package versions in musical/frontend/package-lock.json.
-#   9.   uv.lock, through `uv lock`, to check workspace consistency.
+#   1-5. Package and generated-template __version__ assignments.
+#   6.   The top-level version in musical/frontend/package.json.
+#   7.   The two root package versions in musical/frontend/package-lock.json.
+#   8.   uv.lock, through `uv lock`, to check workspace consistency.
 #
 # The script changes files only. It does not create a commit or tag. Release
 # automation is maintained outside the public product repository.
@@ -48,7 +48,6 @@ INIT_FILES=(
     "baton/src/baton/__init__.py"
     "podium/src/podium/__init__.py"
     "musical/src/conductor/musical/__init__.py"
-    "conductor/src/conductor_service/__init__.py"
     "musical/frontend/src/python-template/__init__.py"
 )
 

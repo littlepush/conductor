@@ -10,7 +10,8 @@
 // U7 also checks a full-height 720 px file drawer and a full-width 294 px
 // terminal dock. The approved image measures 294.5 px even though an older
 // design-spec entry says 280; the PNG scan and rationale are recorded in
-// visual/calibration/u7/README. This local fixture check is not part of CI.
+// visual/calibration/README.md#layout-assertion-measurements. This local
+// fixture check is not part of CI.
 
 import { createServer } from "vite";
 import { chromium } from "playwright";

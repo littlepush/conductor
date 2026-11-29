@@ -26,7 +26,8 @@ Export Instructions: The images in this directory are exported using Penpot's ar
 | `S1.2-open-session-workdir.png` | Workdir completion float when input (local recent records pinned to the top server directory candidate) |
 | `S1.3-open-session-history-empty.png` | Open the history tab in an empty state (the server has no sessions yet) |
 | `S2-console-waiting-human.png` | Task execution console main interface baseline draft: Wait for manual input status |
-| `S2.1-console-running.png` | Task execution console: Stream output status during execution (direct dialogue rounds, event tiling, no job segment header) | | `S2.2-console-completed.png` | Task execution console: execution completion status |
+| `S2.1-console-running.png` | Task execution console: streaming output while a direct conversation turn is running; events are shown without a job section header |
+| `S2.2-console-completed.png` | Task execution console: completed state |
 | `S2.3-console-failed.png` | Task execution console: execution failed status |
 | `S2.4-console-draft.png` | Task execution console: Blank session (before first send) |
 | `S2.4.1-console-model-groups.png` | Input area MODELS dropdown group display (models with the same name grouped by account/plan) |
@@ -67,15 +68,9 @@ Export Instructions: The images in this directory are exported using Penpot's ar
 | `S3.8.1-settings-mcp-editor.png` | Settings: MCP Edit Drawer (http Pattern Scene Stdio Pattern Dissection Strip; Value Tab Group = base Overwrite by provider; When Penpot returns and reloads, the tab originally labeled "Common Value" now uses English base) |
 | `S3.9-settings-debug.png` | Settings: Debug (work item #271) — Temporary switching of static directories in the web interface: current directory, directory input, SAVE/RESET, read-only startup directory, and temporary settings documentation |
 | `S3.9.1-debug-states.png` | Settings: Debug page with four states (SAVED success light prompt / CANDIDATES directory candidate / SUBMITTING in progress / SAVE FAILED error retention input) |
-| `S4-site-home.png` | Conductor product homepage: Paper color schemes, template editing and task execution final screenshots, capability descriptions, and six platform download catalogs | | `S4.1-site-login.png` | conductor website login page: Google, GitHub, custom OIDC login buttons, and email password form |
-| `S4.1-site-login-password.png` | conductor website login page: all third-party logins are closed, only mailbox password form |
-| `S4.1-site-login-one-provider.png` | conductor website login page: enable only one third-party login provider |
-| `S4.1-site-login-error.png` | conductor website login page: third-party login option failed to load, retaining email password form and Retry |
-| `S4.2-site-register.png` | conductor website registration page: registration card (Email, Password, 12–128 character prompt, Create account, login link) |
-| `S4.3-site-services.png` | Conductor website service list (logged in): top bar email Sign out, SERVICES title with count, NAME / STATUS / LAST SEEN columns, two service rows (online studio can be opened, offline build-box disabled), delete option at row end, and footer description |
-| `S4.3.1-site-services-empty.png` | Conductor website service list empty state: logo, No services yet, and two guide notes |
-| `S4.3.2-site-delete-confirm.png` | Conductor website delete service confirmation popup: overlay, confirmation card (DELETE SERVICE title, consequence explanation, Cancel and red Delete service) |
-| `S4.4-site-device-authorization.png` | Conductor website device authorization confirmation page (`/activate?code=...`): Authorize device card (Device device name, Access authorization scope description, Authorize device main button and Cancel) |
+
+The current S4 approved exports are maintained in the separate `conductor-site` repository under `designs/web/screens/`; they are not tracked in this repository.
+
 ## Final Component Drawings List (components/)
 | File | Size (Design Draft Pixels) | Purpose |
 | --- | --- | --- |
@@ -94,7 +89,8 @@ Export Instructions: The images in this directory are exported using Penpot's ar
 | `C-Subagent_Group_Row.png` | 760 × 294 | Sub-agent group row in the message area (one image contains four states: collapsed in progress / collapsed completed / expanded / internally invisible description row, line heights 32 / 156 / 26) |
 | `C-Human_Request_Row.png` | 760 × 483 | Message area question record line (one image includes four statuses: waiting for reply / answered / rejected / canceled, line height 123 / 104) |
 | `C-Input_Detail_Drawer.png` | 720 × 3920 | Template steps Enter details drawer (one image contains eleven forms) Formatter line at mobile width (390): 'View prompt' enters viewport in narrow screen with line wrapping; Specifications see components.md "C / Input Detail Drawer") |
-| `C-Logo_Conductor.png` | 400 × 400 | Main logo (for display) | | `C-List_Editor.png` | 320 × 85 | List value editor |
+| `C-Logo_Conductor.png` | 400 × 400 | Main display logo |
+| `C-List_Editor.png` | 320 × 85 | List value editor |
 | `C-Logo_Mark_17.png` | 17 × 17 | Top bar icon |
 | `C-Logo_Mark_40.png` | 40 × 40 | Empty state with icon |
 | `C-Composer-Human_Takeover.png` | 800 × 158 | Manual step input area |
@@ -194,20 +190,22 @@ Exports use Penpot-generated SVG rasterized at 1× in Chromium with embedded Int
 Desktop Settings adds DEBUG to the left navigation before ABOUT, using a terminal icon and the route `#/settings/debug`; mobile has no corresponding entry. The S3 Settings page in the Penpot `conductor-web` file contains two boards: `S3.9 / Debug` defines the default state and exports to [S3.9-settings-debug.png](screens/S3.9-settings-debug.png), while `S3.9.1 / Debug states` defines the four interaction states and exports to [S3.9.1-debug-states.png](screens/S3.9.1-debug-states.png).
 The navigation update required new exports for 11 Settings boards: S3, S3.1, S3.1.1, S3.1.2, S3.2, S3.4, S3.5, S3.6, S3.7, S3.8, and S3.8.1. The S3.6 About board also removes the Web UI directory form and restores the version details with the large centered logo. See [navigation.md](navigation.md) under "S3.9 Debug," [design-spec.md](design-spec.md) under "S3.9 Debug Page," and [components.md](components.md) under "S3.9 Debug Page Reused Components." S3.9 and S3.9.1 remain in the visual comparison matrix with the default 1% limit. Before the current reference images were exported, the two targets measured 1.107% and 3.366% because the submit color, error text, and breadcrumb icon differed from the implementation. The [current calibration table](../../musical/frontend/visual/calibration/README.md#current-target-allowances) records those previous measurements and confirms that the current references require no exception.
 ## Conductor Website (S4 Series, work item 288)
-The S4 series is the finalized version of the conductor website itself: the home page, login, registration, and the service list after logging in. It and the S1–S3 musical consoles are two separate product interfaces: the pages of S4 are directly provided by the conductor server, and the access rules are described in the repository protocol document (`/`, `/login`, `/register` do not require login, `/services` requires a website session cookie, and musical uses the `/p/{service_id}/web/` proxy prefix).
-The artboard source file is maintained externally in the **Conductor — iPhone** design file (the same file as the iOS native side), on page **06 · Conductor site**; the musical console's artboard still follows the conductor-web file and remains unchanged. This round of Penpot MCP connections is attached to this file, so the artboards for S4, stand, and iOS are all in this file, with the following artboard IDs:
-| Canvas | Penpot ID | Export Image |
+The S4 series is the finalized version of the conductor website itself: the home page, login, registration, and the service list after logging in. It and the S1–S3 musical consoles are two separate product interfaces. The S4 pages and their access rules are owned by the separate `conductor-site` repository, whose `docs/api.md` is the authoritative protocol (`/`, `/login`, and `/register` do not require login, `/services` requires a website session cookie, and Musical uses the `/p/{service_id}/web/` proxy prefix).
+
+The artboard source file is maintained externally in the **Conductor — iPhone** design file (the same file as the iOS native side), on page **06 · Conductor site**; the Musical console's artboard still follows the conductor-web file and remains unchanged. Approved S4 exports are maintained in `conductor-site/designs/web/screens/`, with the following artboard IDs and repository paths:
+
+| Canvas | Penpot ID | Export path in `conductor-site` |
 | --- | --- | --- |
-| S4 / Site home | `370e516b-7936-80c2-8008-fc7b3bb8f357` | [S4-site-home.png](screens/S4-site-home.png) |
-| S4.1 / Login | `370e516b-7936-80c2-8008-fc7b5295a56b` | [S4.1-site-login.png](screens/S4.1-site-login.png) |
-| S4.1.1 / Login · Password only | `6e8fd131-8b31-809b-8009-00062630516c` | [S4.1-site-login-password.png](screens/S4.1-site-login-password.png) |
-| S4.1.2 / Login · One provider | `6e8fd131-8b31-809b-8009-000626341396` | [S4.1-site-login-one-provider.png](screens/S4.1-site-login-one-provider.png) |
-| S4.1.3 / Login · Provider error | `6e8fd131-8b31-809b-8009-000626376f9c` | [S4.1-site-login-error.png](screens/S4.1-site-login-error.png) |
-| S4.2 / Register | `370e516b-7936-80c2-8008-fc7b531e521c` | [S4.2-site-register.png](screens/S4.2-site-register.png) |
-| S4.3 / Services | `370e516b-7936-80c2-8008-fc7b6c0ace4e` | [S4.3-site-services.png](screens/S4.3-site-services.png) |
-| S4.3.1 / Services empty | `370e516b-7936-80c2-8008-fc7b6cae23dd` | [S4.3.1-site-services-empty.png](screens/S4.3.1-site-services-empty.png) |
-| S4.3.2 / Delete service confirm | `370e516b-7936-80c2-8008-fc7b8e2ae20b` | [S4.3.2-site-delete-confirm.png](screens/S4.3.2-site-delete-confirm.png) |
-| S4.4 / Device authorization | `d0445282-5e97-80a7-8008-fd2e6a5a696a` | [S4.4-site-device-authorization.png](screens/S4.4-site-device-authorization.png) |
+| S4 / Site home | `370e516b-7936-80c2-8008-fc7b3bb8f357` | `designs/web/screens/S4-site-home.png` |
+| S4.1 / Login | `370e516b-7936-80c2-8008-fc7b5295a56b` | `designs/web/screens/S4.1-site-login.png` |
+| S4.1.1 / Login · Password only | `6e8fd131-8b31-809b-8009-00062630516c` | `designs/web/screens/S4.1-site-login-password.png` |
+| S4.1.2 / Login · One provider | `6e8fd131-8b31-809b-8009-000626341396` | `designs/web/screens/S4.1-site-login-one-provider.png` |
+| S4.1.3 / Login · Provider error | `6e8fd131-8b31-809b-8009-000626376f9c` | `designs/web/screens/S4.1-site-login-error.png` |
+| S4.2 / Register | `370e516b-7936-80c2-8008-fc7b531e521c` | `designs/web/screens/S4.2-site-register.png` |
+| S4.3 / Services | `370e516b-7936-80c2-8008-fc7b6c0ace4e` | `designs/web/screens/S4.3-site-services.png` |
+| S4.3.1 / Services empty | `370e516b-7936-80c2-8008-fc7b6cae23dd` | `designs/web/screens/S4.3.1-site-services-empty.png` |
+| S4.3.2 / Delete service confirm | `370e516b-7936-80c2-8008-fc7b8e2ae20b` | `designs/web/screens/S4.3.2-site-delete-confirm.png` |
+| S4.4 / Device authorization | `d0445282-5e97-80a7-8008-fd2e6a5a696a` | `designs/web/screens/S4.4-site-device-authorization.png` |
 
 The export method is consistent with existing agreements: Penpot artboards are exported at 1x resolution. The homepage is 1440 × 2200, while the main login image and three state images are 1440 × 900. Fonts used are Inter and JetBrains Mono. The S4 homepage and login artboards were updated with finalized designs on 2026-11-25; page specifications can be found in [design-spec.md](design-spec.md) under "S4 Conductor Website," the destination of controls is listed in [navigation.md](navigation.md) under "S4 Conductor Website," and reusable components are detailed in [components.md](components.md) under "Conductor Website Components."
 Page-level key points (see the above specification items for details):

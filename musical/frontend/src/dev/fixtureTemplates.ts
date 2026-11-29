@@ -26,16 +26,16 @@ export const FIXTURE_DEV_PIPELINE_BODY = {
       config:
         "Review the plan from the input, including the implementation scope and verification steps. Return a clear verdict and actionable comments.",
       outputs: [
-        { name: "verdict", format: { type: "enum", values: ["approve", "request changes", "needs human confirmation"] } },
+        { name: "verdict", format: { type: "enum", values: ["ok", "fix", "ask"] } },
         {
           name: "review_verdict",
-          format: { type: "enum", values: ["approve", "request changes", "needs human confirmation"] },
+          format: { type: "enum", values: ["ok", "fix", "ask"] },
         },
       ],
       routing: [
-        { when: [{ output: "verdict", op: "match", value: "request changes" }], to: "archer" },
-        { when: [{ output: "verdict", op: "match", value: "approve" }], to: "cody" },
-        { when: [{ output: "verdict", op: "match", value: "needs human confirmation" }], to: "manual_review" },
+        { when: [{ output: "verdict", op: "match", value: "fix" }], to: "archer" },
+        { when: [{ output: "verdict", op: "match", value: "ok" }], to: "cody" },
+        { when: [{ output: "verdict", op: "match", value: "ask" }], to: "manual_review" },
       ],
     },
     cody: {
@@ -53,13 +53,13 @@ export const FIXTURE_DEV_PIPELINE_BODY = {
       outputs: [
         {
           name: "code_verdict",
-          format: { type: "enum", values: ["approve", "request changes", "needs human confirmation"] },
+          format: { type: "enum", values: ["ok", "fix", "ask"] },
         },
       ],
       routing: [
-        { when: [{ output: "code_verdict", op: "match", value: "request changes" }], to: "cody" },
-        { when: [{ output: "code_verdict", op: "match", value: "approve" }], to: "saber" },
-        { when: [{ output: "code_verdict", op: "match", value: "needs human confirmation" }], to: "manual_review" },
+        { when: [{ output: "code_verdict", op: "match", value: "fix" }], to: "cody" },
+        { when: [{ output: "code_verdict", op: "match", value: "ok" }], to: "saber" },
+        { when: [{ output: "code_verdict", op: "match", value: "ask" }], to: "manual_review" },
       ],
     },
     saber: {

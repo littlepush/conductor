@@ -49,7 +49,6 @@ INIT_FILES=(
     "baton/src/baton/__init__.py"
     "podium/src/podium/__init__.py"
     "musical/src/conductor/musical/__init__.py"
-    "conductor/src/conductor_service/__init__.py"
     "musical/frontend/src/python-template/__init__.py"
 )
 

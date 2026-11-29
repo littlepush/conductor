@@ -1,5 +1,6 @@
 # Layout Template Specifications (templates.md)
-| Project | Content | | --- | --- |
+| Project | Content |
+| --- | --- |
 | Status | Protocol v4 (GitLab #151 finalized: Step two-layer model, routing table, built-in entries origin / deliverables / via deleted); Template DSL, static checksum, orchestration runtime, and authoritative sources for human steps; Orchestration switch bridge is found in §7.4; two-paragraph supplementary input for human steps is found in §7.5; continuation after agent manual request closure and exception closure is seen in §8; aggregation see §2.2 / §3 / §9; Update on 2026-11-20: Agent step added 'first_token_timeout_seconds' (step-level override for first token timeout, Issue #278 double timing without response; By default, the candidate is set to 180 / 600 seconds, with a unified 600-second event interval timeout. Both ends with error and performs the existing switch checkpoint).
 | Related | Design finalization GitLab Issue #151; API endpoint see api.md §11 |
 | Date | 2026-11-12 Protocol v4 (v2/v3 migration caliber see §4.6); 2026-11-18 Update: Human steps use per-option 'input_prompts', remove fixed value limits, write check returns with positional structured issues, template body and canvas save by atomic comparison with original content; Full rules for subtemplate references, formatting, and manual input are in the corresponding sections; 2026-11-20 Update (GitLab #276): Added built-in auto_reply steps—fields, two required routes, counts isolated by execution instance and continuation chain, execution record fields in §4.4.4, execution summary in api.md §4.2c-1 |
@@ -456,7 +457,8 @@ Transfer to human / final steps, turn continues to complete (completion state fi
 | origin entry (agent step append / once) | Convert to the same name string to extract the entry, keeping update_mode / consume (value changed from full text to extract, log prompt manual confirmation) |
 | Human step origin entry | All are treated as pure renames (the submitted text is always equal to step_response) |
 | Entry-level 'via' field | Discard (channel automatically selected by the engine) |
-| 'deliverables' field | Discard (artifacts pool directly consumable) | | '<step_id>.response' quote | rewrite it as '<step_id>.step_response' |
+| `deliverables` field | Discard; the artifact pool is directly consumable |
+| `<step_id>.response` reference | Rewrite as `<step_id>.step_response` |
 ## 5. turn's final_response
 - **Default** (not configured): the reply of the turn = the output of the last executed step (formatted execution does not count);
 - **`{"artifact": "<key>"}`**: the reply takes the content of that key. Typical scenario: the last step of the process is a verification step (its output is of no value to the user), so store the key outputs from previous critical steps and reference them;

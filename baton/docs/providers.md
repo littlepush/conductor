@@ -1,14 +1,14 @@
-# provider catalog reference
+# Provider Catalog Reference
 > Status: Continuously updated as stages progress. This article records built-in catalog entries, compatibility patch guides, and real device test records.
 ## Built-in catalog
-| Entry | Maud | Commander | Argus | compat_patch | Fideliti |
+| Entry | Mode | Command | Arguments | `compat_patch` | Fidelity |
 | --- | --- | --- | --- | --- | --- |
-| Opu Encord | Aixipi | 'Op Encode' | '[“ACP”]' | Otto | Fur |
-| Terex | Terex | 'Trax' | '["Aixipi", "Selph"]' | Terex | Fur |
-| Zkode | Zkode | 'Zkode' | '["App-Server", "--STDIO"]' (Display value, real argv parsed by the startup link) | Norn | Patial (missing image_prompt) |
-| Kimi | Aixipi | 'Kimi' | '[“ACP”]' | Otto | Fur |
-| Kosor | Kosor | 'Cursor - Argent' | '["-p", "--Trust", "--f", "--Otept-Formatt", "Strim-Jason", "--Strim-Patial-Otept"]'(Runchannel Plint parameter; '--Ruizume' / '--Mod' / '--Mod' appended by the session layer, Fromt issued via Stedin) | Norn | Fur |
-| Kodex | Kodex | 'Codex' | '[“App-server”]' | Norn | Fur |
+| opencode | acp | `opencode` | `["acp"]` | auto | full |
+| traex | traex | `traex` | `["acp", "serve"]` | traex | full |
+| zcode | zcode | `zcode` | `["app-server", "--stdio"]` (display value; the startup chain resolves the actual arguments) | none | partial (missing `image_prompt`) |
+| kimi | acp | `kimi` | `["acp"]` | auto | full |
+| cursor | cursor | `cursor-agent` | `["-p", "--trust", "-f", "--output-format", "stream-json", "--stream-partial-output"]` (print-mode arguments for the run channel; the session layer appends `--resume`, `--mode`, and `--model`, and sends the prompt through standard input) | none | full |
+| codex | codex | `codex` | `["app-server"]` | none | full |
 Extended fields of codex entries (selection and practical testing are detailed in the following section "codex provider"): `metadata_collectors=("codex-rpc",)` (single channel, i.e., main channel: model/list skills/list, same-source collection), `auth_probe=codex` (existence of `auth.json` under `$CODEX_HOME`).
 Two extended fields of the kimi entry (for acp entries only, definitions see the `catalog.py` module description):
 `default_mode=yolo` (the permission mode switched after each session creation when there is no `--agent`),
@@ -649,7 +649,8 @@ OpenCode v2.1.2 and Zcode 3.15.3 were tested again on 2026-10-22. OpenCode compl
 | --- | --- | --- | --- | --- | --- |
 | opencode v2.0.18 | `session/request_permission` | Authorization | This tool failed, no subsequent output | 'cancelled' (no final response) | Triggered on real machine |
 | opencode v2.0.18 – v2.0.21 | None (those versions of question-type tools do not generate reverse requests under ACP) | Question | The tool fails directly, reporting "The user dismissed this question" | `cancelled` | Real device trigger (tested in v2.0.18 and v2.0.21 confirmed not to exist) |
-| opencode v2.0.22 | 'elicitation/create' (form mode, requires client to declare 'elicitation.form') | Question | Pending validation (that version only confirmed the query request itself, did not test the response to the dedicated error code '-32001') | Pending remediation | Real machine trigger (the query request itself has been tested: response after error code pending re-verification) | | opencode v2.1.2 | 'elicitation/create' (form mode, requires client to declare 'elicitation.form') | Question | This issue is treated as 'user abandoned this question': tool turns 'failed', reporting 'The user dismissed this question' | 'cancelled' (no final response) | Real device triggered (2026-10-22 retest: baton normally produces 'turn_finished', no hanging) |
+| opencode v2.0.22 | `elicitation/create` (form mode, requires the client to declare `elicitation.form`) | Question | Pending validation; this version confirmed the request but not the response to error `-32001` | Pending remediation | Tested on a real installation; the response after the error still requires verification |
+| opencode v2.1.2 | `elicitation/create` (form mode, requires the client to declare `elicitation.form`) | Question | Treats the result as the user abandoning the question; the tool fails with `The user dismissed this question` | `cancelled` (no final response) | Tested on a real installation on 2026-10-22; Baton produced `turn_finished` without hanging |
 | kimi 2.1.1 | `session/request_permission` | Authorization | The tool failed, and the model wrote a sentence: "Permission denied" | `end_turn` | Real machine triggers |
 | kimi 2.1.1 | `session/request_permission` (same method, `toolCall.title` is "AskUserQuestion"); when the client declares `elicitation.form` (standard form `{"form": {}}`), the question is redirected to `elicitation/create` | Ask | The question is judged as dismissed (agent logs warn: `requestPermission (question) failed; dismissing`), tool status remains completed; the model writes a sentence "I have asked the question but you have not answered it yet" | `end_turn` | Triggered on real device (kimi 2.1.1, retested on 2026-10-22: all three capability declaration forms were practically tested) |
 | zcode 3.15.x | `interaction/requestUserInput` | Ask | The tool is marked as failed, **the model writes the original question text into the final reply** | `turn.completed` (successful) | Triggered on real device |

@@ -41,12 +41,11 @@ SPEC.loader.exec_module(run_python_tests)
         ),
         (("baton/src/baton/runtime.py",), ("baton/tests", "podium/tests"), False),
         (("podium/src/podium/server.py",), ("podium/tests",), False),
-        (("conductor/src/conductor_service/server.py",), ("conductor/tests",), False),
         (("musical/src/conductor/musical/__init__.py",), ("musical/tests",), False),
         (("tests/test_version.py",), ("tests",), False),
         (
             ("podium/src/podium/remote/protocol.py",),
-            ("podium/tests/remote", "conductor/tests"),
+            ("podium/tests/remote",),
             False,
         ),
         (("conftest.py",), (), True),
@@ -68,10 +67,10 @@ def test_select_tests(
 def test_select_tests_combines_independent_package_changes() -> None:
     """Mixed package changes select the union in stable order."""
     selection = run_python_tests.select_tests(
-        ("conductor/src/conductor_service/server.py", "baton/tests/test_cli.py")
+        ("podium/src/podium/remote/protocol.py", "baton/tests/test_cli.py")
     )
 
-    assert selection.paths == ("baton/tests", "podium/tests", "conductor/tests")
+    assert selection.paths == ("baton/tests", "podium/tests")
     assert selection.run_all is False
 
 
@@ -87,7 +86,6 @@ def test_select_tests_does_not_repeat_tests_inside_selected_directory() -> None:
     "path",
     (
         "baton/docs/architecture.md",
-        "conductor/docs/api.md",
         "musical/docs/guide.md",
         "musical/frontend/visual/calibration/README.md",
         "musical/frontend/visual/notes.mdx",

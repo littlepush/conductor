@@ -21,12 +21,12 @@
 
 | HTTP | code | Scene |
 | --- | --- | --- |
-| 400 | `bad_request` | Parameter missing /text and prompt are given to /workdir not present or temporary directory / prompt block whitelist |
+| 400 | `bad_request` | The request is missing a required parameter, provides both `text` and `prompt`, uses a missing or temporary `workdir`, or contains a prompt block that is not allowed. |
 | 400 | `path_outside_workdir` | After file interface request path resolution, it falls outside the session working directory (only allowing relative paths within the working directory, see §13).
 | 401 | `unauthorized` | Authentication failed |
 | 404 | `not_found` | Session / turn does not exist, turn_id affiliation does not match, metadata has no entry |
 | 409 | `session_busy` | **Return only when deleting sessions** (sessions have in-transit turns, cancel first, then delete); Do not return this error when publishing/appending busy—now queue (§4.2h) |
-| 409 | `resume_unavailable` | The original execution snapshot is missing or no resumable step can be found; no new turn is created, and only a new session starts the latest template |
+| 409 | `resume_unavailable` | The continuation chain exceeds its limit or the original execution snapshot is missing; no new turn is created, and only a new session starts the latest template |
 | 409 | `turn_not_cancellable` | Cancel the final state turn |
 | 502 | `metadata_failed` / `metadata_timeout` / `metadata_unavailable` | metadata collection failed (**single provider interface only**; Full interface changed to cache assembly constant 200, boundary see §6, Issue #184) |
 | 503 | `server_shutting_down` | Publish / Immediate Execution / Manual Follow-up Submission within Service Shutdown Window (§4.2 / §4.2h / §5) |
@@ -602,7 +602,8 @@ Complete Fields of the Internal Command Frame (Protocol §3, as recorded):
 - Attach verification: `protocol=1`, session exists, session/provider matches the job **assigned to the token** (for orchestration scenarios, locate the token’s job provider for comparison — T3 parallel branches each hold their own token without confusion), in-progress turn matches, `baton_instance` active mapping (first connection claims / same instance reconnects map back to the original turn / different instance → close 1008).
 - **Service shutdown**: First SIGTERM the in-progress baton process and wait for event confirmation write (the reconciliation task convergence has a 10-second limit), then close any remaining connections (close code 1001; normally, connections are naturally closed when baton process exits, this step is a last resort); turns interrupted by shutdown are retained with a cancelled terminal state.
 ## 9. Task Parameters and Baton Startup Parameter Override Table (§8.2)
-| baton startup parameters | podium source | | --- | --- |
+| Baton startup parameter | Podium source |
+| --- | --- |
 | `--provider` | Publish request 'provider' (default session.default_provider, 400 if none) |
 | `--session` | Path parameter '{sid}' (podium generates and manages) |
 | `--workdir` | Publish request 'workdir' (default session.default_workdir, 400 if none; must be an existing directory and cannot be temporary) |
@@ -1309,22 +1310,23 @@ The following 7-day example includes two providers, dates without tasks, tasks w
 ### 14.3 Complete Field Set
 A successful response always returns all of the fields listed below. The array can be empty, but the fields themselves will not be omitted.
 Top-level fields and basic statistical fields:
-| Path | Type | Description | | --- | --- | --- |
+| Path | Type | Description |
+| --- | --- | --- |
 | `generated_at` | string | Response generation time, UTC ISO 8601 millisecond format |
 | `turns.count` | integer | Number of tasks created within the current range |
 | `turns.prev_count` | integer | Number of tasks created within the previous same length range |
 | `turns.delta_pct` | number \| null | The percentage change relative to the previous range, rounded to one decimal place; If not calculated, it is 'null' |
 | `jobs.count` | integer | Number of job rows created within the current range |
 | `jobs.formatter_count` | integer | Number of job rows in the current range for 'kind=formatter' |
-| `tokens.input` | integer | Non-cached input token | in full v2 usage
-| `tokens.output` | integer | Non-inference output token | in full v2 usage
-| `tokens.cache_read` | integer | Cache read token | in full v2 usage
-| `tokens.cache_write` | integer | Cache writes token | in full v2 usage
-| `tokens.reasoning_output` | integer | Inference output token | in full v2 usage
-| `tokens.total` | integer | The sum of the above five types of tokens is |
-| `tokens.available` | boolean | Is there at least one full v2 usage record | in the current range?
-| `sessions.total` | integer | Total number of sessions at request |
-| `sessions.active` | integer | Number of sessions with pending or running tasks | at the time of request
+| `tokens.input` | integer | Non-cached input tokens in complete v2 usage records |
+| `tokens.output` | integer | Non-reasoning output tokens in complete v2 usage records |
+| `tokens.cache_read` | integer | Cache-read tokens in complete v2 usage records |
+| `tokens.cache_write` | integer | Cache-write tokens in complete v2 usage records |
+| `tokens.reasoning_output` | integer | Reasoning-output tokens in complete v2 usage records |
+| `tokens.total` | integer | Sum of the five token fields above |
+| `tokens.available` | boolean | Whether the current range contains at least one complete v2 usage record |
+| `sessions.total` | integer | Total number of sessions at request time |
+| `sessions.active` | integer | Number of sessions with pending or running tasks at request time |
 | `sessions.waiting` | integer | Number of active sessions waiting for manual input jobs |
 | `range.start` | string | Start date of the current range, UTC `YYYY-MM-DD` |
 | `range.end` | string | End date of the current range, UTC `YYYY-MM-DD` |
@@ -1376,16 +1378,16 @@ Top-level fields and basic statistical fields:
 | `DurationSummary.tool_ms` | integer | The total tool call time of the sample |
 | `DurationSummary.human_ms` | integer | The total time waiting for human input of the sample |
 | `DurationSummary.agent_ms` | integer | The total agent execution time of the sample |
-| `DurationSummary.mean_wall_ms` | number | null | The average elapsed time of the task; `null` if there are no samples |
-| `DurationSummary.p50_wall_ms` | integer | null | Task elapsed time P50; `null` if there are no samples |
-| `DurationSummary.p95_wall_ms` | integer | null | Task elapsed time P95; `null` if there are no samples |
+| `DurationSummary.mean_wall_ms` | number \| null | Average task elapsed time; `null` if there are no samples |
+| `DurationSummary.p50_wall_ms` | integer \| null | Task elapsed-time P50; `null` if there are no samples |
+| `DurationSummary.p95_wall_ms` | integer \| null | Task elapsed-time P95; `null` if there are no samples |
 | `DailyDuration.date` | string | Task start date, UTC `YYYY-MM-DD` |
 | `DailyDuration.ended_turns` | integer | Number of tasks that started and ended on that day |
 | `DailyDuration.unreported_turns` | integer | Number of ended tasks on that day without duration records |
 | `DailyDuration.incomplete_turns` | integer | Number of ended tasks on that day with incomplete duration status |
 | `DailyDuration.interrupted_turns` | integer | Number of ended tasks on that day with interrupted duration status |
 | `DailyDuration.summary` | `DurationSummary` | Statistics of all complete duration samples on that day |
-| `DurationHistogram.metric` | `wall | tool | human | agent` | The type of duration measured in the distribution |
+| `DurationHistogram.metric` | `wall` \| `tool` \| `human` \| `agent` | Type of duration measured by the distribution |
 | `DurationHistogram.count` | integer | Number of complete duration samples, equal to `timing.coverage.samples` |
 | `DurationHistogram.zero_count` | integer | Number of samples with duration equal to 0 |
 | `DurationHistogram.p50_ms` | integer \| null | P50 of the corresponding durations; `null` if there are no samples |
@@ -1596,10 +1598,12 @@ After successfully writing an endpoint (POST / PATCH / PUT / DELETE in §17–§
 | `GET /api/sync` | Recent status `{"running", "current_run_id", "last_run": {id, trigger, status, started_at, finished_at, result}, "history": [...]}`; `?limit=N` to attach history (default 10, maximum 100) |
 `status` values: `running` (in progress) / `success` (all providers OK) / `partial` (partial failure) / `failed` (complete failure or cannot execute: metadata collection failed → distribution layout cannot be determined; baton sync timeout / output has no valid result). `result` = the outer structure of `baton sync --json` (by provider and by target action: written / unchanged / removed / skipped / failed, detail is readable; **contains only names and paths, without any configuration values**).
 Ledgers and delete semantics (complete action table matching §§17–19):
-| Scene | Behavior | | --- | --- |
+| Scene | Behavior |
+| --- | --- |
 | Fresh installation (list empty) triggers synchronization | manifest has no target, baton writes no files (first installation zero side effects) |
 | Delete an MCP server | In the next synchronization, remove it from the target file of the corresponding provider (name from ledger) |
-| Remove the server's distribution scope from a certain provider | Same as above (delete the override value of that household without base, and the entry is enabled) | | `enabled=false` | Exit manifest and be exempt from difference deletion (target file retains last write, pausing semantics) |
+| Remove a server's distribution scope from one provider | On the next synchronization, remove that provider's override when the entry has no base value and remains enabled |
+| `enabled=false` | Omit the entry from the manifest and exempt it from difference deletion, leaving the last written target file unchanged |
 | After the scope shrinks, it pauses again (stacking) | The old entries of this company will not be cleaned up temporarily (pause exemption is prioritized); After reactivation, the next round of supplementary cleanup will be done |
 | Delete skill | Next round synchronously delete the corresponding target directory (only names within ledger; user-created content with the same name is not in ledger and will never be deleted) |
 | Delete a certain AGENTS.md Difference segment (global segment also empty) | ledger with lines → cleanup command deletes the command file (removed, backup before deletion) and deletes lines; No line → No keys or files are touched |
@@ -1609,7 +1613,7 @@ Ledgers and delete semantics (complete action table matching §§17–19):
 | A round of pause for all entries | manifest without this kind Target → ledger remains unchanged (not aligned to empty list), then DELETE pauses entries can still be cleaned up by difference |
 skills Name conflict hint: Each proprietary skills directory (kimi `~/.kimi-code/skills/`, zcode `~/.zcode/skills/`) takes priority over the shared directory `~/.agents/skills/` — if a user manually creates a skill with the same name in the proprietary directory, it will override the version distributed in the shared directory; directories outside the listed ones are not synchronized, and this shadowing is caused by the user side.
 ## 22. Conductor account local interface (remote access, work item 288)
-podium can optionally connect to the conductor general agent service (account, remote Web / iOS access). This section is the **podium native-side** management interface: the stand menu and `podium account` CLI use it to drive login / status / logout; conductor outbound connections and proxy forwarding protocols are described in the "Remote Access Connector" section of `architecture.md`, and the authoritative protocols on the conductor side (account API, database, tunnel, and frame format) are in `conductor/docs/api.md`.
+podium can optionally connect to the conductor general agent service (account, remote Web / iOS access). This section is the **podium native-side** management interface: the stand menu and `podium account` CLI use it to drive login / status / logout. The "Remote Access Connector" section of `architecture.md` defines Podium's outbound connection and forwarding behavior. The separate `conductor-site` repository owns the public service protocol at `docs/api.md`; this section remains authoritative for Podium's loopback-only local management API.
 **Security Model**: These four endpoints only accept **native loopback connections** — loopback source checks are performed **before** universal `/api/*` credential authentication (requests from external networks, even if carrying the correct local Basic / API Token, will receive a 403); when local credentials are configured, credential authentication works as usual. The path `/api/conductor/*` is never forwarded back to the local machine by the conductor proxy (the proxy side excludes it, implementing double exclusion with connector path checks). Error responses follow a unified format `{"error": {"code", "message"}}`.
 **Local paths accessible via the proxy** (Conductor only allows the targets listed in the table under the `/p/{service_id}` prefix; connectors perform a second check on local paths using the same rules; paths containing backslashes, empty segments `//`, or `.` / `..` segments are all rejected):
 | Local Path | Allowed Methods | Description |

@@ -13,9 +13,9 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 
 def test_tmp_path_uses_agents_tmp(tmp_path: Path) -> None:
     """pytest temporary files stay under the current user's agent directory."""
-    expected = Path.home() / ".agents" / "tmp"
-    assert expected in tmp_path.parents
-    assert Path(os.environ["BATON_HOME"]).is_relative_to(expected)
+    expected = (Path.home() / ".agents" / "tmp").resolve()
+    assert expected in tmp_path.resolve().parents
+    assert Path(os.environ["BATON_HOME"]).resolve().is_relative_to(expected)
 
 
 def _child_environment(home: Path) -> dict[str, str]:

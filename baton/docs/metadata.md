@@ -135,11 +135,14 @@ error.code mapping (division of two paths, easy to confuse, hereby clarified):
 ## 7. Comparison between Channel Names and Catalog Declarations
 | Channel Name | Implementation Module | Role | Declared Value |
 | --- | --- | --- | --- |
-| `acp` | `metadata/acp_collector.py` | Main channel | '"acp"' (Authenticate before creating session when declaring auth_method entry; cursor requires metadata_acp_args declare collection argv) |
-| `opencode-server` | `metadata/opencode_server.py` | Supplementary Passage | `"opencode-server"` |
-| `zcode-rpc` | `metadata/zcode_rpc.py` | Main channel | '"zcode-rpc"(create forward account snapshot) | | `zcode-fs` | `metadata/zcode_fs.py` | Supplemental channel | '"zcode-fs"(skills/commands user-configured third-party provider model) | | `kimi-fs` | `metadata/kimi_fs.py` | Supplemental channel | '"kimi-fs"(skills: user-level dual directories enable plugin, disk discovery) | | `cursor-fs` | `metadata/cursor_fs.py` | Supplementary channel | '"cursor-fs"' (skills: CLI built-in skills directory '~/.cursor/skills-cursor/', disk discovery; Shared directory '~/.agents/skills/' not recognized by cursor, do not scan) |
-| `codex-rpc` | `metadata/codex_rpc.py` | Main Passage | `"codex-rpc"`(model/list   skills/list) |
-| `traex-acp` | `metadata/traex_acp.py` | Main channel | '"traex-acp"' (ACP settings commands / loaded skills category) |
+| `acp` | `metadata/acp_collector.py` | Main channel | `"acp"` (authenticate before creating a session when the entry declares `auth_method`; Cursor requires `metadata_acp_args` for the collection arguments) |
+| `opencode-server` | `metadata/opencode_server.py` | Supplementary channel | `"opencode-server"` |
+| `zcode-rpc` | `metadata/zcode_rpc.py` | Main channel | `"zcode-rpc"` (account snapshot sent after session creation) |
+| `zcode-fs` | `metadata/zcode_fs.py` | Supplementary channel | `"zcode-fs"` (skills, commands, and user-configured third-party provider models) |
+| `kimi-fs` | `metadata/kimi_fs.py` | Supplementary channel | `"kimi-fs"` (skills discovered from the user-level and plug-in directories) |
+| `cursor-fs` | `metadata/cursor_fs.py` | Supplementary channel | `"cursor-fs"` (skills discovered, in precedence order, from `~/.cursor/skills/`, `~/.claude/skills/`, `~/.codex/skills/`, `~/.grok/skills/`, `~/.agents/skills/`, and `~/.cursor/skills-cursor/`) |
+| `codex-rpc` | `metadata/codex_rpc.py` | Main channel | `"codex-rpc"` (`model/list` and `skills/list`) |
+| `traex-acp` | `metadata/traex_acp.py` | Main channel | `"traex-acp"` (ACP settings, commands, and the loaded-skills category) |
 | `traex-models` | `metadata/traex_models.py` | Supplementary channel | `"traex-models"` (debug models supplement model variants) |
 Unknown / unimplemented channel name in `build_metadata_collectors` causes StartupCheckError (exit code 2).
 Note: The `config_layout` field does not come from any channel—it is a static output of the layout table (CONFIG_LAYOUTS in `provision.py`) and is uniformly attached to each entry at the app level (including entries with ok=false), independent of the collection channels listed above.

@@ -21,7 +21,6 @@ import pytest
 
 import baton
 import conductor
-import conductor_service
 import podium
 
 _CJK_RANGES = (
@@ -85,9 +84,9 @@ def _cjk_literals(path: Path) -> list[str]:
 
 
 def test_runtime_sources_have_no_unregistered_cjk_literals() -> None:
-    """No string literal under podium / baton / conductor / conductor_service runtime sources may carry CJK text."""
+    """No string literal under podium, baton, or conductor runtime sources may carry CJK text."""
     offenders: list[str] = []
-    for package in (podium, baton, conductor, conductor_service):
+    for package in (podium, baton, conductor):
         for path in (Path(package.__file__).parent).rglob("*.py"):
             if "__pycache__" in path.parts:
                 continue

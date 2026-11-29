@@ -228,7 +228,7 @@ Replace normal input operations with a fixed wait bar during manual waiting, dis
 - Desktop benchmarks: [Running](screens/S2.11-visual-running.png), [Waiting](screens/S2.11.1-visual-waiting.png), [Composer states](screens/S2.11.3-visual-composer-states.png), [Keyboard and reading](screens/S2.11.4-visual-accessibility.png).
 - Subsequent narrow screen references: [Narrow](screens/S2.11.2-visual-narrow.png), [Messages drawer](screens/S2.11.5-visual-narrow-messages.png), [Turn info drawer](screens/S2.11.6-visual-narrow-turn-info.png).
 ## Conductor Website Component (S4, work items 288, 302)
-The S4 page does not add finalized drawings for independent components. Colors, fonts, corner radii, and spacing are all taken from `design-tokens.md`, and no new variables are added. The page-specific components and dimensions for the homepage and login page are defined in [design-spec.md](design-spec.md) in the "S4 conductor website".
+The S4 page does not add finalized drawings for independent components. The separate `conductor-site` repository owns the current site implementation and approved exports under `designs/web/screens/`; this section retains the shared component specification. Colors, fonts, corner radii, and spacing are all taken from `design-tokens.md`, and no new variables are added. The page-specific components and dimensions for the homepage and login page are defined in [design-spec.md](design-spec.md) in the "S4 conductor website".
 - **Site header**: The homepage and login pages use a 40px logo, CONDUCTOR font, and an 82-inch high top-bar marker;
   The center of the homepage contains four location links, with the right side containing Sign in and Get Conductor. Other S4 pages continue to be used
   18px logo mark with 50 high top bars.
@@ -250,4 +250,4 @@ The password form is not disabled. Regular initiation errors and callback errors
 - **Service row**: Name / status dot / last connection / Open Web / delete icon in one row. Online and offline states, empty placeholders, and disabled button states are as per the design spec 'S4 conductor site'.
 - **Empty state (S4.3.1)**: logo mark, title, two lines of guidance, no standalone component artboard.
 - **Delete confirmation**: Reuse the 'C / Confirm Modal' three-part structure, with a danger button and ghost Cancel.
-The drawing board is in Penpot's Conductor — iPhone file (06 · Conductor site page), registered in [README.md](README.md) 'Conductor website (S4 series)'.
+The drawing board is in Penpot's Conductor — iPhone file (06 · Conductor site page). Its artboard IDs and `conductor-site` export paths are registered in [README.md](README.md) 'Conductor website (S4 series)'.

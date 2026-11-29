@@ -26,8 +26,8 @@
 		4A0000000000000000000021 /* c_major_ios.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = c_major_ios.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		4A0000000000000000000022 /* c_major_ios_tests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = c_major_ios_tests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		4A0000000000000000000043 /* Info.plist */ = {isa = PBXFileReference; explicitFileType = text.plist.xml; fileEncoding = 4; path = Info.plist; sourceTree = "<group>"; };
-		4A1000000000000000000011 /* inter-latin-400-normal.woff2 */ = {isa = PBXFileReference; lastKnownFileType = file; name = "inter-latin-400-normal.woff2"; path = "../../conductor/src/conductor_service/site/fonts/inter-latin-400-normal.woff2"; sourceTree = "<group>"; };
-		4A1000000000000000000012 /* inter-latin-600-normal.woff2 */ = {isa = PBXFileReference; lastKnownFileType = file; name = "inter-latin-600-normal.woff2"; path = "../../conductor/src/conductor_service/site/fonts/inter-latin-600-normal.woff2"; sourceTree = "<group>"; };
+		4A1000000000000000000011 /* inter-latin-400-normal.woff2 */ = {isa = PBXFileReference; lastKnownFileType = file; name = "inter-latin-400-normal.woff2"; path = "Resources/Fonts/inter-latin-400-normal.woff2"; sourceTree = "<group>"; };
+		4A1000000000000000000012 /* inter-latin-600-normal.woff2 */ = {isa = PBXFileReference; lastKnownFileType = file; name = "inter-latin-600-normal.woff2"; path = "Resources/Fonts/inter-latin-600-normal.woff2"; sourceTree = "<group>"; };
 		4A1000000000000000000013 /* inter-latin-500-normal.woff2 */ = {isa = PBXFileReference; lastKnownFileType = file; name = "inter-latin-500-normal.woff2"; path = "Support/inter-latin-500-normal.woff2"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 

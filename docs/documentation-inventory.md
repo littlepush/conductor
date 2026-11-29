@@ -19,8 +19,8 @@ Current repository documentation must be written in formal English. Historical c
 | `baton/docs/provisioning.md` | Retained at `baton/docs/provisioning.md` and rewritten in formal English. |
 | `baton/docs/report-protocol-v1.md` | Retained at `baton/docs/report-protocol-v1.md` and rewritten in formal English. |
 | `c_major/c_major_ios/README.md` | Retained at `c_major/c_major_ios/README.md` and rewritten in formal English. |
-| `conductor/README.md` | Retained at `conductor/README.md` and rewritten in formal English. |
-| `conductor/docs/api.md` | Retained at `conductor/docs/api.md` and rewritten in formal English. |
+| `conductor/README.md` | Removed from the current tree; its maintained replacement is `README.md` in the standalone `conductor-site` repository. |
+| `conductor/docs/api.md` | Removed from the current tree; its maintained replacement is `docs/api.md` in the standalone `conductor-site` repository. |
 | `designs/mobile/README.md` | Retained at `designs/mobile/README.md` and rewritten in formal English. |
 | `designs/mobile/screens/campus/README.md` | Retained at `designs/mobile/screens/campus/README.md` and rewritten in formal English. |
 | `designs/stand/README.md` | Retained at `designs/stand/README.md` and rewritten in formal English. |
@@ -81,3 +81,5 @@ Current repository documentation must be written in formal English. Historical c
 | `docs/documentation-inventory.md` | Records the disposition of all baseline documents and the rule for later additions. |
 
 Every later repository-owned Markdown document must be added to this section. The repository language test verifies this list, checks that retained and removed baseline documents match the current tree, and rejects unexplained non-English project text before a documentation change is accepted.
+
+Automated character and word checks are screening tools. They cannot determine the language of every short sentence, table cell, or Latin-script phrase. After manually reviewing all tracked Markdown, update the SHA-256 digest in `tests/documentation_language_review.json`. The test computes that digest from each path and its complete content, so any later documentation change requires another manual English review and a new digest.
