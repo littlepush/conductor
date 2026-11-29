@@ -9,6 +9,45 @@ import XCTest
 /// toast; the artifacts per turn load once per turn status.
 @MainActor
 final class QueueDeckModelTests: XCTestCase {
+    func testOpenQueuePanelRestsAtBottomOfTimelineArea() throws {
+        let item = QueueItem(
+            queueID: "q_1", sessionID: "cs_1",
+            createdAt: "2026-11-01T10:00:00.000Z", provider: nil, agent: nil,
+            thoughtLevel: nil, model: nil, workdir: "/tmp",
+            prompt: [.text("Queued instruction")], conductorTemplate: nil,
+            autoChooseEnabled: nil, preferred: false
+        )
+        let panel = QueueDeckPanel(
+            items: [item], busyQueueIDs: [], stage: .open,
+            onStageChange: { _ in }, onCollapse: {}, onRun: { _ in },
+            onEdit: { _ in }, onRemove: { _ in }
+        )
+        .environment(\.skinPalette, SkinPalette(.silver))
+        let renderer = ImageRenderer(content: panel.frame(width: 320, height: 400))
+        renderer.scale = 1
+        let image = try XCTUnwrap(renderer.uiImage)
+        let cgImage = try XCTUnwrap(image.cgImage)
+        var bytes = [UInt8](repeating: 0, count: cgImage.width * cgImage.height * 4)
+        let context = try XCTUnwrap(CGContext(
+            data: &bytes, width: cgImage.width, height: cgImage.height,
+            bitsPerComponent: 8, bytesPerRow: cgImage.width * 4,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue
+                | CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        context.draw(cgImage, in: CGRect(
+            x: 0, y: 0, width: cgImage.width, height: cgImage.height
+        ))
+        let topAlpha = bytes[((20 * cgImage.width) + 160) * 4 + 3]
+        let bottomAlpha = bytes[((380 * cgImage.width) + 160) * 4 + 3]
+        let attachment = XCTAttachment(image: image)
+        attachment.name = "Queue panel above composer"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        XCTAssertEqual(topAlpha, 0)
+        XCTAssertGreaterThan(bottomAlpha, 200)
+    }
+
     func testLongQueuePromptKeepsCardHeightBounded() {
         func cardHeight(for prompt: String) -> CGFloat {
             let item = QueueItem(

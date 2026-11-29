@@ -75,6 +75,8 @@ shows New messages; returning to the bottom or tapping that button resumes it.
 Opening a tool's details does not change the follow state.
 Long queued prompts show up to three lines inside each card, and attachment
 names show one line. The queue panel keeps its existing size and margins.
+The expanded Queue panel sits directly above the composer and follows it when
+the keyboard changes the available height.
 Complete terminal turns are cached individually in the system caches directory,
 with a device-wide limit of 500 turns. Cache reads refresh the least recently
 used order. The session cache keeps only the newest three turns for an offline

@@ -290,6 +290,7 @@ struct QueueDeckPanel: View {
                         )
                 )
                 .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .frame(height: geometry.size.height, alignment: .bottom)
         }
     }
 
