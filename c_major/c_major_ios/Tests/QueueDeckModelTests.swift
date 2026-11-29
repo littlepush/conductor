@@ -1,3 +1,5 @@
+import SwiftUI
+import UIKit
 import XCTest
 @testable import c_major_ios
 
@@ -7,6 +9,30 @@ import XCTest
 /// toast; the artifacts per turn load once per turn status.
 @MainActor
 final class QueueDeckModelTests: XCTestCase {
+    func testLongQueuePromptKeepsCardHeightBounded() {
+        func cardHeight(for prompt: String) -> CGFloat {
+            let item = QueueItem(
+                queueID: "q_1", sessionID: "cs_1",
+                createdAt: "2026-11-01T10:00:00.000Z", provider: nil, agent: nil,
+                thoughtLevel: nil, model: nil, workdir: "/tmp",
+                prompt: [.text(prompt)], conductorTemplate: nil,
+                autoChooseEnabled: nil, preferred: false
+            )
+            let card = QueueCardView(
+                item: item, position: 1, busy: false,
+                onRun: {}, onEdit: {}, onRemove: {}
+            )
+            .environment(\.skinPalette, SkinPalette(.silver))
+            let host = UIHostingController(rootView: card)
+            return host.sizeThatFits(in: CGSize(width: 320, height: 2_000)).height
+        }
+
+        let shortHeight = cardHeight(for: "Short instruction")
+        let longHeight = cardHeight(for: String(repeating: "Long queued instruction. ", count: 80))
+        XCTAssertGreaterThan(longHeight, shortHeight)
+        XCTAssertLessThan(longHeight - shortHeight, 100)
+    }
+
     func testQueuePreviewMarksTruncatedTextAndPreservesShortText() {
         XCTAssertEqual(QueuePromptPreview.text("  short prompt  ", limit: 80), "short prompt")
         XCTAssertEqual(QueuePromptPreview.text("   ", limit: 80), "(attachments only)")

@@ -429,12 +429,14 @@ struct QueueCardView: View {
             }
             Text(item.promptText.isEmpty ? "(attachments only)" : item.promptText)
                 .font(.subheadline.weight(.medium))
-                .fixedSize(horizontal: false, vertical: true)
+                .lineLimit(3)
+                .truncationMode(.tail)
             if !attachments.isEmpty {
                 Text(attachments.joined(separator: " · "))
                     .font(.caption)
                     .foregroundStyle(palette.color(.textSecondary))
-                    .fixedSize(horizontal: false, vertical: true)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
             } else if !item.preferred {
                 Text("runs after the current turn")
                     .font(.caption)
