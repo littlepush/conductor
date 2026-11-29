@@ -75,8 +75,8 @@ It keeps measured row heights as estimates and invalidates only rows whose
 content changes or when the available width changes. Older pages insert table
 sections without rebuilding the rows already displayed.
 Tool disclosure state belongs to the timeline rather than reusable cells, and
-dragging the table moves the keyboard with the gesture and dismisses it when
-the drag completes. A reconnect updates the existing
+dragging the table moves the keyboard with the gesture and completes dismissal
+after a deliberate downward pull. A reconnect updates the existing
 timeline in place while it fetches missed changes; only the first load replaces
 the table with a loading view. Collapsed tool rows use the shared 28-point data
 row height without additional vertical padding or a hosting cell minimum height.

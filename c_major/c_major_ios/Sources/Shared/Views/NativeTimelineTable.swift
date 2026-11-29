@@ -288,6 +288,9 @@ struct NativeTimelineTable: UIViewRepresentable {
         table.keyboardDismissMode = .interactive
         table.dataSource = context.coordinator
         table.delegate = context.coordinator
+        table.panGestureRecognizer.addTarget(
+            context.coordinator, action: #selector(Coordinator.handleTimelinePan(_:))
+        )
         table.register(UITableViewCell.self, forCellReuseIdentifier: "timeline")
         let refresh = UIRefreshControl()
         refresh.addTarget(context.coordinator, action: #selector(Coordinator.refresh), for: .valueChanged)
@@ -318,6 +321,7 @@ struct NativeTimelineTable: UIViewRepresentable {
         private var isApplyingBatch = false
         private var pendingUpdate: NativeTimelineTable?
         private var didDragDownToDismissKeyboard = false
+        private var dismissedKeyboardDuringPan = false
 
         init(_ parent: NativeTimelineTable) {
             self.parent = parent
@@ -369,7 +373,18 @@ struct NativeTimelineTable: UIViewRepresentable {
 
         func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
             didDragDownToDismissKeyboard = false
+            dismissedKeyboardDuringPan = false
             followState.userBeganDragging()
+        }
+
+        @objc func handleTimelinePan(_ gesture: UIPanGestureRecognizer) {
+            guard gesture.state == .changed,
+                  !dismissedKeyboardDuringPan,
+                  gesture.translation(in: gesture.view).y > 40 else { return }
+            // The table's pan receives movement even when interactive
+            // dismissal consumes the scroll delegate's early callbacks.
+            dismissedKeyboardDuringPan = true
+            gesture.view?.window?.endEditing(true)
         }
 
         func scrollViewWillEndDragging(
@@ -385,10 +400,11 @@ struct NativeTimelineTable: UIViewRepresentable {
         }
 
         func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate: Bool) {
-            if didDragDownToDismissKeyboard {
+            if didDragDownToDismissKeyboard && !dismissedKeyboardDuringPan {
                 scrollView.window?.endEditing(true)
             }
             didDragDownToDismissKeyboard = false
+            dismissedKeyboardDuringPan = false
             if !willDecelerate { finishUserScroll() }
         }
 
