@@ -61,8 +61,12 @@ It keeps measured row heights as estimates and invalidates only rows whose
 content changes or when the available width changes. Older pages insert table
 sections without rebuilding the rows already displayed.
 Tool disclosure state belongs to the timeline rather than reusable cells, and
-dragging the table dismisses the keyboard. Collapsed tool rows keep a 44-point
-touch target without additional vertical padding.
+dragging the table dismisses the keyboard. A reconnect updates the existing
+timeline in place while it fetches missed changes; only the first load replaces
+the table with a loading view. Collapsed tool rows use the shared 28-point data
+row height without additional vertical padding. The composer always opens the
+same attachment panel, including when the list is empty, and that panel keeps
+its full height as attachments are added or removed.
 Complete terminal turns are cached individually in the system caches directory,
 with a device-wide limit of 500 turns. Cache reads refresh the least recently
 used order. The session cache keeps only the newest three turns for an offline

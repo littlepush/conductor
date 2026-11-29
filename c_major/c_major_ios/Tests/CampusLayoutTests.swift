@@ -1,5 +1,6 @@
 import CoreGraphics
 import SwiftUI
+import UIKit
 import XCTest
 @testable import c_major_ios
 
@@ -75,7 +76,7 @@ final class CampusLayoutTests: XCTestCase {
     }
 
     @MainActor
-    func testCollapsedToolRowMeasuresWithoutTheRegularExpansionButtonHeight() throws {
+    func testCollapsedToolRowUsesCompactDataRowHeight() throws {
         let tool = ToolCallRecord(
             toolCallID: "tool-1", turnID: "turn-1", jobID: nil,
             subagent: nil, title: "Bash", name: "bash", kind: nil,
@@ -118,11 +119,11 @@ final class CampusLayoutTests: XCTestCase {
         let enlargedHeight = try XCTUnwrap(ImageRenderer(content: enlargedToolRow).uiImage).size.height
         let expandedImage = try XCTUnwrap(ImageRenderer(content: expandedToolRow).uiImage)
         let listImage = try XCTUnwrap(ImageRenderer(content: toolList).uiImage)
-        XCTAssertEqual(toolHeight, CampusControlMetrics.touchTarget)
+        XCTAssertEqual(toolHeight, CampusLayoutMetrics.dataRowMinimumHeight)
         XCTAssertGreaterThanOrEqual(regularHeight, CampusControlMetrics.touchTarget)
         XCTAssertGreaterThan(enlargedHeight, toolHeight)
         XCTAssertGreaterThan(expandedImage.size.height, toolHeight)
-        XCTAssertLessThanOrEqual(listImage.size.height, 176)
+        XCTAssertLessThanOrEqual(listImage.size.height, 112)
         let attachment = XCTAttachment(image: listImage)
         attachment.name = "Collapsed tool rows"
         attachment.lifetime = .keepAlways
@@ -131,6 +132,61 @@ final class CampusLayoutTests: XCTestCase {
         expandedAttachment.name = "Expanded tool row"
         expandedAttachment.lifetime = .keepAlways
         add(expandedAttachment)
+    }
+
+    @MainActor
+    func testAttachmentPanelKeepsItsLayoutAfterAddingAndRemovingAnItem() throws {
+        let server = ServerConnection(
+            id: UUID(), name: "test", baseURL: "http://127.0.0.1:4099",
+            authKind: .none, username: "", createdAt: Date()
+        )
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("attachment-panel-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let model = ComposerModel(
+            server: server, credential: PodiumCredential(authKind: .none),
+            sessionKey: "cs_1", draftStore: DraftStore(directory: directory),
+            uploader: AttachmentUploader(), console: nil
+        )
+        let item = DraftAttachment(
+            id: UUID(), name: "photo.png", size: 3,
+            localFileName: nil, uploadedURI: "file:///uploads/photo.png"
+        )
+
+        let panel = ComposerAttachmentList(model: model, onClose: {})
+            .environment(\.skinPalette, SkinPalette(.silver))
+        let host = UIHostingController(rootView: panel)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 420))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+
+        func render() -> UIImage {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+            host.view.layoutIfNeeded()
+            return UIGraphicsImageRenderer(size: host.view.bounds.size).image { _ in
+                host.view.drawHierarchy(in: host.view.bounds, afterScreenUpdates: true)
+            }
+        }
+
+        let empty = render()
+        model.draft.attachments = [item]
+        let populated = render()
+        model.draft.attachments = []
+        let cleared = render()
+        XCTAssertEqual(empty.size, populated.size)
+        XCTAssertEqual(populated.size, cleared.size)
+        XCTAssertEqual(empty.size.height, 420)
+        for (name, image) in [
+            ("Empty attachments", empty),
+            ("One attachment", populated),
+            ("Cleared attachments", cleared),
+        ] {
+            let attachment = XCTAttachment(image: image)
+            attachment.name = name
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
     }
 
     func testActionPlacementKeepsEqualRowHeightsAndWrapsCompleteActions() {

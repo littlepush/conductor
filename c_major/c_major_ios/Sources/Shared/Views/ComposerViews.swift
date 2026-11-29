@@ -8,13 +8,8 @@ import SwiftUI
 /// human step instead (design §3.4).
 struct PhoneComposerView: View {
     @ObservedObject var model: ComposerModel
-    @State private var showingFilePicker = false
     @State private var showingAttachments = false
     @State private var showingMessageOptions = false
-    @State private var photoSelection: [PhotosPickerItem] = []
-    /// Issue #314 P4: PhotosPicker never presents from inside a Menu; the
-    /// paperclip opens this sheet where PhotosPicker is a real control.
-    @State private var showingAttachmentSource = false
     @State private var editorFocused = false
 
     @Environment(\.skinPalette) private var palette
@@ -59,8 +54,7 @@ struct PhoneComposerView: View {
             ComposerActionBar(
                 model: model,
                 onOpenOptions: { showingMessageOptions = true },
-                onAddAttachment: { showingAttachmentSource = true },
-                onShowAttachments: { showingAttachments = true }
+                onOpenAttachments: { showingAttachments = true }
             )
         }
         .padding(.horizontal, 12)
@@ -77,38 +71,6 @@ struct PhoneComposerView: View {
         )
         .padding(.horizontal, ComposerLayout.phoneWidthInset)
         .padding(.bottom, 8)
-        .fileImporter(
-            isPresented: $showingFilePicker,
-            allowedContentTypes: [.data],
-            allowsMultipleSelection: true
-        ) { result in
-            if let urls = try? result.get() {
-                for url in urls {
-                    model.importAttachment(from: url)
-                }
-            }
-        }
-        .onChange(of: photoSelection) { items in
-            for item in items {
-                model.importAttachment(from: item)
-            }
-            photoSelection = []
-            showingAttachmentSource = false
-        }
-        .sheet(isPresented: $showingAttachmentSource) {
-            AttachmentSourceSheet(
-                onPickFiles: {
-                    showingAttachmentSource = false
-                    showingFilePicker = true
-                },
-                photoSelection: $photoSelection,
-                onPickPhotos: {
-                    showingAttachmentSource = false
-                }
-            )
-            .presentationDetents([.height(180)])
-            .presentationCornerRadius(20)
-        }
         .sheet(isPresented: $showingMessageOptions) {
             MessageOptionsView(
                 model: model,
@@ -155,13 +117,8 @@ struct PhoneComposerView: View {
 struct PadComposerView: View {
     @ObservedObject var model: ComposerModel
     var onOpenTerminal: (() -> Void)? = nil
-    @State private var showingFilePicker = false
     @State private var showingAttachments = false
     @State private var showingMessageOptions = false
-    @State private var photoSelection: [PhotosPickerItem] = []
-    /// Issue #314 P4: PhotosPicker never presents from inside a Menu; the
-    /// paperclip opens this sheet where PhotosPicker is a real control.
-    @State private var showingAttachmentSource = false
     @State private var editorFocused = false
 
     @Environment(\.skinPalette) private var palette
@@ -203,8 +160,7 @@ struct PadComposerView: View {
             ComposerActionBar(
                 model: model,
                 onOpenOptions: { showingMessageOptions = true },
-                onAddAttachment: { showingAttachmentSource = true },
-                onShowAttachments: { showingAttachments = true },
+                onOpenAttachments: { showingAttachments = true },
                 onOpenTerminal: onOpenTerminal
             )
         }
@@ -222,38 +178,6 @@ struct PadComposerView: View {
         )
         .padding(.horizontal, ComposerLayout.padWidthInset)
         .padding(.bottom, 8)
-        .fileImporter(
-            isPresented: $showingFilePicker,
-            allowedContentTypes: [.data],
-            allowsMultipleSelection: true
-        ) { result in
-            if let urls = try? result.get() {
-                for url in urls {
-                    model.importAttachment(from: url)
-                }
-            }
-        }
-        .onChange(of: photoSelection) { items in
-            for item in items {
-                model.importAttachment(from: item)
-            }
-            photoSelection = []
-            showingAttachmentSource = false
-        }
-        .sheet(isPresented: $showingAttachmentSource) {
-            AttachmentSourceSheet(
-                onPickFiles: {
-                    showingAttachmentSource = false
-                    showingFilePicker = true
-                },
-                photoSelection: $photoSelection,
-                onPickPhotos: {
-                    showingAttachmentSource = false
-                }
-            )
-            .presentationDetents([.height(180)])
-            .presentationCornerRadius(20)
-        }
         .sheet(isPresented: $showingMessageOptions) {
             HStack(alignment: .top, spacing: 0) {
                 Color.clear
@@ -284,12 +208,11 @@ struct PadComposerView: View {
             .presentationCornerRadius(0)
         }
         .popover(isPresented: $showingAttachments, arrowEdge: .bottom) {
-            // Issue #315 T8: pickers embedded — no chained source sheet.
             ComposerAttachmentList(
                 model: model,
                 onClose: { showingAttachments = false }
             )
-            .frame(idealWidth: 420, maxHeight: 480)
+            .frame(width: 420, height: 430)
         }
     }
 
@@ -327,10 +250,7 @@ struct PadComposerView: View {
 struct ComposerActionBar: View {
     @ObservedObject var model: ComposerModel
     let onOpenOptions: () -> Void
-    /// Opens the compact Files/Photos source sheet (no attachments yet).
-    let onAddAttachment: () -> Void
-    /// Opens the attachments list (attachments exist).
-    let onShowAttachments: () -> Void
+    let onOpenAttachments: () -> Void
     var onOpenTerminal: (() -> Void)? = nil
 
     @Environment(\.skinPalette) private var palette
@@ -357,16 +277,10 @@ struct ComposerActionBar: View {
         .frame(height: ComposerLayout.actionRowHeight)
     }
 
-    /// The paperclip doubles as the attachment state: bare it starts an
-    /// attachment, with a count badge it opens the list.
+    /// The paperclip always opens the same attachment panel. The count only
+    /// describes its contents.
     private var attachmentTrigger: some View {
-        Button {
-            if model.draft.attachments.isEmpty {
-                onAddAttachment()
-            } else {
-                onShowAttachments()
-            }
-        } label: {
+        Button(action: onOpenAttachments) {
             HStack(spacing: 4) {
                 DesignIcon("DesignSymbolPaperclip", size: 15)
                 if !model.draft.attachments.isEmpty {
@@ -439,83 +353,6 @@ extension ComposerModel {
         }
     }
 }
-
-/// Issue #314 P4: the attachment source picker. PhotosPicker never presents
-/// from inside a Menu on iOS, so the paperclip opens this sheet where
-/// Files is a plain button and Photos is a real PhotosPicker control.
-struct AttachmentSourceSheet: View {
-    let onPickFiles: () -> Void
-    @Binding var photoSelection: [PhotosPickerItem]
-    /// Called when a photo is committed so the sheet can close (R2: photos
-    /// stay reachable with attachments present, via the attachments list).
-    var onPickPhotos: (() -> Void)? = nil
-
-    @Environment(\.skinPalette) private var palette
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        VStack(spacing: 0) {
-            Capsule()
-                .fill(palette.color(.metadataText))
-                .frame(width: 36, height: 4)
-                .padding(.top, 8)
-            Text("Add attachment")
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(palette.color(.primaryText))
-                .padding(.top, 14)
-            VStack(spacing: 8) {
-                Button(action: onPickFiles) {
-                    HStack(spacing: 10) {
-                        DesignIcon("DesignSymbolFolder", size: 18)
-                            .foregroundStyle(palette.color(.secondaryText))
-                        Text("Files")
-                            .font(.system(size: 15, weight: .medium))
-                            .foregroundStyle(palette.color(.primaryText))
-                        Spacer()
-                    }
-                    .padding(.horizontal, 16)
-                    .frame(minHeight: 44)
-                    .background(
-                        palette.color(.fieldBackground),
-                        in: RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    )
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Choose files")
-
-                PhotosPicker(selection: $photoSelection, matching: .images) {
-                    HStack(spacing: 10) {
-                        DesignIcon("DesignSymbolPhoto", size: 18)
-                            .foregroundStyle(palette.color(.secondaryText))
-                        Text("Photos")
-                            .font(.system(size: 15, weight: .medium))
-                            .foregroundStyle(palette.color(.primaryText))
-                        Spacer()
-                    }
-                    .padding(.horizontal, 16)
-                    .frame(minHeight: 44)
-                    .background(
-                        palette.color(.fieldBackground),
-                        in: RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    )
-                }
-                .onChange(of: photoSelection) { _ in
-                    if !photoSelection.isEmpty {
-                        onPickPhotos?()
-                        dismiss()
-                    }
-                }
-                .accessibilityLabel("Choose photos")
-            }
-            .padding(.horizontal, 16)
-            .padding(.top, 14)
-            .padding(.bottom, 16)
-            Spacer(minLength: 0)
-        }
-        .background(palette.color(.navigationBackground))
-    }
-}
-
 
 /// Raw image bytes from a PhotosPickerItem (issue #314 P4). Asking for this
 /// concrete Transferable covers HEIF/HEIC where plain `Data` fails.

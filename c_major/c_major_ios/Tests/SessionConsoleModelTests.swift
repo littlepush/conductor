@@ -1,3 +1,4 @@
+import Combine
 import XCTest
 @testable import c_major_ios
 
@@ -235,6 +236,8 @@ final class SessionConsoleModelTests: XCTestCase {
         }
 
         let model = makeModel(transport: transport)
+        var phases: [SessionConsoleModel.Phase] = []
+        let phaseSubscription = model.$phase.sink { phases.append($0) }
         model.start()
         // First load: the running turn replayed its events from zero.
         try await waitUntil { model.state.turns["tn_run"]?.toolCalls.first?.toolCallID == "t1" }
@@ -245,8 +248,11 @@ final class SessionConsoleModelTests: XCTestCase {
         try await waitUntil(timeout: 10) { model.state.turns["tn_run"]?.toolCalls.first?.status == "success" }
         XCTAssertEqual(model.state.turns["tn_run"]?.toolCalls.count, 1)
         XCTAssertEqual(model.phase, .live)
+        XCTAssertEqual(phases.filter { $0 == .loading }.count, 1,
+                       "reconnecting keeps the existing timeline visible")
         XCTAssertTrue(eventsRequested.contains("after_seq=0&limit=500"))
         XCTAssertTrue(eventsRequested.contains("after_seq=1&limit=500"), "the reconnect refilled from the per-turn cursor")
+        phaseSubscription.cancel()
         model.stop()
     }
 

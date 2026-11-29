@@ -1068,20 +1068,20 @@ struct ComposerAttachmentList: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("Close attachments")
             }
-            if model.draft.attachments.isEmpty {
-                Text("No attachments selected.")
-                    .font(.system(size: 13))
-                    .foregroundStyle(palette.color(.secondaryText))
-                    .frame(maxWidth: .infinity, minHeight: 80)
-            } else {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 10) {
-                        ForEach(model.draft.attachments) { attachment in
-                            attachmentRow(attachment)
-                        }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    ForEach(model.draft.attachments) { attachment in
+                        attachmentRow(attachment)
                     }
                 }
-                .frame(maxHeight: 320)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .overlay {
+                if model.draft.attachments.isEmpty {
+                    Text("No attachments selected.")
+                        .font(.system(size: 13))
+                        .foregroundStyle(palette.color(.secondaryText))
+                }
             }
             HStack(spacing: 8) {
                 Button(action: { showingFilePicker = true }) {
@@ -1115,6 +1115,7 @@ struct ComposerAttachmentList: View {
             }
         }
         .padding(16)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .foregroundStyle(palette.color(.primaryText))
         .background(palette.color(.navigationBackground))
         .fileImporter(

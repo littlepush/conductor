@@ -839,10 +839,13 @@ final class SessionConsoleModel: ObservableObject {
     private func handle(_ event: SessionChannelEvent) async {
         switch event {
         case .subscribed:
-            phase = .loading
             if historyLoaded {
+                // Keep the existing table visible while missed changes are
+                // fetched. Only the first history load needs a loading view.
+                phase = .live
                 await refillAfterReconnect()
             } else {
+                phase = .loading
                 await loadHistory()
             }
         case .frame(let frame):
