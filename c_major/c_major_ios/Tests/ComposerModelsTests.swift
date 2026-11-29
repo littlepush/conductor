@@ -212,6 +212,15 @@ final class ComposerModelsTests: XCTestCase {
         )
         XCTAssertTrue(wrappedChoice.contains("\n"))
         XCTAssertEqual(wrappedChoice.last, "Z")
+        let sentence = "Fast responses with lighter reasoning"
+        let wrappedSentence = ComposerLayout.wrappedChoiceTitle(
+            sentence, availableWidth: 130
+        )
+        XCTAssertEqual(
+            wrappedSentence.split(whereSeparator: { $0.isWhitespace }).map(String.init),
+            sentence.split(separator: " ").map(String.init)
+        )
+        XCTAssertTrue(wrappedSentence.contains("\n"))
         XCTAssertGreaterThan(
             ComposerLayout.choiceMenuHeight(
                 titles: ["None", longChoice],

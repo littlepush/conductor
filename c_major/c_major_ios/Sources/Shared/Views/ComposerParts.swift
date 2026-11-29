@@ -177,8 +177,14 @@ enum ComposerLayout {
             let candidate = line + String(character)
             let width = (candidate as NSString).size(withAttributes: [.font: font]).width
             if !line.isEmpty, width > availableWidth {
-                lines.append(line)
-                line = String(character)
+                if let breakIndex = line.lastIndex(where: { $0.isWhitespace }) {
+                    let next = line.index(after: breakIndex)
+                    lines.append(String(line[...breakIndex]))
+                    line = String(line[next...]) + String(character)
+                } else {
+                    lines.append(line)
+                    line = String(character)
+                }
             } else {
                 line = candidate
             }
@@ -835,7 +841,7 @@ struct MessageOptionsView: View {
         .overlay(alignment: .topLeading) {
             if openField == field {
                 GeometryReader { proxy in
-                    let menuWidth = min(278, max(247, proxy.size.width * 0.68))
+                    let menuWidth = proxy.size.width
                     let emptyChoiceLabel = ComposerLayout.emptyChoiceLabel(
                         field: field,
                         placeholder: placeholder
@@ -919,8 +925,19 @@ struct MessageOptionsView: View {
         .scrollIndicators(.visible)
         .frame(height: menuHeight)
         .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
+            RoundedRectangle(
+                cornerRadius: CampusControlMetrics.menuCornerRadius,
+                style: .continuous
+            )
                 .fill(palette.color(ComposerLayout.choiceMenuBackgroundRole))
+                .shadow(color: palette.color(.primaryText).opacity(0.18), radius: 12, y: 4)
+        )
+        .overlay(
+            RoundedRectangle(
+                cornerRadius: CampusControlMetrics.menuCornerRadius,
+                style: .continuous
+            )
+                .strokeBorder(palette.color(.borderStrong), lineWidth: 1)
         )
     }
 
@@ -972,7 +989,8 @@ struct MessageOptionsView: View {
         monospaced: Bool,
         width: CGFloat
     ) -> some View {
-        if ChoiceLabelArtwork.canRender(
+        if width <= ChoiceLabelArtwork.width,
+           ChoiceLabelArtwork.canRender(
             palette: palette,
             dynamicTypeSize: dynamicTypeSize
         ),
@@ -994,12 +1012,10 @@ struct MessageOptionsView: View {
                 .frame(width: width, alignment: .leading)
                 .accessibilityHidden(true)
         } else {
-            Text(
-                ComposerLayout.wrappedChoiceTitle(
+                Text(ComposerLayout.wrappedChoiceTitle(
                     title,
                     availableWidth: max(0, width - ComposerLayout.choiceTitleWrapInset)
-                )
-            )
+                ))
                 .campusTextStyle(.choice)
                 .foregroundStyle(palette.color(.choiceText))
                 .offset(x: monospaced ? ComposerLayout.choiceMonospacedTextHorizontalOffset : 0)
