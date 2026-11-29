@@ -5,6 +5,30 @@ import XCTest
 
 @MainActor
 final class NativeTimelineTableTests: XCTestCase {
+    func testDownwardPanFinishesKeyboardDismissalOnce() {
+        let timeline = NativeTimelineTable(
+            sections: [], palette: SkinPalette(.silver),
+            content: { _ in AnyView(EmptyView()) }, onLoadOlder: nil,
+            onVisibleTurn: { _ in }, onReadingPosition: nil,
+            onUnreadChange: { _ in }, savedPosition: nil,
+            followRequestID: 0, contentUpdateID: 0
+        )
+        let coordinator = timeline.makeCoordinator()
+        let window = KeyboardDismissWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        let view = UIView(frame: window.bounds)
+        window.addSubview(view)
+        let gesture = DownwardPanGestureRecognizer()
+        view.addGestureRecognizer(gesture)
+
+        gesture.dragDistance = 39
+        coordinator.handleTimelinePan(gesture)
+        XCTAssertEqual(window.dismissals, 0)
+        gesture.dragDistance = 80
+        coordinator.handleTimelinePan(gesture)
+        coordinator.handleTimelinePan(gesture)
+        XCTAssertEqual(window.dismissals, 1)
+    }
+
     func testCollapsedToolCellsUseCompactHeightInTheTable() throws {
         var state = TimelineState()
         TimelineReducer.upsertTurn(&state, Fixtures.runningTurn(id: "tn_2"))
@@ -284,5 +308,28 @@ final class NativeTimelineTableTests: XCTestCase {
         XCTAssertEqual(openChange?.changedRows.map { opened[$0].id }, ["tn_2/tfirst"])
         XCTAssertEqual(closeChange?.changedRows.map { closedAgain[$0].id }, ["tn_2/tfirst"])
         XCTAssertEqual(closed, closedAgain)
+    }
+}
+
+private final class DownwardPanGestureRecognizer: UIPanGestureRecognizer {
+    var dragDistance: CGFloat = 0
+    private var mockedState: UIGestureRecognizer.State = .changed
+
+    override var state: UIGestureRecognizer.State {
+        get { mockedState }
+        set { mockedState = newValue }
+    }
+
+    override func translation(in view: UIView?) -> CGPoint {
+        CGPoint(x: 0, y: dragDistance)
+    }
+}
+
+private final class KeyboardDismissWindow: UIWindow {
+    var dismissals = 0
+
+    override func endEditing(_ force: Bool) -> Bool {
+        dismissals += 1
+        return true
     }
 }
