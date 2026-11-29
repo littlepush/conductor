@@ -1084,6 +1084,11 @@ struct ComposerAttachmentList: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("Close attachments")
             }
+            if let error = model.uploadError {
+                Text(error)
+                    .font(.caption)
+                    .foregroundStyle(palette.color(.err))
+            }
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
                     ForEach(model.draft.attachments) { attachment in
@@ -1115,10 +1120,10 @@ struct ComposerAttachmentList: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("Choose files")
 
-                PhotosPicker(selection: $photoSelection, matching: .images) {
+                PhotosPicker(selection: $photoSelection, matching: .any(of: [.images, .videos])) {
                     HStack(spacing: 6) {
                         DesignIcon("DesignSymbolPhoto", size: 15)
-                        Text("Photos")
+                        Text("Photos & Videos")
                     }
                     .font(.system(size: 15, weight: .medium))
                     .frame(maxWidth: .infinity, minHeight: 44)
@@ -1127,7 +1132,7 @@ struct ComposerAttachmentList: View {
                         in: RoundedRectangle(cornerRadius: 7, style: .continuous)
                     )
                 }
-                .accessibilityLabel("Choose photos")
+                .accessibilityLabel("Choose photos or videos")
             }
         }
         .padding(16)

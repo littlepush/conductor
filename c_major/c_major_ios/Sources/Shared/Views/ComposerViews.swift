@@ -1,5 +1,6 @@
 import PhotosUI
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// iPhone input area: text, attachments, selectors and actions above the
 /// keyboard. The keyboard lifts the whole bar; the message list shrinks and
@@ -343,11 +344,20 @@ extension ComposerModel {
         addAttachment(name: url.lastPathComponent, data: data)
     }
 
-    /// Loads a photo-picker item into a new attachment. Plain `Data.self`
-    /// fails for HEIF/HEIC (the iPhone camera default), so the concrete
-    /// image representation is the fallback (issue #314 P4).
+    /// Loads selected media into the same attachment upload path as Files.
+    /// Videos need a file representation; the picker does not provide their
+    /// bytes through the image representation.
     func importAttachment(from item: PhotosPickerItem) {
         Task { @MainActor in
+            if let movieType = item.supportedContentTypes.first(where: { $0.conforms(to: .movie) }) {
+                if let movie = try? await item.loadTransferable(type: PickedMovieData.self) {
+                    let name = "video.\(movieType.preferredFilenameExtension ?? "mov")"
+                    addAttachment(name: name, data: movie.value)
+                } else {
+                    reportAttachmentImportFailure("The selected video could not be imported.")
+                }
+                return
+            }
             if let data = try? await item.loadTransferable(type: Data.self) {
                 let name = item.supportedContentTypes.first.map { ext in
                     "photo.\(ext.preferredFilenameExtension ?? "png")"
@@ -357,7 +367,20 @@ extension ComposerModel {
             }
             if let data = try? await item.loadTransferable(type: PhotoImageData.self) {
                 addAttachment(name: "photo.png", data: data.value)
+            } else {
+                reportAttachmentImportFailure("The selected photo could not be imported.")
             }
+        }
+    }
+}
+
+/// Photos gives a temporary movie URL. Read it before the transfer ends.
+struct PickedMovieData: Transferable {
+    let value: Data
+
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(importedContentType: .movie) { received in
+            Self(value: try Data(contentsOf: received.file))
         }
     }
 }

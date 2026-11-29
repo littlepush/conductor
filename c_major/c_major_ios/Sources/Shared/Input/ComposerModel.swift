@@ -330,6 +330,10 @@ final class ComposerModel: ObservableObject {
 
     // MARK: - Attachments
 
+    func reportAttachmentImportFailure(_ message: String) {
+        uploadError = message
+    }
+
     /// Adds picked bytes as a new attachment and starts its upload. A
     /// failing upload keeps the item and records the reason; the user can
     /// retry or cancel. A retry never duplicates the item (the same id is

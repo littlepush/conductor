@@ -43,6 +43,26 @@ final class AttachmentUploaderTests: XCTestCase {
         XCTAssertEqual(item.name, "notes.txt")
     }
 
+    func testVideoAttachmentKeepsItsFileTypeDuringUpload() async throws {
+        MockURLProtocol.reset()
+        MockURLProtocol.handler = { request in
+            let body = MockURLProtocol.body(of: request)
+            XCTAssertTrue(String(decoding: body, as: UTF8.self).contains("filename=\"video.mp4\""))
+            XCTAssertNotNil(body.range(of: Data([0, 0, 0, 24, 102, 116, 121, 112])))
+            let response = HTTPURLResponse(
+                url: request.url!, statusCode: 201, httpVersion: "HTTP/1.1",
+                headerFields: ["Content-Type": "application/json"]
+            )!
+            return (response, Data(#"{"items":[{"name":"video.mp4","size":8,"uri":"file:///uploads/staging/up_1/video.mp4"}]}"#.utf8))
+        }
+        let uploader = AttachmentUploader(configuration: MockURLProtocol.makeConfiguration())
+        let item = try await uploader.upload(
+            id: UUID(), server: makeServer(), credential: PodiumCredential(authKind: .none),
+            name: "video.mp4", data: Data([0, 0, 0, 24, 102, 116, 121, 112])
+        )
+        XCTAssertEqual(item.name, "video.mp4")
+    }
+
     func testOversizedUploadIsRejectedBeforeAnyRequest() async throws {
         MockURLProtocol.reset()
         MockURLProtocol.handler = { _ in

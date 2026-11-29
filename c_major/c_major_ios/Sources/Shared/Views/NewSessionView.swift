@@ -109,11 +109,7 @@ struct NewSessionView: View {
         }
         .onChange(of: photoSelection) { items in
             for item in items {
-                Task {
-                    if let data = try? await item.loadTransferable(type: Data.self) {
-                        composer.addAttachment(name: "photo.png", data: data)
-                    }
-                }
+                composer.importAttachment(from: item)
             }
             photoSelection = []
         }
@@ -513,8 +509,8 @@ struct NewSessionView: View {
                 } label: {
                     Label("Files", systemImage: "folder")
                 }
-                PhotosPicker(selection: $photoSelection, matching: .images) {
-                    Label("Photos", systemImage: "photo")
+                PhotosPicker(selection: $photoSelection, matching: .any(of: [.images, .videos])) {
+                    Label("Photos & Videos", systemImage: "photo")
                 }
             } label: {
                 Image(systemName: "paperclip")

@@ -86,7 +86,8 @@ use their recorded outcome. Long Raw tool output scrolls
 inside a bounded native text view, leaving its collapse control visible; the
 formatted JSON is created only when Raw is open. The composer always opens the
 same attachment panel, including when the list is empty, and that panel keeps
-its full height as attachments are added or removed.
+its full height as attachments are added or removed. The Photos picker accepts
+images and videos; both use the same attachment upload path as Files.
 Streaming text and tool calls keep their original row positions. A tool call
 pauses the earlier message's Writing marker until a new message chunk arrives.
 The table follows new content, including text added to an existing row, while
@@ -98,9 +99,9 @@ history pauses following and
 shows New messages; returning to the bottom or tapping that button resumes it.
 Opening a tool's details does not change the follow state.
 Long queued prompts show up to three lines inside each card, and attachment
-names show one line. The queue panel keeps its existing size and margins.
-The expanded Queue panel sits directly above the composer and follows it when
-the keyboard changes the available height.
+names show one line. The queue header stays directly above the composer.
+Dragging that header reveals or hides cards continuously. Expansion stops at
+the cards' content height; a long queue scrolls inside a 320-point limit.
 Message option menus match the width of their fields. The menu border and
 shadow separate the choices from the sheet, and longer labels wrap at words.
 Complete terminal turns are cached individually in the system caches directory,
