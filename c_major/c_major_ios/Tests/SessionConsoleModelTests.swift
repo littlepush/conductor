@@ -74,6 +74,12 @@ final class SessionConsoleModelTests: XCTestCase {
                     return json(200, #"{"session_id": "cs_1", "opened_at": "2026-11-01T10:00:00.000Z"}"#)
                 }
                 return json(200, #"{"items": [], "total": 0}"#)
+            case let turnPath where turnPath.hasSuffix("/messages"):
+                return json(200, #"{"items": [], "total": 0}"#)
+            case let turnPath where turnPath.hasSuffix("/jobs"):
+                return json(200, #"{"items": [], "total": 0}"#)
+            case let turnPath where turnPath.hasSuffix("/events"):
+                return json(200, #"{"items": []}"#)
             default:
                 return json(404, #"{"error":{"code":"not_found","message":"no route"}}"#)
             }
@@ -260,7 +266,7 @@ final class SessionConsoleModelTests: XCTestCase {
         try await waitUntil { model.loadError != nil }
         // The buffered frame applied even though the REST load failed.
         try await waitUntil { model.state.turns["tn_live"] != nil }
-        XCTAssertEqual(model.phase, .live)
+        XCTAssertEqual(model.phase, .offline)
         model.stop()
     }
 
@@ -717,9 +723,9 @@ final class SessionConsoleModelTests: XCTestCase {
     }
 
     func testTurnHistoryLoadsFirstPageThenOlderOnDemand() async throws {
-        // 250 turns at 20 per page: the open reads only the newest page
-        // (issue #315 windowed loading); `loadOlderTurns` walks the rest.
-        let turnTotal = 250
+        // The open reads the newest three complete turns; older pages are
+        // requested only when the reader pulls down at the top.
+        let turnTotal = 11
         let log = PageRequestLog()
         MockURLProtocol.handler = { request in
             let path = request.url?.path ?? ""
@@ -742,6 +748,8 @@ final class SessionConsoleModelTests: XCTestCase {
             case let snapshotPath where snapshotPath.hasSuffix("/snapshot"):
                 return json(200, Data(#"{"tool_calls": [], "usage": [], "human_requests": []}"#.utf8))
             case let messagePath where messagePath.hasSuffix("/messages"):
+                let (limit, offset) = self.paging(of: request)
+                log.append(PageRequest(path: messagePath, limit: limit, offset: offset))
                 return json(200, Data(#"{"items": [], "total": 0}"#.utf8))
             case "/api/sessions/cs_1/queue":
                 return json(200, Data(#"{"items": [], "total": 0}"#.utf8))
@@ -766,11 +774,17 @@ final class SessionConsoleModelTests: XCTestCase {
         try await waitUntil(timeout: 20) { model.phase == .live && model.state.turns.count == SessionRepository.turnPageSize }
         XCTAssertEqual(model.state.turns.count, SessionRepository.turnPageSize, "the open reads one newest page")
         XCTAssertEqual(log.forPath("/api/sessions/cs_1/turns").map { $0.offset }, [0], "no further page is read on open")
+        for index in 1...SessionRepository.turnPageSize {
+            XCTAssertEqual(
+                log.forPath("/api/sessions/cs_1/turns/tn_\(index)/messages").count,
+                1, "the loading phase includes each turn's messages"
+            )
+        }
 
         // Older pages arrive only on demand.
         while model.state.turns.count < turnTotal {
             let before = model.state.turns.count
-            model.loadOlderTurns()
+            await model.loadOlderTurns()
             try await waitUntil(timeout: 10) { model.state.turns.count > before }
         }
         XCTAssertEqual(model.state.order.count, turnTotal, "every turn is in the display order")

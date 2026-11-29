@@ -35,9 +35,9 @@ enum TimelineFollowRequestStore {
 /// the control requests (publish, stop, human answers, queue actions).
 ///
 /// Ordering guarantee (api.md §7 "subscribe first, then load history"):
-/// frames that arrive before the history load finishes are buffered and
-/// applied afterwards — a REST response fetched earlier can never overwrite
-/// newer live state. All mutations are keyed upserts, so replays converge.
+/// the channel's event stream holds frames while the first complete page is
+/// fetched. Later updates are keyed upserts, so a stale REST turn cannot
+/// replace a newer terminal frame.
 @MainActor
 final class SessionConsoleModel: ObservableObject {
     struct WaitingContext: Equatable {
@@ -165,12 +165,15 @@ final class SessionConsoleModel: ObservableObject {
     /// On-disk content cache (issue #315): nil in tests that script the
     /// channel and repository directly.
     private let contentCache: SessionContentCache?
+    private let cacheWriter: SessionCacheWriter?
+    private let terminalCache: TerminalTurnCache?
+    private var cacheRevision = 0
     /// Total turn count from the newest page — decides whether older pages
-    /// exist for `loadOlderTurns`.
+    /// exist for an explicit history request.
     private var olderTurnsTotal: Int?
-    /// One older-page fetch at a time; the near-top trigger can fire on
-    /// every scroll frame.
+    /// One explicit older-page fetch at a time.
     private var olderFetchInFlight = false
+    private var terminalCaptureInFlight: Set<String> = []
     /// Coalesced cache write scheduled by live frames.
     private var cacheSaveTask: Task<Void, Never>?
 
@@ -201,6 +204,12 @@ final class SessionConsoleModel: ObservableObject {
         self.repository = repository
         self.channel = channel
         self.contentCache = contentCache
+        self.cacheWriter = contentCache.map { SessionCacheWriter(cache: $0) }
+        self.terminalCache = contentCache.map { cache in
+            cache.directory == SessionContentCache.defaultDirectory()
+                ? TerminalTurnCache.shared
+                : TerminalTurnCache(directory: cache.directory)
+        }
         if TimelineFollowRequestStore.consume(
             serverID: server.id, sessionID: sessionID
         ) {
@@ -254,6 +263,7 @@ final class SessionConsoleModel: ObservableObject {
 
     /// Stops the channel and cancels the consume loop.
     func stop() {
+        loadGeneration += 1
         consumeTask?.cancel()
         consumeTask = nil
         queueStatusClearTask?.cancel()
@@ -268,35 +278,47 @@ final class SessionConsoleModel: ObservableObject {
 
     // MARK: - Content cache
 
-    /// Puts the cached state on screen before any network runs. With a hit
-    /// the console is live immediately and the subscription refresh behaves
-    /// like a reconnect refill — it merges the newest page instead of
-    /// reloading everything.
+    /// Retains the last three cached turns for a failed connection. A normal
+    /// open waits for the server's complete newest page before showing them.
     private func applyCachedContentIfAvailable() {
         guard let cached = contentCache?.load(serverID: server.id.uuidString, sessionID: sessionID),
               !cached.state.order.isEmpty else { return }
-        state = cached.state
+        let newest = Set(cached.state.order.suffix(SessionRepository.turnPageSize))
+        var recent = cached.state
+        recent.turns = recent.turns.filter { newest.contains($0.key) }
+        recent.order = recent.order.filter { newest.contains($0) }
+        state = recent
         seqCursors = cached.seqCursors
-        historyLoaded = true
-        phase = .live
-        objectWillChange.send()
     }
 
-    /// Writes the current state to the cache store now. Cheap and
-    /// synchronous on purpose — called after each landed batch, so a
-    /// backgrounding mid-load still keeps what is on screen.
+    /// Copies the current value and writes it off the main actor. Encoding
+    /// a long session and replacing its cache file can take longer than a
+    /// frame, so neither operation belongs on the interface thread.
     private func writeCacheNow() {
-        guard let contentCache else { return }
-        contentCache.save(
-            SessionContentCache.Entry(
-                schema: SessionContentCache.schemaVersion,
-                savedAt: Date(),
-                state: state,
-                seqCursors: seqCursors
-            ),
-            serverID: server.id.uuidString,
-            sessionID: sessionID
+        guard let cacheWriter else { return }
+        cacheRevision += 1
+        let revision = cacheRevision
+        var recent = TimelineState()
+        recent.order = Array(state.order.suffix(SessionRepository.turnPageSize))
+        for turnID in recent.order {
+            recent.turns[turnID] = state.turns[turnID]
+        }
+        recent.queue = state.queue
+        recent.title = state.title
+        let newest = Set(recent.order)
+        let entry = SessionContentCache.Entry(
+            schema: SessionContentCache.schemaVersion,
+            savedAt: Date(),
+            state: recent,
+            seqCursors: seqCursors.filter { newest.contains($0.key) }
         )
+        let serverID = server.id.uuidString
+        let sessionID = sessionID
+        Task.detached(priority: .utility) {
+            await cacheWriter.save(
+                entry, revision: revision, serverID: serverID, sessionID: sessionID
+            )
+        }
     }
 
     /// Live frames schedule one coalesced write a beat later — a streaming
@@ -851,6 +873,18 @@ final class SessionConsoleModel: ObservableObject {
         TimelineReducer.apply(&state, frame: frame, sessionID: sessionID)
         objectWillChange.send()
         scheduleCacheSave()
+        if case .turn(let turn) = frame, turn.isTerminal,
+           terminalCache != nil, terminalCaptureInFlight.insert(turn.turnID).inserted {
+            let generation = loadGeneration
+            Task { [weak self] in
+                guard let self else { return }
+                defer { self.terminalCaptureInFlight.remove(turn.turnID) }
+                guard let history = try? await self.fetchTurnHistory(turn),
+                      generation == self.loadGeneration else { return }
+                self.applyHistories([history])
+                self.writeCacheNow()
+            }
+        }
     }
 
     // MARK: - History load (subscribe → load → merge)
@@ -859,9 +893,115 @@ final class SessionConsoleModel: ObservableObject {
     // message) are gone: opens read the disk cache and one newest turn
     // page, older pages arrive on demand (issue #315).
 
-    /// Windowed history load (issue #315): the newest turn page and its
-    /// details land first, older pages arrive on demand through
-    /// `loadOlderTurns`. Nothing reads the whole session anymore.
+    private struct TurnHistory {
+        let turn: Turn
+        let messages: [MessageItem]
+        let jobs: [Job]
+        let snapshot: TurnSnapshotResponse?
+        let events: [StoredEvent]
+        let lastSeq: Int
+        let cachedEntry: TurnEntry?
+    }
+
+    /// Fetches complete detail without changing observable state. A page
+    /// becomes visible only after every one of its turns has been fetched.
+    private func fetchTurnHistory(_ turn: Turn) async throws -> TurnHistory {
+        if turn.isTerminal,
+           let cached = await terminalCache?.load(
+               serverID: server.id.uuidString,
+               sessionID: sessionID,
+               turnID: turn.turnID
+           ) {
+            return TurnHistory(
+                turn: turn, messages: [], jobs: [], snapshot: nil,
+                events: [], lastSeq: 0, cachedEntry: cached
+            )
+        }
+        var messages: [MessageItem] = []
+        var offset = 0
+        while true {
+            let page = try await repository.turnMessagesPage(
+                sessionID: sessionID, turnID: turn.turnID,
+                limit: SessionRepository.turnDetailPageSize, offset: offset
+            )
+            messages.append(contentsOf: page.items)
+            offset += page.items.count
+            if page.items.isEmpty || offset >= page.total { break }
+        }
+        var jobs: [Job] = []
+        offset = 0
+        while true {
+            let page = try await repository.jobPage(
+                sessionID: sessionID, turnID: turn.turnID,
+                limit: SessionRepository.turnDetailPageSize, offset: offset
+            )
+            jobs.append(contentsOf: page.items)
+            offset += page.items.count
+            if page.items.isEmpty || offset >= page.total { break }
+        }
+        if turn.isTerminal {
+            let snapshot = try await repository.snapshot(
+                sessionID: sessionID, turnID: turn.turnID
+            )
+            return TurnHistory(
+                turn: turn, messages: messages, jobs: jobs,
+                snapshot: snapshot, events: [], lastSeq: 0, cachedEntry: nil
+            )
+        }
+        var events: [StoredEvent] = []
+        var cursor = 0
+        while true {
+            let page = try await repository.events(
+                sessionID: sessionID, turnID: turn.turnID, afterSeq: cursor
+            )
+            events.append(contentsOf: page)
+            guard page.count >= 500, let next = page.compactMap(\.seq).max(), next > cursor else {
+                if let last = page.compactMap(\.seq).max() { cursor = last }
+                break
+            }
+            cursor = next
+        }
+        return TurnHistory(
+            turn: turn, messages: messages, jobs: jobs,
+            snapshot: nil, events: events, lastSeq: cursor, cachedEntry: nil
+        )
+    }
+
+    private func applyHistories(_ histories: [TurnHistory]) {
+        var updated = state
+        for history in histories.reversed() {
+            let turnID = history.turn.turnID
+            if let cached = history.cachedEntry {
+                updated.turns[turnID] = cached
+            }
+            TimelineReducer.upsertTurn(&updated, history.turn)
+            TimelineReducer.loadMessages(&updated, turnID: turnID, history.messages)
+            TimelineReducer.loadJobs(&updated, turnID: turnID, history.jobs)
+            for event in deduper.mergeBackfill(history.events) {
+                TimelineReducer.applyEvent(
+                    &updated, event: event, frameTurnID: turnID, frameJobID: event.jobID
+                )
+            }
+            if let snapshot = history.snapshot {
+                TimelineReducer.loadSnapshot(&updated, turnID: turnID, snapshot: snapshot)
+            }
+            seqCursors[turnID] = max(seqCursors[turnID] ?? 0, history.lastSeq)
+            if history.turn.isTerminal, history.cachedEntry == nil,
+               let entry = updated.turns[turnID], let terminalCache {
+                let serverID = server.id.uuidString
+                let sessionID = sessionID
+                Task.detached(priority: .utility) {
+                    await terminalCache.save(
+                        entry, serverID: serverID, sessionID: sessionID
+                    )
+                }
+            }
+        }
+        state = updated
+    }
+
+    /// Opens with the newest three complete turns. Earlier pages require a
+    /// pull from the top of the timeline.
     private func loadHistory() async {
         loadGeneration += 1
         let generation = loadGeneration
@@ -879,147 +1019,57 @@ final class SessionConsoleModel: ObservableObject {
                 offset: 0
             )
             guard generation == loadGeneration else { return }
+            var histories: [TurnHistory] = []
+            for turn in page.items {
+                histories.append(try await fetchTurnHistory(turn))
+                guard generation == loadGeneration else { return }
+            }
+            let queue = try await repository.queue(sessionID: sessionID)
+            let detail = try? await repository.sessionDetail(sessionID: sessionID)
+            guard generation == loadGeneration else { return }
+            state = TimelineState()
             olderTurnsTotal = page.total
-            TimelineReducer.loadTurns(&state, page.items)
-            // Issue #314 P3: turns are on screen at this point; the console
-            // is usable while the per-turn details continue in the
-            // background. The chip must not read "Loading history" through
-            // that whole tail.
-            historyLoaded = true
-            phase = .live
-            objectWillChange.send()
-
-            // 2. Details for the loaded turns — messages, jobs, snapshot or
-            // event replay — newest first, in small concurrent batches. The
-            // previous serial loop cost one round trip per turn; twenty of
-            // those were the visible stall.
-            await loadTurnDetails(page.items.sorted { $0.createdAt > $1.createdAt }, generation: generation)
-
-            // 3. The queue snapshot (queue frames are not replayed) and the
-            // title when no frame supplied one yet.
-            if let queue = try? await repository.queue(sessionID: sessionID),
-               generation == loadGeneration {
-                TimelineReducer.loadQueue(&state, queue)
-            }
-            if state.title == nil,
-               let detail = try? await repository.sessionDetail(sessionID: sessionID),
-               generation == loadGeneration {
-                state.title = detail.title
-            }
+            applyHistories(histories)
+            TimelineReducer.loadQueue(&state, queue)
+            state.title = detail?.title
             loadError = nil
             writeCacheNow()
         } catch {
-            // The partially loaded state stays visible; frames keep flowing
-            // once this completes, and retry re-enters through refill.
             loadError = (error as? LocalizedError)?.errorDescription ?? "Loading the session history failed."
         }
         historyLoaded = true
-        phase = .live
+        phase = loadError == nil ? .live : .offline
         objectWillChange.send()
     }
 
-    /// Fetches one turn's messages, jobs and snapshot (terminal) or event
-    /// replay (running) for a batch of turns, a few turns at a time so the
-    /// requests share the connection without flooding it.
-    private func loadTurnDetails(_ turns: [Turn], generation: Int) async {
-        let batchSize = 4
-        var index = 0
-        while index < turns.count, generation == loadGeneration, !Task.isCancelled {
-            let batch = turns[index..<min(index + batchSize, turns.count)]
-            index += batchSize
-            await withTaskGroup(of: Void.self) { group in
-                for turn in batch {
-                    group.addTask { [weak self] in
-                        await self?.loadOneTurnDetail(turn, generation: generation)
-                    }
-                }
-            }
-            writeCacheNow()
-        }
-    }
-
-    private func loadOneTurnDetail(_ turn: Turn, generation: Int) async {
-        // Messages: a turn's aggregated messages are bounded and cannot be
-        // windowed mid-turn, so the page reads to the end (usually one).
-        var offset = 0
-        while generation == loadGeneration, !Task.isCancelled {
-            guard let page = try? await repository.turnMessagesPage(
-                sessionID: sessionID,
-                turnID: turn.turnID,
-                limit: SessionRepository.turnDetailPageSize,
-                offset: offset
-            ) else { break }
-            guard generation == loadGeneration else { return }
-            TimelineReducer.loadMessages(&state, turnID: turn.turnID, page.items)
-            offset += page.items.count
-            if page.items.count < SessionRepository.turnDetailPageSize || offset >= page.total {
-                break
-            }
-        }
-        // Jobs page to the end, same reasoning as messages: a turn's jobs
-        // cannot be windowed mid-turn.
-        var jobOffset = 0
-        while generation == loadGeneration, !Task.isCancelled {
-            guard let jobs = try? await repository.jobPage(
-                sessionID: sessionID,
-                turnID: turn.turnID,
-                limit: SessionRepository.turnDetailPageSize,
-                offset: jobOffset
-            ) else { break }
-            guard generation == loadGeneration else { return }
-            TimelineReducer.loadJobs(&state, turnID: turn.turnID, jobs.items)
-            jobOffset += jobs.items.count
-            if jobs.items.count < SessionRepository.turnDetailPageSize || jobOffset >= jobs.total {
-                break
-            }
-        }
-        if turn.isTerminal {
-            if let snapshot = try? await repository.snapshot(
-                sessionID: sessionID, turnID: turn.turnID
-            ), generation == loadGeneration {
-                TimelineReducer.loadSnapshot(&state, turnID: turn.turnID, snapshot: snapshot)
-            }
-        } else {
-            await replayEvents(
-                sessionID: sessionID,
-                turnID: turn.turnID,
-                fromSeq: seqCursors[turn.turnID] ?? 0,
-                generation: generation
-            )
-        }
-        objectWillChange.send()
-    }
-
-    /// Loads the next older turn page. Called when the reader nears the top
-    /// of the oldest loaded content; a guard keeps one fetch in flight and
-    /// `olderTurnsTotal` decides when the session's start is reached.
-    func loadOlderTurns() {
+    /// Loads one older page only after the reader pulls at the top. The
+    /// existing timeline remains visible until the complete page is ready.
+    func loadOlderTurns() async {
         guard !olderFetchInFlight else { return }
         let loaded = state.order.count
         guard let total = olderTurnsTotal, loaded < total else { return }
         olderFetchInFlight = true
-        Task { [weak self] in
-            defer { self?.olderFetchInFlight = false }
-            guard let self else { return }
-            let generation = self.loadGeneration
-            do {
-                let page = try await self.repository.turnPage(
-                    sessionID: self.sessionID,
-                    limit: SessionRepository.turnPageSize,
-                    offset: loaded
-                )
-                guard generation == self.loadGeneration else { return }
-                self.olderTurnsTotal = page.total
-                TimelineReducer.loadTurns(&self.state, page.items)
-                self.objectWillChange.send()
-                await self.loadTurnDetails(
-                    page.items.sorted { $0.createdAt > $1.createdAt },
-                    generation: generation
-                )
-                self.writeCacheNow()
-            } catch {
-                // A failed older page retries on the next near-top pass.
+        defer { olderFetchInFlight = false }
+        let generation = loadGeneration
+        do {
+            let page = try await repository.turnPage(
+                sessionID: sessionID,
+                limit: SessionRepository.turnPageSize,
+                offset: loaded
+            )
+            var histories: [TurnHistory] = []
+            for turn in page.items {
+                histories.append(try await fetchTurnHistory(turn))
+                guard generation == loadGeneration else { return }
             }
+            guard generation == loadGeneration else { return }
+            olderTurnsTotal = page.total
+            applyHistories(histories)
+            loadError = nil
+            writeCacheNow()
+        } catch {
+            loadError = (error as? LocalizedError)?.errorDescription
+                ?? "Loading older turns failed. Pull down to retry."
         }
     }
 
@@ -1070,6 +1120,7 @@ final class SessionConsoleModel: ObservableObject {
         // page lands — merging inserts every turn into the state, so a
         // check against the state afterwards would never find a "new" turn.
         let knownTurnIDs = Set(state.turns.keys)
+        let previouslyActive = Set(state.turns.values.filter { !$0.turn.isTerminal }.map { $0.turn.turnID })
         do {
             let page = try await repository.turnPage(
                 sessionID: sessionID,
@@ -1081,26 +1132,25 @@ final class SessionConsoleModel: ObservableObject {
             TimelineReducer.loadTurns(&state, page.items)
             objectWillChange.send()
 
-            let fresh = page.items.filter { !knownTurnIDs.contains($0.turnID) }
-            await loadTurnDetails(fresh.sorted { $0.createdAt > $1.createdAt }, generation: generation)
+            let changed = page.items.filter {
+                !knownTurnIDs.contains($0.turnID)
+                    || (previouslyActive.contains($0.turnID) && $0.isTerminal)
+            }
+            var histories: [TurnHistory] = []
+            for turn in changed {
+                histories.append(try await fetchTurnHistory(turn))
+                guard generation == loadGeneration else { return }
+            }
+            applyHistories(histories)
 
-            for turn in page.items where knownTurnIDs.contains(turn.turnID) {
-                if turn.isTerminal {
-                    // Snapshot replaces the records for turns whose end we
-                    // may have missed; cheap and authoritative.
-                    if let snapshot = try? await repository.snapshot(
-                        sessionID: sessionID, turnID: turn.turnID
-                    ), generation == loadGeneration {
-                        TimelineReducer.loadSnapshot(&state, turnID: turn.turnID, snapshot: snapshot)
-                    }
-                } else {
+            for turn in page.items where knownTurnIDs.contains(turn.turnID)
+                && !turn.isTerminal {
                     await replayEvents(
                         sessionID: sessionID,
                         turnID: turn.turnID,
                         fromSeq: seqCursors[turn.turnID] ?? 0,
                         generation: generation
                     )
-                }
             }
             let queue = try await repository.queue(sessionID: sessionID)
             guard generation == loadGeneration else { return }

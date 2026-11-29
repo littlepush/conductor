@@ -78,7 +78,7 @@ struct TimelineReadingPosition: Equatable, Sendable {
         return .bottom
     }
 
-    /// Alias used by the visible-turn window (issue #315 N6).
+    /// Finds the loaded turn nearest the reader's top edge.
     static func topmostTurn(
         in rowFrames: [String: CGRect], viewportMinY: CGFloat, tolerance: CGFloat
     ) -> String? {
@@ -200,28 +200,17 @@ struct MessageTimelineView: View {
     /// Reports the current position as the reader scrolls (nil on iPhone —
     /// positions are only kept per session on the Pad shell).
     var onReadingPositionChanged: ((TimelineReadingPosition) -> Void)? = nil
-    /// The reader approached the top of the loaded content (issue #315):
-    /// the model answers with the next older turn page, or ignores the call
-    /// when a fetch is in flight or the session start is reached.
-    var onLoadOlderTurns: (() -> Void)? = nil
+    /// Pulling down at the top explicitly requests one complete older page.
+    var onLoadOlderTurns: (() async -> Void)? = nil
 
     /// Gap below which the reader counts as sitting on the tail.
     private static let bottomThreshold: CGFloat = 40
     /// Tolerance when matching a turn's top edge against the viewport top.
     private static let anchorTolerance: CGFloat = 40
-    /// Distance from the loaded content's top that asks for older turns —
-    /// about a screen ahead, so the page usually lands before the reader
-    /// reaches the edge.
-    private static let olderLoadThreshold: CGFloat = 600
 
     @State private var contentBottomY: CGFloat = 0
     @State private var viewportFrame: CGRect = .zero
     @State private var rowFrames: [String: CGRect] = [:]
-    /// Issue #315 N6: only turns inside this index window render their real
-    /// sections; the window follows the reader so scrollTo never has to
-    /// materialize the whole history.
-    @State private var windowBaseIndex = 0
-    @State private var windowAnchorTurnID: String? = nil
     @State private var followState = TimelineFollowState()
     @State private var unreadTail = false
     @State private var lastContentSignature = 0
@@ -240,24 +229,6 @@ struct MessageTimelineView: View {
 
     @Environment(\.skinPalette) private var palette
 
-    /// The visible turn window: 30 turns around the reading position (or
-    /// the first 30 when nothing has anchored yet). Keeps a short history
-    /// rendering cheaply and a long one scrollable without materializing
-    /// every section.
-    private var visibleWindow: [String] {
-        let order = state.order
-        guard !order.isEmpty else { return [] }
-        let radius = 15
-        var base = 0
-        if let anchor = windowAnchorTurnID,
-           let idx = order.firstIndex(of: anchor) {
-            base = idx
-        }
-        let lower = max(0, base - radius)
-        let upper = min(order.count, base + radius + 1)
-        return Array(order[lower..<upper])
-    }
-
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
@@ -269,8 +240,7 @@ struct MessageTimelineView: View {
                             .frame(maxWidth: .infinity, alignment: .center)
                             .padding(.top, 40)
                     }
-                    ForEach(Array(visibleWindow.enumerated()), id: \.element) { windowIndex, turnID in
-                        let index = state.order.firstIndex(of: turnID) ?? windowIndex
+                    ForEach(Array(state.order.enumerated()), id: \.element) { index, turnID in
                         if let entry = state.turns[turnID] {
                             turnSection(entry, number: index + 1)
                                 .id(turnID)
@@ -293,6 +263,15 @@ struct MessageTimelineView: View {
                     }
                 )
             }
+            .refreshable {
+                guard let onLoadOlderTurns else { return }
+                olderLoadAnchorRowID = TimelineReadingPosition.topmostTurn(
+                    in: rowFrames,
+                    viewportMinY: viewportFrame.minY,
+                    tolerance: Self.anchorTolerance
+                ) ?? state.order.first
+                await onLoadOlderTurns()
+            }
             // Issue #314 P1: dragging the timeline dismisses the keyboard.
             // The SwiftUI scrollDismissesKeyboard modifier segfaults this
             // runtime inside ScrollViewReader + LazyVStack, so the UIKit
@@ -304,10 +283,6 @@ struct MessageTimelineView: View {
                     Button {
                         unreadTail = false
                         followState.requestBottomFollow()
-                        // N6: point the window at the tail before jumping
-                        // so the scroll target exists without materializing
-                        // the whole history.
-                        windowAnchorTurnID = state.order.last
                         withAnimation {
                             proxy.scrollTo("timeline-bottom", anchor: .bottom)
                         }
@@ -343,7 +318,6 @@ struct MessageTimelineView: View {
             .onPreferenceChange(TimelineRowFrameKey.self) { value in
                 rowFrames = value
                 recomputeFollow(proxy: proxy)
-                updateWindowAnchor()
             }
             .onChange(of: contentSignature) { signature in
                 // Streaming appends change the signature without adding rows.
@@ -385,17 +359,6 @@ struct MessageTimelineView: View {
         }
     }
 
-    /// The topmost rendered turn whose frame reaches the viewport becomes
-    /// the window anchor; the window then centers on the reader.
-    private func updateWindowAnchor() {
-        guard let topmost = TimelineReadingPosition.topmostTurn(
-            in: rowFrames,
-            viewportMinY: viewportFrame.minY,
-            tolerance: Self.anchorTolerance
-        ), topmost != windowAnchorTurnID else { return }
-        windowAnchorTurnID = topmost
-    }
-
     private func recomputeFollow(proxy: ScrollViewProxy) {
         if !firstFillSettled {
             guard settleFirstFill(proxy: proxy) else { return }
@@ -413,29 +376,7 @@ struct MessageTimelineView: View {
         if followState.isNearBottom {
             unreadTail = false
         }
-        updateOlderPages()
         reportReadingPosition()
-    }
-
-    /// Near the loaded content's top: ask the model for the older turn page
-    /// (issue #315). The call is cheap to repeat — the model ignores it
-    /// while a fetch is in flight or when the session start is reached. The
-    /// row the reader sits on is captured once per pass; when the older
-    /// content prepends, `state.order.count` changes and the handler scrolls
-    /// that row back under the top edge so the position never jumps.
-    private func updateOlderPages() {
-        guard viewportFrame.minY < Self.olderLoadThreshold else {
-            olderLoadAnchorRowID = nil
-            return
-        }
-        if olderLoadAnchorRowID == nil {
-            olderLoadAnchorRowID = TimelineReadingPosition.topmostTurn(
-                in: rowFrames,
-                viewportMinY: viewportFrame.minY,
-                tolerance: Self.anchorTolerance
-            ) ?? state.order.first
-        }
-        onLoadOlderTurns?()
     }
 
     /// The one-time first fill: the console opens on the latest turn (the
@@ -452,12 +393,10 @@ struct MessageTimelineView: View {
         followState.settle(at: target)
         switch target {
         case .top:
-            windowAnchorTurnID = state.order.first
+            proxy.scrollTo(state.order.first, anchor: .top)
         case .bottom:
-            windowAnchorTurnID = state.order.last
             proxy.scrollTo("timeline-bottom", anchor: .bottom)
         case .row(let anchor):
-            windowAnchorTurnID = anchor
             proxy.scrollTo(anchor, anchor: .top)
         }
         return true

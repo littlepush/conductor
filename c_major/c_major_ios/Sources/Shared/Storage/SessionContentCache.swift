@@ -9,14 +9,14 @@ import Foundation
 /// discarded and rebuilt from the network, never crashed on.
 struct SessionContentCache: Sendable {
     /// Bump when TimelineState's coding shape changes.
-    static let schemaVersion = 1
+    static let schemaVersion = 2
     /// Sessions kept per server; a save evicts beyond this by oldest write.
     static let sessionCapacity = 40
 
     /// What one cached session holds: the state plus the event-replay
     /// cursors, so a reopened running turn resumes from where it stopped
     /// instead of replaying from zero.
-    struct Entry: Codable {
+    struct Entry: Codable, Sendable {
         var schema: Int
         var savedAt: Date
         var state: TimelineState
@@ -110,7 +110,7 @@ struct SessionContentCache: Sendable {
     /// Server and session ids are server-assigned slugs; anything outside a
     /// conservative filename alphabet is escaped so the id can never escape
     /// the cache directory.
-    private static func pathComponent(_ raw: String) -> String {
+    fileprivate static func pathComponent(_ raw: String) -> String {
         raw.map { character -> String in
             if let ascii = character.asciiValue,
                (0x41...0x5A).contains(Int(ascii))
@@ -142,5 +142,102 @@ struct SessionContentCache: Sendable {
         for (url, _) in dated.prefix(dated.count - Self.sessionCapacity) {
             try? FileManager.default.removeItem(at: url)
         }
+    }
+}
+
+/// Complete terminal turns are stored individually in the system caches
+/// directory. Reads refresh the file's modification date; the 500 most
+/// recently used entries are retained across all servers and sessions.
+actor TerminalTurnCache {
+    static let capacity = 500
+    static let shared = TerminalTurnCache(
+        directory: FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("conductor", isDirectory: true)
+    )
+
+    private struct Record: Codable {
+        let schema: Int
+        let entry: TurnEntry
+    }
+
+    private let directory: URL
+    private let files: FileManager
+
+    init(directory: URL, files: FileManager = .default) {
+        self.directory = directory.appendingPathComponent("terminal-turns", isDirectory: true)
+        self.files = files
+    }
+
+    func load(serverID: String, sessionID: String, turnID: String) -> TurnEntry? {
+        let url = fileURL(serverID: serverID, sessionID: sessionID, turnID: turnID)
+        guard let data = try? Data(contentsOf: url),
+              let record = try? JSONDecoder().decode(Record.self, from: data),
+              record.schema == SessionContentCache.schemaVersion,
+              record.entry.turn.isTerminal,
+              record.entry.turn.turnID == turnID else { return nil }
+        try? files.setAttributes([.modificationDate: Date()], ofItemAtPath: url.path)
+        return record.entry
+    }
+
+    func save(_ entry: TurnEntry, serverID: String, sessionID: String) {
+        guard entry.turn.isTerminal else { return }
+        let url = fileURL(
+            serverID: serverID, sessionID: sessionID, turnID: entry.turn.turnID
+        )
+        try? files.createDirectory(
+            at: url.deletingLastPathComponent(), withIntermediateDirectories: true
+        )
+        guard let data = try? JSONEncoder().encode(Record(
+            schema: SessionContentCache.schemaVersion, entry: entry
+        )) else { return }
+        guard (try? data.write(to: url, options: .atomic)) != nil else { return }
+        evictIfNeeded()
+    }
+
+    private func fileURL(serverID: String, sessionID: String, turnID: String) -> URL {
+        directory
+            .appendingPathComponent(SessionContentCache.pathComponent(serverID), isDirectory: true)
+            .appendingPathComponent(SessionContentCache.pathComponent(sessionID), isDirectory: true)
+            .appendingPathComponent("\(SessionContentCache.pathComponent(turnID)).json")
+    }
+
+    private func evictIfNeeded() {
+        guard let enumerator = files.enumerator(
+            at: directory, includingPropertiesForKeys: [.contentModificationDateKey]
+        ) else { return }
+        let entries = enumerator.compactMap { item -> (URL, Date)? in
+            guard let url = item as? URL, url.pathExtension == "json",
+                  let date = try? url.resourceValues(forKeys: [.contentModificationDateKey])
+                    .contentModificationDate else { return nil }
+            return (url, date)
+        }.sorted { a, b in
+            a.1 == b.1 ? a.0.path < b.0.path : a.1 < b.1
+        }
+        guard entries.count > Self.capacity else { return }
+        for (url, _) in entries.prefix(entries.count - Self.capacity) {
+            try? files.removeItem(at: url)
+        }
+    }
+}
+
+/// Serializes cache writes away from the main actor. A late scheduled task
+/// cannot replace a newer snapshot of the same session.
+actor SessionCacheWriter {
+    private let cache: SessionContentCache
+    private var latestRevision = 0
+
+    init(cache: SessionContentCache) {
+        self.cache = cache
+    }
+
+    func save(
+        _ entry: SessionContentCache.Entry,
+        revision: Int,
+        serverID: String,
+        sessionID: String
+    ) {
+        guard revision > latestRevision else { return }
+        latestRevision = revision
+        cache.save(entry, serverID: serverID, sessionID: sessionID)
     }
 }

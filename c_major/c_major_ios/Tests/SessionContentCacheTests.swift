@@ -63,6 +63,15 @@ final class SessionContentCacheTests: XCTestCase {
         XCTAssertEqual(loaded?.schema, SessionContentCache.schemaVersion)
     }
 
+    func testOlderScheduledWriteCannotReplaceNewerState() async {
+        let cache = SessionContentCache(directory: directory)
+        let writer = SessionCacheWriter(cache: cache)
+        await writer.save(entry(turnCount: 3), revision: 2, serverID: "srv", sessionID: "cs_1")
+        await writer.save(entry(turnCount: 1), revision: 1, serverID: "srv", sessionID: "cs_1")
+
+        XCTAssertEqual(cache.load(serverID: "srv", sessionID: "cs_1")?.state.order.count, 3)
+    }
+
     func testMissingOrForeignSchemaDiscards() {
         let cache = SessionContentCache(directory: directory)
         XCTAssertNil(cache.load(serverID: "srv", sessionID: "cs_missing"))
@@ -113,5 +122,28 @@ final class SessionContentCacheTests: XCTestCase {
         )
 
         XCTAssertEqual(cache.loadList(serverID: "srv")?.openedOrder, ["cs_1"])
+    }
+
+    func testTerminalTurnCacheKeepsFiveHundredRecentlyUsedTurns() async throws {
+        let cache = TerminalTurnCache(directory: directory)
+        let turns = entry(turnCount: TerminalTurnCache.capacity + 1).state.turns
+        for index in 0..<TerminalTurnCache.capacity {
+            let turn = try XCTUnwrap(turns["tn_\(index)"])
+            await cache.save(turn, serverID: "srv", sessionID: "cs_1")
+        }
+        try await Task.sleep(nanoseconds: 20_000_000)
+        let touched = await cache.load(serverID: "srv", sessionID: "cs_1", turnID: "tn_0")
+        XCTAssertNotNil(touched)
+        try await Task.sleep(nanoseconds: 20_000_000)
+        let newest = try XCTUnwrap(turns["tn_500"])
+        await cache.save(newest, serverID: "another-srv", sessionID: "cs_2")
+
+        let preserved = await cache.load(serverID: "srv", sessionID: "cs_1", turnID: "tn_0")
+        let latest = await cache.load(serverID: "another-srv", sessionID: "cs_2", turnID: "tn_500")
+        XCTAssertNotNil(preserved)
+        XCTAssertNotNil(latest)
+        let files = FileManager.default.enumerator(at: directory, includingPropertiesForKeys: nil)?
+            .compactMap { $0 as? URL }.filter { $0.pathExtension == "json" } ?? []
+        XCTAssertEqual(files.count, TerminalTurnCache.capacity)
     }
 }

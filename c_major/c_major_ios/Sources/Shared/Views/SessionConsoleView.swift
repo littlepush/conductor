@@ -374,56 +374,61 @@ struct ConsoleBodyView: View {
         // The timeline owns the only scroll container on this screen. The
         // waiting summary stays below the session header and above the
         // reading flow. The queue and composer remain pinned below it.
-        MessageTimelineView(
-            state: model.state,
-            collapsedGroups: model.collapsedGroups,
-            onToggleGroup: { key in
-                if model.collapsedGroups.contains(key) {
-                    model.collapsedGroups.remove(key)
-                } else {
-                    model.collapsedGroups.insert(key)
+        if model.phase == .connecting || model.phase == .loading {
+            ProgressView("Loading the latest turns")
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            MessageTimelineView(
+                state: model.state,
+                collapsedGroups: model.collapsedGroups,
+                onToggleGroup: { key in
+                    if model.collapsedGroups.contains(key) {
+                        model.collapsedGroups.remove(key)
+                    } else {
+                        model.collapsedGroups.insert(key)
+                    }
+                },
+                onOpenFile: handleFileAction,
+                onOpenWebLink: { url in services.webPages.open(url: url) },
+                artifactsByTurn: model.artifactsByTurn,
+                transitionsByTurn: model.transitionsByTurn,
+                artifactsLoadKey: { entry in model.artifactsLoadKey(for: entry) },
+                onLoadArtifacts: { turnID, loadKey in
+                    await model.loadArtifactsIfStale(turnID: turnID, loadKey: loadKey)
+                },
+                onLoadTransitions: { turnID, loadKey in
+                    await model.loadTransitionsIfStale(turnID: turnID, loadKey: loadKey)
+                },
+                onOpenArtifact: routeArtifactPreview,
+                onOpenArtifacts: routeArtifactsList,
+                onOpenTurnDetails: routeTurnDetails,
+                followRequestID: model.timelineFollowRequestID,
+                savedReadingPosition: savedReadingPosition,
+                onReadingPositionChanged: onReadingPositionChanged,
+                onLoadOlderTurns: { await model.loadOlderTurns() }
+            )
+            .overlay(alignment: .bottom) {
+                if !isPad, !model.state.queue.isEmpty, deckStage != .collapsed {
+                    QueueDeckPanel(
+                        items: model.state.queue,
+                        busyQueueIDs: busyQueueIDs,
+                        stage: deckStage,
+                        onStageChange: { newStage in
+                            withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
+                                deckStage = newStage
+                            }
+                        },
+                        onCollapse: collapseDeck,
+                        onRun: { item in Task { await model.runQueuedNow(item) } },
+                        onEdit: { item in
+                            collapseDeck()
+                            Task { await model.withdrawQueued(item, refill: true) }
+                        },
+                        onRemove: { item in Task { await model.withdrawQueued(item, refill: false) } }
+                    )
+                    .padding(.horizontal, 12)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
-            },
-            onOpenFile: handleFileAction,
-            onOpenWebLink: { url in services.webPages.open(url: url) },
-            artifactsByTurn: model.artifactsByTurn,
-            transitionsByTurn: model.transitionsByTurn,
-            artifactsLoadKey: { entry in model.artifactsLoadKey(for: entry) },
-            onLoadArtifacts: { turnID, loadKey in
-                await model.loadArtifactsIfStale(turnID: turnID, loadKey: loadKey)
-            },
-            onLoadTransitions: { turnID, loadKey in
-                await model.loadTransitionsIfStale(turnID: turnID, loadKey: loadKey)
-            },
-            onOpenArtifact: routeArtifactPreview,
-            onOpenArtifacts: routeArtifactsList,
-            onOpenTurnDetails: routeTurnDetails,
-            followRequestID: model.timelineFollowRequestID,
-            savedReadingPosition: savedReadingPosition,
-            onReadingPositionChanged: onReadingPositionChanged,
-            onLoadOlderTurns: { model.loadOlderTurns() }
-        )
-        .overlay(alignment: .bottom) {
-            if !isPad, !model.state.queue.isEmpty, deckStage != .collapsed {
-                QueueDeckPanel(
-                    items: model.state.queue,
-                    busyQueueIDs: busyQueueIDs,
-                    stage: deckStage,
-                    onStageChange: { newStage in
-                        withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
-                            deckStage = newStage
-                        }
-                    },
-                    onCollapse: collapseDeck,
-                    onRun: { item in Task { await model.runQueuedNow(item) } },
-                    onEdit: { item in
-                        collapseDeck()
-                        Task { await model.withdrawQueued(item, refill: true) }
-                    },
-                    onRemove: { item in Task { await model.withdrawQueued(item, refill: false) } }
-                )
-                .padding(.horizontal, 12)
-                .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
         if let error = model.loadError {

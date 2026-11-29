@@ -46,6 +46,14 @@ and account state. It does not reimplement server write validation. Conflicting
 template saves retain local edits and require the user to reload before another
 write attempt.
 
+The console fetches the newest three complete turns before showing its timeline.
+Pull down at the top to fetch each older group of three turns. Fetching and
+assembling a group finishes before it appears in the native lazy scroll view.
+Complete terminal turns are cached individually in the system caches directory,
+with a device-wide limit of 500 turns. Cache reads refresh the least recently
+used order. The session cache keeps only the newest three turns for an offline
+reopen; active turns are refreshed from Podium.
+
 ## Build and test
 
 Open the project from the repository root:
