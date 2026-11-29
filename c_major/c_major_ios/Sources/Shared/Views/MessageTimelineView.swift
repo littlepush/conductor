@@ -462,45 +462,43 @@ struct TurnHeaderView: View {
 
     var body: some View {
         let isPad = UIDevice.current.userInterfaceIdiom == .pad
-        TimelineView(.periodic(from: .now, by: 1)) { context in
-            HStack(spacing: 0) {
-                CampusIconButton(
-                    systemImage: expanded ? "chevron.down" : "chevron.right",
-                    accessibilityLabel: expanded
-                        ? "Collapse Turn \(number)" : "Expand Turn \(number)",
-                    fontSize: 12,
-                    style: .quiet,
-                    action: onToggle
-                )
+        return HStack(spacing: 0) {
+            CampusIconButton(
+                systemImage: expanded ? "chevron.down" : "chevron.right",
+                accessibilityLabel: expanded
+                    ? "Collapse Turn \(number)" : "Expand Turn \(number)",
+                fontSize: 12,
+                style: .quiet,
+                action: onToggle
+            )
 
-                Button(action: onSelect) {
-                    CampusDataRow(
-                        title: String(format: "Turn %02d", number),
-                        detail: promptTitle,
-                        titleStyle: .control,
-                        titleColor: statusColor
-                    ) {
-                        if entry.turn.isActive {
-                            Text(TurnPresentation.statusLabel(entry.turn.status))
-                                .campusTextStyle(.metadata)
-                                .foregroundStyle(statusColor)
-                        } else {
-                            Text(TurnPresentation.duration(
-                                startedAt: entry.turn.startedAt,
-                                createdAt: entry.turn.createdAt,
-                                finishedAt: entry.turn.finishedAt,
-                                now: context.date
-                            ))
+            Button(action: onSelect) {
+                CampusDataRow(
+                    title: String(format: "Turn %02d", number),
+                    detail: promptTitle,
+                    titleStyle: .control,
+                    titleColor: statusColor
+                ) {
+                    if entry.turn.isActive {
+                        Text(TurnPresentation.statusLabel(entry.turn.status))
                             .campusTextStyle(.metadata)
-                            .foregroundStyle(palette.color(.textSecondary))
-                        }
+                            .foregroundStyle(statusColor)
+                    } else {
+                        Text(TurnPresentation.duration(
+                            startedAt: entry.turn.startedAt,
+                            createdAt: entry.turn.createdAt,
+                            finishedAt: entry.turn.finishedAt,
+                            now: Date()
+                        ))
+                        .campusTextStyle(.metadata)
+                        .foregroundStyle(palette.color(.textSecondary))
                     }
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Show Turn \(number) details")
             }
-            .padding(.leading, CampusSessionLayoutMetrics.turnHeaderLeadingOffset(isPad: isPad))
+            .buttonStyle(.plain)
+            .accessibilityLabel("Show Turn \(number) details")
         }
+        .padding(.leading, CampusSessionLayoutMetrics.turnHeaderLeadingOffset(isPad: isPad))
     }
 
     private var promptTitle: String? {
@@ -529,34 +527,32 @@ struct JobHeaderView: View {
     @Environment(\.skinPalette) private var palette
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 1)) { context in
-            CampusDataRow(
-                title: String(
-                    format: "Job %02d · %@",
-                    number,
-                    job.agent ?? job.provider ?? job.stepID ?? job.kind
-                ),
-                systemImage: TurnPresentation.statusSymbol(job.status),
-                titleStyle: .command
-            ) {
-                if job.status == "running" || job.status == "pending" {
-                    Label(
-                        TurnPresentation.statusLabel(job.status),
-                        systemImage: "waveform.path.ecg"
-                    )
-                    .labelStyle(.titleAndIcon)
-                    .campusTextStyle(.metadata)
-                    .foregroundStyle(statusColor)
-                } else {
-                    Text(TurnPresentation.duration(
-                        startedAt: job.startedAt,
-                        createdAt: job.createdAt,
-                        finishedAt: job.finishedAt,
-                        now: context.date
-                    ))
-                    .campusTextStyle(.metadata)
-                    .foregroundStyle(palette.color(.textSecondary))
-                }
+        CampusDataRow(
+            title: String(
+                format: "Job %02d · %@",
+                number,
+                job.agent ?? job.provider ?? job.stepID ?? job.kind
+            ),
+            systemImage: TurnPresentation.statusSymbol(job.status),
+            titleStyle: .command
+        ) {
+            if job.status == "running" || job.status == "pending" {
+                Label(
+                    TurnPresentation.statusLabel(job.status),
+                    systemImage: "waveform.path.ecg"
+                )
+                .labelStyle(.titleAndIcon)
+                .campusTextStyle(.metadata)
+                .foregroundStyle(statusColor)
+            } else {
+                Text(TurnPresentation.duration(
+                    startedAt: job.startedAt,
+                    createdAt: job.createdAt,
+                    finishedAt: job.finishedAt,
+                    now: Date()
+                ))
+                .campusTextStyle(.metadata)
+                .foregroundStyle(palette.color(.textSecondary))
             }
         }
     }
@@ -863,29 +859,27 @@ struct ToolCallRowView: View {
     }
 
     private var toolHeader: some View {
-        TimelineView(.periodic(from: .now, by: 1)) { context in
-            CampusDataRow(
-                title: tool.title ?? tool.name ?? tool.kind ?? "Tool call",
-                customLeading: AnyView(toolStatusIndicator),
-                titleStyle: .command,
-                isExpanded: details.isEmpty ? nil : detailsExpanded,
-                onToggleExpansion: details.isEmpty ? nil : { detailsExpanded.toggle() }
-            ) {
-                Text(tool.isTerminal
-                    ? TurnPresentation.duration(
-                        startedAt: tool.startedAt,
-                        createdAt: tool.startedAt ?? tool.endedAt ?? "",
-                        finishedAt: tool.endedAt,
-                        now: context.date
-                    )
-                    : "Active")
-                    .campusTextStyle(.metadata)
-                    .foregroundStyle(tool.isTerminal
-                        ? palette.color(.textSecondary)
-                        : statusColor)
-            }
-            .contentShape(Rectangle())
+        CampusDataRow(
+            title: tool.title ?? tool.name ?? tool.kind ?? "Tool call",
+            customLeading: AnyView(toolStatusIndicator),
+            titleStyle: .command,
+            isExpanded: details.isEmpty ? nil : detailsExpanded,
+            onToggleExpansion: details.isEmpty ? nil : { detailsExpanded.toggle() }
+        ) {
+            Text(tool.isTerminal
+                ? TurnPresentation.duration(
+                    startedAt: tool.startedAt,
+                    createdAt: tool.startedAt ?? tool.endedAt ?? "",
+                    finishedAt: tool.endedAt,
+                    now: Date()
+                )
+                : "Active")
+                .campusTextStyle(.metadata)
+                .foregroundStyle(tool.isTerminal
+                    ? palette.color(.textSecondary)
+                    : statusColor)
         }
+        .contentShape(Rectangle())
     }
 
     @ViewBuilder

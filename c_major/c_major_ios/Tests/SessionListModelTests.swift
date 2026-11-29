@@ -86,6 +86,35 @@ final class SessionListModelTests: XCTestCase {
         XCTAssertEqual(SessionRowStatus.of(model.rows[1].session), .failed)
     }
 
+    func testReloadPublishesRowsAfterBothListsFinish() async throws {
+        MockURLProtocol.handler = { request in
+            let response = HTTPURLResponse(
+                url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1",
+                headerFields: ["Content-Type": "application/json"]
+            )!
+            if request.url?.path == "/api/opened-sessions" {
+                Thread.sleep(forTimeInterval: 0.25)
+                return (response, Data(#"{"items": [], "total": 0}"#.utf8))
+            }
+            return (response, Data("""
+            {"items": [{"session_id": "cs_1", "title": "Ready", "default_provider": null,
+              "default_workdir": null, "created_at": "2026-11-01T10:00:00.000Z",
+              "updated_at": "2026-11-01T10:00:00.000Z", "active_turn": null,
+              "last_turn_status": null, "last_turn_created_at": null}], "total": 1}
+            """.utf8))
+        }
+        let model = makeModel()
+        let loading = Task { await model.reload() }
+        try await Task.sleep(nanoseconds: 100_000_000)
+
+        XCTAssertTrue(model.isLoading)
+        XCTAssertTrue(model.rows.isEmpty)
+
+        await loading.value
+        XCTAssertFalse(model.isLoading)
+        XCTAssertEqual(model.rows.map(\.session.title), ["Ready"])
+    }
+
     func testSearchUsesServerQParameter() async throws {
         installListHandler()
         let client = PodiumClient(
@@ -163,6 +192,36 @@ final class SessionListModelTests: XCTestCase {
         let model = makeModel()
         await model.reload()
         XCTAssertEqual(model.rows.map { $0.session.sessionID }, ["cs_open", "cs_page"])
+        XCTAssertEqual(detailCount.value, 0)
+    }
+
+    func testReloadWaitsForPageBeforeFetchingOpenedDetails() async {
+        let detailCount = RequestCounter()
+        MockURLProtocol.handler = { request in
+            let path = request.url?.path ?? ""
+            let response = HTTPURLResponse(
+                url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1",
+                headerFields: ["Content-Type": "application/json"]
+            )!
+            if path == "/api/sessions" {
+                Thread.sleep(forTimeInterval: 0.2)
+                return (response, Data("""
+                {"items": [{"session_id": "cs_1", "title": "Ready", "default_provider": null,
+                  "default_workdir": null, "created_at": "2026-11-01T10:00:00.000Z",
+                  "updated_at": "2026-11-01T10:00:00.000Z", "active_turn": null,
+                  "last_turn_status": null, "last_turn_created_at": null}], "total": 1}
+                """.utf8))
+            }
+            if path == "/api/opened-sessions" {
+                return (response, Data(#"{"items": [{"session_id": "cs_1", "opened_at": "2026-11-01T12:00:00.000Z"}], "total": 1}"#.utf8))
+            }
+            detailCount.increment()
+            return (response, Data(#"{"error":{"code":"not_found","message":"no route"}}"#.utf8))
+        }
+
+        let model = makeModel()
+        await model.reload()
+        XCTAssertEqual(model.rows.map(\.session.sessionID), ["cs_1"])
         XCTAssertEqual(detailCount.value, 0)
     }
 

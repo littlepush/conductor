@@ -84,9 +84,6 @@ final class SessionListModel: ObservableObject {
     /// In-flight refresh count; `isLoading` stays true while either read is
     /// running.
     private var pendingRefreshes = 0
-    /// A full reload lets the opened-list response supply missing session
-    /// summaries before any fallback detail requests begin.
-    private var coordinatedReloads = 0
 
     init(
         server: ServerConnection,
@@ -211,18 +208,62 @@ final class SessionListModel: ObservableObject {
         }
     }
 
-    /// Entry, reconnect, search change and pull-to-refresh: both lists are
-    /// re-read. The reads interleave on the network; each applies under its
-    /// own generation guard.
+    /// Entry, reconnect, search change and pull-to-refresh: fetch both lists
+    /// together and publish their combined rows once. The opened response
+    /// can then use the page's sessions before requesting missing details.
     func reload() async {
         if SettingsVisualFixture.usesMessageData {
             return
         }
-        coordinatedReloads += 1
-        defer { coordinatedReloads -= 1 }
-        async let sessions: Void = refreshSessions()
-        async let opened: Void = refreshOpened()
-        _ = await (sessions, opened)
+        sessionsGeneration += 1
+        openedGeneration += 1
+        let sessionsRequest = sessionsGeneration
+        let openedRequest = openedGeneration
+        beginRefresh()
+        defer { endRefresh() }
+
+        let query = effectiveQuery()
+        let sessionsTask = Task {
+            try await repository.listSessions(limit: Self.pageSize, offset: 0, query: query)
+        }
+        let openedTask = Task { try await repository.openedSessions(includeSession: true) }
+        let sessionsResult = await sessionsTask.result
+        let openedResult = await openedTask.result
+        let applySessions = sessionsRequest == sessionsGeneration
+        let applyOpenedList = openedRequest == openedGeneration
+        guard applySessions || applyOpenedList else { return }
+
+        if applySessions {
+            switch sessionsResult {
+            case .success(let page):
+                pagedSessions = page.items
+                loadedFromPages = page.items.count
+                total = page.total
+                let pageIDs = Set(pagedSessions.map { $0.sessionID })
+                extraSessions.removeAll { pageIDs.contains($0.sessionID) }
+                sessionsError = nil
+            case .failure(let failure):
+                sessionsError = (failure as? LocalizedError)?.errorDescription
+                    ?? "Loading the sessions failed."
+            }
+        }
+        if applyOpenedList {
+            switch openedResult {
+            case .success(let opened):
+                applyOpened(opened)
+                openedError = nil
+            case .failure(let failure):
+                openedError = (failure as? LocalizedError)?.errorDescription
+                    ?? "Loading the opened sessions failed."
+            }
+        }
+
+        await syncOpenedExtras()
+        guard (applySessions && sessionsRequest == sessionsGeneration)
+                || (applyOpenedList && openedRequest == openedGeneration) else { return }
+        rebuildRows()
+        saveListCache()
+        publishError()
     }
 
     /// Re-reads the session list for the current search (§4.3).
@@ -253,9 +294,7 @@ final class SessionListModel: ObservableObject {
             total = page.total
             let pageIDs = Set(pagedSessions.map { $0.sessionID })
             extraSessions.removeAll { pageIDs.contains($0.sessionID) }
-            if coordinatedReloads == 0 {
-                await syncOpenedExtras()
-            }
+            await syncOpenedExtras()
             guard generation == sessionsGeneration else { return }
             rebuildRows()
             saveListCache()
@@ -284,23 +323,7 @@ final class SessionListModel: ObservableObject {
         do {
             let opened = try await repository.openedSessions(includeSession: true)
             guard generation == openedGeneration else { return }
-            var byID = [String: String]()
-            var order = [String]()
-            var sessionsByID = [String: SessionItem]()
-            // The server returns the list newest-open first (api.md §4.6);
-            // keep that order for the opened section.
-            for item in opened.items {
-                if byID[item.sessionID] == nil {
-                    order.append(item.sessionID)
-                }
-                byID[item.sessionID] = item.openedAt
-                if let session = item.session {
-                    sessionsByID[item.sessionID] = session
-                }
-            }
-            openedAtByID = byID
-            openedOrder = order
-            openedSessionsByID = sessionsByID
+            applyOpened(opened)
             await syncOpenedExtras()
             guard generation == openedGeneration else { return }
             rebuildRows()
@@ -314,6 +337,24 @@ final class SessionListModel: ObservableObject {
                 publishError()
             }
         }
+    }
+
+    private func applyOpened(_ opened: OpenedSessionsResponse) {
+        var byID = [String: String]()
+        var order = [String]()
+        var sessionsByID = [String: SessionItem]()
+        for item in opened.items {
+            if byID[item.sessionID] == nil {
+                order.append(item.sessionID)
+            }
+            byID[item.sessionID] = item.openedAt
+            if let session = item.session {
+                sessionsByID[item.sessionID] = session
+            }
+        }
+        openedAtByID = byID
+        openedOrder = order
+        openedSessionsByID = sessionsByID
     }
 
     /// The sessions read is the home's primary read; its reason wins, and

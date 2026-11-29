@@ -23,6 +23,22 @@ struct NativeTimelineSection: Equatable {
     var revision = 0
 }
 
+/// A live turn normally adds rows at its end. Keep its existing cells and
+/// update only the rows whose content changed.
+struct NativeTimelineAppendPlan: Equatable {
+    let changedRows: [Int]
+    let appendedRows: Range<Int>
+
+    static func make(before: [NativeTimelineRow], after: [NativeTimelineRow]) -> Self? {
+        guard after.count >= before.count,
+              before.indices.allSatisfy({ before[$0].id == after[$0].id }) else { return nil }
+        return Self(
+            changedRows: before.indices.filter { before[$0] != after[$0] },
+            appendedRows: before.count..<after.count
+        )
+    }
+}
+
 /// Builds the table's data from one turn. A terminal turn can keep its
 /// section until its data or a disclosure choice actually changes.
 enum NativeTimelineRows {
@@ -255,6 +271,8 @@ struct NativeTimelineTable: UIViewRepresentable {
         private var lastFollowRequest = 0
         private var reportedPosition: TimelineReadingPosition?
         private var reportedUnread: Bool?
+        private var isApplyingBatch = false
+        private var pendingUpdate: NativeTimelineTable?
 
         init(_ parent: NativeTimelineTable) {
             self.parent = parent
@@ -342,6 +360,10 @@ struct NativeTimelineTable: UIViewRepresentable {
         }
 
         func update(_ next: NativeTimelineTable, table: UITableView) {
+            if isApplyingBatch {
+                pendingUpdate = next
+                return
+            }
             let oldSections = sections
             let oldPalette = parent.palette
             let wasNearBottom = isNearBottom(table)
@@ -365,15 +387,27 @@ struct NativeTimelineTable: UIViewRepresentable {
                 sections = next.sections
                 contentChanged = true
                 tailChanged = false
-                table.performBatchUpdates {
-                    table.insertSections(IndexSet(integersIn: 0..<inserted), with: .none)
-                } completion: { _ in
-                    let headers = table.indexPathsForVisibleRows?.filter {
-                        $0.section >= inserted && $0.row == 0
-                    } ?? []
-                    table.reloadRows(at: headers, with: .none)
-                    self.restore(position, in: table)
-                    self.reportPosition()
+                isApplyingBatch = true
+                UIView.performWithoutAnimation {
+                    table.performBatchUpdates {
+                        table.insertSections(IndexSet(integersIn: 0..<inserted), with: .none)
+                    } completion: { _ in
+                        let headers = table.indexPathsForVisibleRows?.filter {
+                            $0.section >= inserted && $0.row == 0
+                        } ?? []
+                        UIView.performWithoutAnimation {
+                            table.reloadRows(at: headers, with: .none)
+                        }
+                        if next.followRequestID > self.lastFollowRequest {
+                            self.scrollToBottom(table, animated: false)
+                            self.setUnread(false)
+                        } else {
+                            self.restore(position, in: table)
+                        }
+                        self.lastFollowRequest = next.followRequestID
+                        self.reportPosition()
+                        self.finishBatch(in: table)
+                    }
                 }
             } else if oldSections.map(\.turnID) != next.sections.map(\.turnID)
                 || oldPalette != next.palette {
@@ -384,41 +418,54 @@ struct NativeTimelineTable: UIViewRepresentable {
             } else {
                 sections = next.sections
                 var changed = [IndexPath]()
-                var changedSections = IndexSet()
+                var appended = [IndexPath]()
+                var requiresReload = false
                 for index in next.sections.indices
                 where oldSections[index].revision != next.sections[index].revision {
                     let before = oldSections[index].rows
                     let after = next.sections[index].rows
-                    if before.map(\.id) != after.map(\.id) {
-                        let previousRows = Dictionary(uniqueKeysWithValues: before.map {
-                            ($0.id, $0)
-                        })
-                        for row in after where previousRows[row.id] != row {
-                            heights.removeValue(forKey: row.id)
-                        }
-                        changedSections.insert(index)
-                    } else {
-                        for row in after.indices where before[row] != after[row] {
-                            heights.removeValue(forKey: after[row].id)
-                            changed.append(IndexPath(row: row, section: index))
-                        }
+                    guard let plan = NativeTimelineAppendPlan.make(before: before, after: after) else {
+                        requiresReload = true
+                        break
                     }
+                    for row in plan.changedRows {
+                        heights.removeValue(forKey: after[row].id)
+                        changed.append(IndexPath(row: row, section: index))
+                    }
+                    appended += plan.appendedRows.map { IndexPath(row: $0, section: index) }
                 }
-                if !changedSections.isEmpty || !changed.isEmpty {
+                if requiresReload {
                     contentChanged = true
-                    table.performBatchUpdates {
-                        if !changedSections.isEmpty {
-                            table.reloadSections(changedSections, with: .none)
+                    heights.removeAll()
+                    UIView.performWithoutAnimation { table.reloadData() }
+                    if !wasNearBottom { restore(position, in: table) }
+                } else if !appended.isEmpty || !changed.isEmpty {
+                    contentChanged = true
+                    isApplyingBatch = true
+                    UIView.performWithoutAnimation {
+                        table.performBatchUpdates {
+                            table.insertRows(at: appended, with: .none)
+                            table.reloadRows(at: changed, with: .none)
+                        } completion: { _ in
+                            if next.followRequestID > self.lastFollowRequest {
+                                self.scrollToBottom(table, animated: false)
+                                self.setUnread(false)
+                            } else if wasNearBottom {
+                                self.scrollToBottom(table, animated: false)
+                            } else {
+                                self.restore(position, in: table)
+                            }
+                            self.lastFollowRequest = next.followRequestID
+                            self.reportPosition()
+                            self.finishBatch(in: table)
                         }
-                        table.reloadRows(at: changed.filter {
-                            !changedSections.contains($0.section)
-                        }, with: .none)
-                    } completion: { _ in
-                        if wasNearBottom { self.scrollToBottom(table, animated: false) }
-                        else { self.restore(position, in: table) }
-                        self.reportPosition()
                     }
                 }
+            }
+
+            if isApplyingBatch {
+                if contentChanged, tailChanged, !wasNearBottom { setUnread(true) }
+                return
             }
 
             if !initialPositionApplied, !sections.isEmpty {
@@ -444,6 +491,16 @@ struct NativeTimelineTable: UIViewRepresentable {
                 scrollToBottom(table, animated: false)
             }
             lastFollowRequest = next.followRequestID
+        }
+
+        private func finishBatch(in table: UITableView) {
+            DispatchQueue.main.async { [weak self, weak table] in
+                guard let self, let table else { return }
+                let pending = self.pendingUpdate
+                self.pendingUpdate = nil
+                self.isApplyingBatch = false
+                if let pending { self.update(pending, table: table) }
+            }
         }
 
         private func reportPosition() {
