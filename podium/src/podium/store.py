@@ -598,7 +598,7 @@ class Store:
         await self._commit()
 
     async def list_sessions(
-        self, limit: int, offset: int, query: str | None = None
+        self, limit: int, offset: int, query: str | None = None, *, opened_only: bool = False
     ) -> tuple[
         list[
             tuple[
@@ -654,8 +654,12 @@ class Store:
             pattern = f"%{escaped}%"
             like_params = (pattern, pattern)
             where_clause = " WHERE s.title LIKE ? ESCAPE '\\' OR s.session_id LIKE ? ESCAPE '\\'"
+        join_clause = (
+            " JOIN opened_sessions o ON o.session_id = s.session_id" if opened_only else ""
+        )
+        order_clause = "o.opened_at DESC, s.session_id DESC" if opened_only else "s.rowid DESC"
         async with self._conn.execute(
-            f"SELECT COUNT(*) FROM sessions s{where_clause}", like_params
+            f"SELECT COUNT(*) FROM sessions s{join_clause}{where_clause}", like_params
         ) as cursor:
             total = (await cursor.fetchone())[0]
         async with self._conn.execute(
@@ -676,8 +680,8 @@ class Store:
             " WHERE t.session_id = s.session_id"
             " ORDER BY t.created_at ASC, t.rowid ASC LIMIT 1"
             ") AS _first_template_name"
-            f" FROM sessions s{where_clause}"
-            " ORDER BY s.rowid DESC LIMIT ? OFFSET ?",
+            f" FROM sessions s{join_clause}{where_clause}"
+            f" ORDER BY {order_clause} LIMIT ? OFFSET ?",
             (*NONTERMINAL_STATUSES, *like_params, limit, offset),
         ) as cursor:
             fetched = await cursor.fetchall()

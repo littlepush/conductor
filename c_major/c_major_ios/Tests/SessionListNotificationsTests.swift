@@ -128,6 +128,24 @@ final class SessionListNotificationsTests: XCTestCase {
 
     // MARK: - Tests
 
+    func testImmediateLoadIsNotRepeatedByFirstSubscription() async throws {
+        let counts = RequestCounts()
+        installHandler(
+            counts: counts,
+            sessionReads: [[sessionJSON(id: "cs_1", title: "First")]],
+            openedReads: [#"{"items": [], "total": 0}"#]
+        )
+        let transport = ReplayingWebSocketTransport(scripts: [[Self.hello, Self.serverAck]])
+        let model = makeModel(transport: transport)
+        model.start(loadImmediately: true)
+        try await waitUntil {
+            model.connected && model.rows.count == 1 && !model.isLoading
+        }
+        XCTAssertEqual(counts.count("/api/sessions"), 1)
+        XCTAssertEqual(counts.count("/api/opened-sessions"), 1)
+        model.stop()
+    }
+
     func testSessionsChangedRefetchesSessionListOnly() async throws {
         let counts = RequestCounts()
         installHandler(

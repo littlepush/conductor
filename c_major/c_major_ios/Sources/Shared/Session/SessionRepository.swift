@@ -58,8 +58,11 @@ struct SessionRepository: Sendable {
     }
 
     /// `GET /api/opened-sessions` — the server-side opened list (api.md §4.6).
-    func openedSessions() async throws -> OpenedSessionsResponse {
-        try await client.get("/api/opened-sessions")
+    func openedSessions(includeSession: Bool = false) async throws -> OpenedSessionsResponse {
+        try await client.get(
+            "/api/opened-sessions",
+            query: includeSession ? ["include": "session"] : [:]
+        )
     }
 
     /// `POST /api/opened-sessions` — register as opened. Re-registering does

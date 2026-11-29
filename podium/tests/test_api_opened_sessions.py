@@ -70,6 +70,13 @@ async def test_opened_sessions_register_order_re_register_and_remove(podium_conf
             body_a["opened_at"],
         ]
 
+        status, included = await http_json("GET", f"{base}?include=session")
+        assert status == 200
+        assert [item["session_id"] for item in included["items"]] == [sid_b, sid_a]
+        assert [item["session"]["session_id"] for item in included["items"]] == [sid_b, sid_a]
+        assert all("active_turn" in item["session"] for item in included["items"])
+        assert all("last_turn_status" in item["session"] for item in included["items"])
+
         status, body_again = await http_json("POST", base, json={"session_id": sid_a})
         assert status == 200
         assert body_again["opened_at"] == body_a["opened_at"]

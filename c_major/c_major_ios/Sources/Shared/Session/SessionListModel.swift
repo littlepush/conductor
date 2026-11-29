@@ -60,6 +60,7 @@ final class SessionListModel: ObservableObject {
     private var channel: SessionChannel?
     private var consumeTask: Task<Void, Never>?
     private var searchTask: Task<Void, Never>?
+    private var skipFirstSubscriptionReload = false
 
     /// Sessions read from the list pages for the current search (§4.3).
     private var pagedSessions: [SessionItem] = []
@@ -71,6 +72,7 @@ final class SessionListModel: ObservableObject {
     /// opened-only view).
     private var openedAtByID: [String: String] = [:]
     private var openedOrder: [String] = []
+    private var openedSessionsByID: [String: SessionItem] = [:]
     /// Sessions loaded through pagination only (opened-session extras that
     /// arrived via detail fetches do not count toward it).
     private var loadedFromPages = 0
@@ -82,6 +84,9 @@ final class SessionListModel: ObservableObject {
     /// In-flight refresh count; `isLoading` stays true while either read is
     /// running.
     private var pendingRefreshes = 0
+    /// A full reload lets the opened-list response supply missing session
+    /// summaries before any fallback detail requests begin.
+    private var coordinatedReloads = 0
 
     init(
         server: ServerConnection,
@@ -116,7 +121,7 @@ final class SessionListModel: ObservableObject {
     }
 
     /// Starts the server-scope subscription and loads the lists.
-    func start() {
+    func start(loadImmediately: Bool = false) {
         if SettingsVisualFixture.usesMessageData {
             return
         }
@@ -130,6 +135,12 @@ final class SessionListModel: ObservableObject {
                 await self?.handle(event)
             }
         }
+        if loadImmediately {
+            // HTTP can complete even when the subscription is slow to connect.
+            // The first acknowledgement must not start the same reads again.
+            skipFirstSubscriptionReload = true
+            Task { [weak self] in await self?.reload() }
+        }
     }
 
     func stop() {
@@ -138,6 +149,7 @@ final class SessionListModel: ObservableObject {
         channel?.stop()
         channel = nil
         searchTask?.cancel()
+        skipFirstSubscriptionReload = false
     }
 
     /// Puts the cached unfiltered list on screen before any request runs
@@ -178,9 +190,11 @@ final class SessionListModel: ObservableObject {
         switch event {
         case .subscribed:
             connected = true
-            // Entry and every reconnect: both lists re-read once the
-            // subscription is confirmed (design §5).
-            await reload()
+            if skipFirstSubscriptionReload {
+                skipFirstSubscriptionReload = false
+            } else {
+                await reload()
+            }
         case .frame(let frame):
             switch frame {
             case .sessionsChanged:
@@ -204,6 +218,8 @@ final class SessionListModel: ObservableObject {
         if SettingsVisualFixture.usesMessageData {
             return
         }
+        coordinatedReloads += 1
+        defer { coordinatedReloads -= 1 }
         async let sessions: Void = refreshSessions()
         async let opened: Void = refreshOpened()
         _ = await (sessions, opened)
@@ -235,7 +251,11 @@ final class SessionListModel: ObservableObject {
                 loadedFromPages = page.items.count
             }
             total = page.total
-            await syncOpenedExtras()
+            let pageIDs = Set(pagedSessions.map { $0.sessionID })
+            extraSessions.removeAll { pageIDs.contains($0.sessionID) }
+            if coordinatedReloads == 0 {
+                await syncOpenedExtras()
+            }
             guard generation == sessionsGeneration else { return }
             rebuildRows()
             saveListCache()
@@ -262,10 +282,11 @@ final class SessionListModel: ObservableObject {
         beginRefresh()
         defer { endRefresh() }
         do {
-            let opened = try await repository.openedSessions()
+            let opened = try await repository.openedSessions(includeSession: true)
             guard generation == openedGeneration else { return }
             var byID = [String: String]()
             var order = [String]()
+            var sessionsByID = [String: SessionItem]()
             // The server returns the list newest-open first (api.md §4.6);
             // keep that order for the opened section.
             for item in opened.items {
@@ -273,9 +294,13 @@ final class SessionListModel: ObservableObject {
                     order.append(item.sessionID)
                 }
                 byID[item.sessionID] = item.openedAt
+                if let session = item.session {
+                    sessionsByID[item.sessionID] = session
+                }
             }
             openedAtByID = byID
             openedOrder = order
+            openedSessionsByID = sessionsByID
             await syncOpenedExtras()
             guard generation == openedGeneration else { return }
             rebuildRows()
@@ -312,11 +337,11 @@ final class SessionListModel: ObservableObject {
         loadedFromPages < total
     }
 
-    /// Pulls the detail of every opened session the loaded pages do not
-    /// carry (api.md §4.6: without a search the home shows the whole
-    /// opened list). Runs after either list read; the per-item fetch is
-    /// one small request each and runs sequentially. A failed detail read
-    /// silently drops that row until a later read picks it up again.
+    /// Uses the opened-list response's session summaries for rows outside
+    /// the first page. Older servers omit those summaries; fetch only the
+    /// missing rows, eight at a time, so network latency does not grow with
+    /// every opened session. A failed detail read drops that row until a
+    /// later read picks it up again.
     ///
     /// While a search is active the home shows exactly what the server
     /// matched for the query (§4.3): an opened session outside the pages
@@ -329,13 +354,20 @@ final class SessionListModel: ObservableObject {
             return
         }
         let knownIDs = Set(pagedSessions.map { $0.sessionID })
-        var extras: [SessionItem] = []
-        for sessionID in openedOrder where !knownIDs.contains(sessionID) {
-            if let detail = try? await repository.sessionDetail(sessionID: sessionID) {
-                extras.append(detail)
+        var byID = openedSessionsByID
+        let missing = openedOrder.filter { !knownIDs.contains($0) && byID[$0] == nil }
+        for start in stride(from: 0, to: missing.count, by: 8) {
+            let batch = Array(missing[start..<min(start + 8, missing.count)])
+            let tasks = batch.map { sessionID in
+                (sessionID, Task { [repository] in
+                    try? await repository.sessionDetail(sessionID: sessionID)
+                })
+            }
+            for (sessionID, task) in tasks {
+                byID[sessionID] = await task.value
             }
         }
-        extraSessions = extras
+        extraSessions = openedOrder.compactMap { knownIDs.contains($0) ? nil : byID[$0] }
     }
 
     private func effectiveQuery() -> String? {
@@ -352,8 +384,8 @@ final class SessionListModel: ObservableObject {
         for session in pagedSessions + extraSessions {
             if byID[session.sessionID] == nil {
                 order.append(session.sessionID)
+                byID[session.sessionID] = session
             }
-            byID[session.sessionID] = session
         }
         var newRows = [Row]()
         var seen = Set<String>()

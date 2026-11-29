@@ -30,10 +30,12 @@ struct OpenedSessionsResponse: Codable, Equatable, Sendable {
     struct Item: Codable, Equatable, Sendable {
         let sessionID: String
         let openedAt: String
+        let session: SessionItem?
 
         enum CodingKeys: String, CodingKey {
             case sessionID = "session_id"
             case openedAt = "opened_at"
+            case session
         }
     }
 

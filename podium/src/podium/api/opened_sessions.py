@@ -24,6 +24,7 @@ from __future__ import annotations
 from aiohttp import web
 
 from podium.api.errors import bad_request, not_found, parse_json_body
+from podium.api.serializers import session_to_api
 from podium.appkeys import KEY_BUS, KEY_STORE
 from podium.ids import now_ts
 
@@ -32,6 +33,24 @@ async def get_opened_sessions(request: web.Request) -> web.Response:
     """GET /api/opened-sessions: the full list, descending by opened_at (newest first)."""
     store = request.app[KEY_STORE]
     items = await store.list_opened_sessions()
+    if request.query.get("include") == "session" and items:
+        rows, _ = await store.list_sessions(len(items), 0, opened_only=True)
+        sessions = {
+            row["session_id"]: session_to_api(
+                row,
+                active_turn=active,
+                last_turn_status=last_turn_status,
+                last_turn_created_at=last_turn_created_at,
+                waiting_human=waiting_human,
+                first_template_name=first_template_name,
+            )
+            for row, active, last_turn_status, last_turn_created_at, waiting_human, first_template_name in rows
+        }
+        items = [
+            {**item, "session": sessions[item["session_id"]]}
+            for item in items
+            if item["session_id"] in sessions
+        ]
     return web.json_response({"items": items, "total": len(items)})
 
 

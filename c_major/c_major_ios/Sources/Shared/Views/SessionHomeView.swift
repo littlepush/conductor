@@ -161,7 +161,7 @@ struct SessionHomeView: View {
                 if !openedRows.isEmpty {
                     CampusSectionHeader(title: "Opened")
                         .padding(.bottom, 10)
-                    VStack(spacing: 2) {
+                    LazyVStack(spacing: 2) {
                         ForEach(openedRows) { row in
                             SessionEntryRow(row: row, showsStatus: true) {
                                 openConsole(row.session.sessionID)
@@ -545,11 +545,9 @@ final class SessionListModelHolder: ObservableObject {
             modelSubscription = newModel.objectWillChange.sink { [weak self] _ in
                 self?.objectWillChange.send()
             }
-            newModel.start()
-            Task { await newModel.reload() }
+            newModel.start(loadImmediately: true)
             return
         }
         model?.start()
-        Task { await model?.reload() }
     }
 }

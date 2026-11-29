@@ -131,8 +131,43 @@ final class SessionListModelTests: XCTestCase {
         XCTAssertEqual(model.rows, rowsBefore, "a failed opened read keeps the previous rows with their marks")
     }
 
-    /// An opened session that sits outside the fetched page must still show
-    /// on the home screen — pulled individually by id (api.md §4.6).
+    func testOpenedSummariesAvoidIndividualDetailRequests() async {
+        let detailCount = RequestCounter()
+        MockURLProtocol.handler = { request in
+            let path = request.url?.path ?? ""
+            let response = HTTPURLResponse(
+                url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1",
+                headerFields: ["Content-Type": "application/json"]
+            )!
+            func session(_ id: String) -> String {
+                """
+                {"session_id": "\(id)", "title": "\(id)", "default_provider": null,
+                 "default_workdir": null, "created_at": "2026-11-01T10:00:00.000Z",
+                 "updated_at": "2026-11-01T10:00:00.000Z", "active_turn": null,
+                 "last_turn_status": null, "last_turn_created_at": null}
+                """
+            }
+            let body: String
+            if path == "/api/sessions" {
+                body = #"{"items": [\#(session("cs_page"))], "total": 1}"#
+            } else if path == "/api/opened-sessions" {
+                XCTAssertTrue(request.url?.query?.contains("include=session") ?? false)
+                body = #"{"items": [{"session_id": "cs_open", "opened_at": "2026-11-01T12:00:00.000Z", "session": \#(session("cs_open"))}], "total": 1}"#
+            } else {
+                detailCount.increment()
+                body = #"{"error":{"code":"not_found","message":"no route"}}"#
+            }
+            return (response, Data(body.utf8))
+        }
+
+        let model = makeModel()
+        await model.reload()
+        XCTAssertEqual(model.rows.map { $0.session.sessionID }, ["cs_open", "cs_page"])
+        XCTAssertEqual(detailCount.value, 0)
+    }
+
+    /// An older server may omit session summaries. Its opened sessions
+    /// outside the first page still appear through detail requests.
     func testOpenedSessionOutsidePageAppearsViaDetail() async {
         MockURLProtocol.handler = { request in
             let path = request.url?.path ?? ""

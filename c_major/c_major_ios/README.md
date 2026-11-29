@@ -46,6 +46,12 @@ and account state. It does not reimplement server write validation. Conflicting
 template saves retain local edits and require the user to reload before another
 write attempt.
 
+The session home reads its first page and the opened-session list concurrently.
+The opened-list request includes session summaries, so sessions outside the
+first page do not require separate detail requests. On an older Podium server,
+the client fetches missing details in groups of eight. The first HTTP refresh
+starts immediately; the initial WebSocket acknowledgement does not repeat it.
+
 The console fetches the newest three complete turns before showing its timeline.
 Pull down at the top to fetch each older group of three turns. Fetching and
 assembling a group finishes before it appears in the native table. The table
