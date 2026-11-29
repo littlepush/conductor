@@ -41,6 +41,7 @@ enum DesignAssetCatalog {
         "paintpalette": "DesignSymbolPaintpalette",
         "keyboard": "DesignSymbolKeyboard",
         "arrow.up.right": "DesignSymbolArrowUpRight",
+        "arrow.up.circle.fill": "DesignSymbolArrowUpRight",
         "arrow.turn.down.left": "DesignSymbolQueueAction",
         "sparkles": "DesignSymbolSparkles",
     ]

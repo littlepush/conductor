@@ -9,7 +9,7 @@ enum FileSummary {
     static let fileActions: Set<String> = ["write_file", "edit_file", "delete_file", "move_file"]
 
     /// One FILES row.
-    struct Row: Identifiable, Equatable, Hashable {
+    struct Row: Identifiable, Equatable, Hashable, Sendable {
         /// Absolute path on the server.
         let path: String
         /// Display form: relative to the turn workdir when inside it,

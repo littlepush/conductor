@@ -35,8 +35,13 @@ struct FileSummaryPage: View {
         .listStyle(.plain)
         .navigationTitle("Files")
         .navigationBarTitleDisplayModeOnPhone(.inline)
-        .onAppear {
-            rows = FileSummary.sessionRows(from: state)
+        .task {
+            let snapshot = state
+            let result = await Task.detached(priority: .userInitiated) {
+                FileSummary.sessionRows(from: snapshot)
+            }.value
+            guard !Task.isCancelled else { return }
+            rows = result
         }
     }
 

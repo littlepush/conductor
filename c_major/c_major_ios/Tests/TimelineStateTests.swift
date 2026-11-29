@@ -26,6 +26,14 @@ final class TimelineStateTests: XCTestCase {
         XCTAssertEqual(state.turns.count, 2)
     }
 
+    func testLateRunningPageCannotReopenCompletedTurn() {
+        var state = TimelineState()
+        TimelineReducer.upsertTurn(&state, Fixtures.completedTurn(id: "tn_1"))
+        TimelineReducer.upsertTurn(&state, Fixtures.runningTurn(id: "tn_1"))
+
+        XCTAssertEqual(state.turns["tn_1"]?.turn.status, "completed")
+    }
+
     func testTerminalTurnFinalizesOpenToolCalls() {
         var state = TimelineState()
         TimelineReducer.upsertTurn(&state, Fixtures.runningTurn(id: "tn_2"))
@@ -93,6 +101,30 @@ final class TimelineStateTests: XCTestCase {
         TimelineReducer.upsertTurn(&state, Fixtures.runningTurn(id: "tn_late"))
         XCTAssertEqual(state.turns["tn_late"]?.messages.first?.text, "early")
         XCTAssertTrue(state.pendingMessages.isEmpty)
+    }
+
+    func testEventBeforeTurnKeepsItsOwner() {
+        var state = TimelineState()
+        TimelineReducer.upsertTurn(&state, Fixtures.runningTurn(id: "tn_current"))
+        let sample = Fixtures.toolCallEvent(
+            seq: 1, eventID: "e_before", toolCallID: "tool_before", status: "running"
+        )
+        let event = StoredEvent(
+            seq: sample.seq, eventID: sample.eventID, turnID: "tn_late",
+            sessionID: sample.sessionID, event: sample.event, ts: sample.ts,
+            jobID: sample.jobID, stepID: sample.stepID,
+            subagent: sample.subagent, data: sample.data
+        )
+
+        TimelineReducer.applyEvent(
+            &state, event: event, frameTurnID: "tn_late", frameJobID: "jb_late"
+        )
+        XCTAssertTrue(state.turns["tn_current"]?.toolCalls.isEmpty ?? false)
+        XCTAssertEqual(state.pendingEvents["tn_late"]?.count, 1)
+
+        TimelineReducer.upsertTurn(&state, Fixtures.runningTurn(id: "tn_late"))
+        XCTAssertEqual(state.turns["tn_late"]?.toolCalls.first?.toolCallID, "tool_before")
+        XCTAssertTrue(state.pendingEvents.isEmpty)
     }
 
     func testTerminalTurnIgnoresChunksEvenBeforeTheClosedMessageLands() {

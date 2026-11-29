@@ -35,7 +35,25 @@ struct ScrollViewKeyboardDismiss: UIViewRepresentable {
             if let scrollView = candidate as? UIScrollView {
                 return scrollView
             }
+            // SwiftUI hosts a background representable beside its scroll
+            // view on some OS versions. Search that local host before
+            // walking up to a different scroll container.
+            for sibling in candidate.subviews where sibling !== view {
+                if let scrollView = firstScrollView(in: sibling) {
+                    return scrollView
+                }
+            }
             current = candidate.superview
+        }
+        return nil
+    }
+
+    private func firstScrollView(in view: UIView) -> UIScrollView? {
+        if let scrollView = view as? UIScrollView { return scrollView }
+        for child in view.subviews {
+            if let scrollView = firstScrollView(in: child) {
+                return scrollView
+            }
         }
         return nil
     }

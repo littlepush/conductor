@@ -206,6 +206,18 @@ final class SkinThemeTests: XCTestCase {
         )
     }
 
+    func testComposerActionsHaveVisibleExportedIcons() {
+        for symbol in [
+            "arrow.up.circle.fill", "arrow.turn.down.left", "stop.fill", "checkmark"
+        ] {
+            let assetName = DesignAssetCatalog.assetName(for: symbol)
+            XCTAssertNotNil(assetName, "Missing composer icon mapping: \(symbol)")
+            if let assetName {
+                XCTAssertNotNil(UIImage(named: assetName), "Missing composer icon asset: \(assetName)")
+            }
+        }
+    }
+
     func testGroupSixScreensOnlyRenderExportedIcons() throws {
         let sourcesURL = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()

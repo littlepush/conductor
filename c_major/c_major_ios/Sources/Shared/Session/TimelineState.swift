@@ -70,6 +70,10 @@ struct TimelineState: Codable, Sendable, Equatable {
     /// the reducer parks them here until the turn appears (issue #313 D2),
     /// so a late turn frame can never lose a message or strand its live row.
     var pendingMessages: [String: [MessageItem]] = [:]
+    /// Frames may precede their owning turn. Keep their original ownership
+    /// until that turn arrives instead of dropping or reassigning them.
+    var pendingJobs: [String: [Job]] = [:]
+    var pendingEvents: [String: [PendingTurnEvent]] = [:]
     /// The session's queued publishes, FIFO order (head first).
     var queue: [QueueItem] = []
     /// Latest session title seen in `session_title` frames.
@@ -88,6 +92,11 @@ struct TimelineState: Codable, Sendable, Equatable {
             (entry.turn.waitKind != nil && entry.turn.waitingRequest != nil) ? entry : nil
         }
     }
+}
+
+struct PendingTurnEvent: Codable, Sendable, Equatable {
+    let event: StoredEvent
+    let jobID: String?
 }
 
 /// Reducer entry points. Value mutations on the caller's state; every path
@@ -126,6 +135,11 @@ enum TimelineReducer {
 
     static func upsertTurn(_ state: inout TimelineState, _ turn: Turn) {
         var entry = state.turns[turn.turnID] ?? TurnEntry(turn: turn)
+        // A REST page may have been fetched before a terminal frame and
+        // delivered afterwards. It must not reopen a finished turn.
+        if entry.turn.isTerminal && !turn.isTerminal {
+            return
+        }
         let previousStatus = entry.turn.status
         let waitingJobID = entry.waitingJobID.flatMap { jobID in
             entry.jobs.first(where: { $0.jobID == jobID && $0.isWaitingHuman })
@@ -146,6 +160,23 @@ enum TimelineReducer {
         if let parked = state.pendingMessages.removeValue(forKey: turn.turnID), !parked.isEmpty {
             for message in parked {
                 upsertMessage(&state, message)
+            }
+        }
+        if let parked = state.pendingJobs.removeValue(forKey: turn.turnID) {
+            for job in parked {
+                upsertJob(&state, job)
+            }
+        }
+        if let parked = state.pendingEvents.removeValue(forKey: turn.turnID) {
+            for item in parked {
+                applyEvent(
+                    &state, event: item.event,
+                    frameTurnID: turn.turnID, frameJobID: item.jobID
+                )
+            }
+            if turn.isTerminal, var completedEntry = state.turns[turn.turnID] {
+                finalizeOnTerminal(&completedEntry, finishedAt: turn.finishedAt)
+                state.turns[turn.turnID] = completedEntry
             }
         }
     }
@@ -192,7 +223,10 @@ enum TimelineReducer {
     // MARK: - Jobs
 
     static func upsertJob(_ state: inout TimelineState, _ job: Job) {
-        guard var entry = state.turns[job.turnID] else { return }
+        guard var entry = state.turns[job.turnID] else {
+            state.pendingJobs[job.turnID, default: []].append(job)
+            return
+        }
         let replacedWaitingJob = entry.jobs.first(where: {
             $0.jobID == job.jobID
         })?.isWaitingHuman == true
@@ -320,6 +354,12 @@ enum TimelineReducer {
         frameTurnID: String,
         frameJobID: String?
     ) {
+        guard state.turns[frameTurnID] != nil else {
+            state.pendingEvents[frameTurnID, default: []].append(
+                PendingTurnEvent(event: event, jobID: frameJobID)
+            )
+            return
+        }
         switch event.event {
         case "message_chunk":
             applyChunk(&state, event: event, frameTurnID: frameTurnID, frameJobID: frameJobID)
@@ -361,15 +401,10 @@ enum TimelineReducer {
         }
     }
 
-    /// Event ownership: the frame's turn id wins when that turn exists; a
-    /// replayed event always carries its own turn id, which keeps history
-    /// from piling onto the newest turn. Without any known turn (no frames
-    /// and no active turn) the event is dropped.
+    /// Events only belong to the turn named by the frame. A missing turn is
+    /// handled by `pendingEvents` before this lookup.
     private static func resolveTarget(_ state: TimelineState, frameTurnID: String) -> String? {
-        if state.turns[frameTurnID] != nil {
-            return frameTurnID
-        }
-        return state.order.compactMap { state.turns[$0] }.last { $0.turn.isActive }?.turn.turnID
+        state.turns[frameTurnID] != nil ? frameTurnID : nil
     }
 
     private static func humanRequestFromEvent(
