@@ -421,6 +421,10 @@ struct CampusIconButton: View {
             Group {
                 if let icon = DesignIcon(symbolName: systemImage, size: fontSize) {
                     icon.foregroundStyle(iconColor)
+                } else {
+                    Image(systemName: systemImage)
+                        .font(.system(size: fontSize, weight: .medium))
+                        .foregroundStyle(iconColor)
                 }
             }
                 .frame(

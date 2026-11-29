@@ -1,24 +1,5 @@
 import SwiftUI
 
-/// The queue deck's expansion stage (design plates 16–18): the collapsed
-/// bar sits above the composer; expanding opens the panel over the lower
-/// half of the timeline; the tall stage reaches nearly to the top. A drag
-/// on the grabber moves between the stages; dragging the top edge down
-
-enum QueueDeckStage: Equatable {
-    case collapsed
-    case open
-    case tall
-
-    /// One drag gesture moves a single stage, so the target stays
-    /// predictable under the spring animation.
-    func shifted(by steps: Int) -> QueueDeckStage {
-        let stages: [QueueDeckStage] = [.collapsed, .open, .tall]
-        let index = stages.firstIndex(of: self) ?? 0
-        return stages[min(max(index + steps, 0), stages.count - 1)]
-    }
-}
-
 enum QueuePromptPreview {
     static func text(_ value: String, limit: Int = 80) -> String {
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -49,15 +30,9 @@ private struct QueuePromptPreviewLabel: View {
     }
 }
 
-/// The session's queued publishes (api.md §4.2h) as the design's stacked
-/// deck (plates 16–20, 48–53): a collapsed bar (`Queue · N · preview`),
-/// the expandable card panel, and one visible result per action — the
-/// editing chip after a withdraw-with-refill, the dispatching/started/
-/// retry states around run, and the fading toast after a remove.
-///
-/// The parent shows the bar in the layout flow while collapsed and hosts
-/// the panel as an overlay over the timeline while expanded, so the deck
-/// never competes with the timeline's scroll geometry.
+/// The queue header keeps its position above the composer while the cards
+/// expand above it. It also shows the editing and run status for the first
+/// queued item.
 struct QueueDeckBar: View {
     let items: [QueueItem]
     let busyQueueIDs: Set<String>
@@ -69,6 +44,8 @@ struct QueueDeckBar: View {
     var chevronDown = false
     let onExpand: () -> Void
     let onRetry: () -> Void
+    var onDragChanged: ((CGFloat) -> Void)? = nil
+    var onDragEnded: ((CGFloat) -> Void)? = nil
 
     @Environment(\.skinPalette) private var palette
 
@@ -91,7 +68,9 @@ struct QueueDeckBar: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(accessibilityText)
-        .simultaneousGesture(expandSwipe)
+        .highPriorityGesture(DragGesture(minimumDistance: 6)
+            .onChanged { onDragChanged?($0.translation.height) }
+            .onEnded { onDragEnded?($0.predictedEndTranslation.height) })
     }
 
     /// The bar's left side per the plates: the idle stack (icon, name,
@@ -203,17 +182,6 @@ struct QueueDeckBar: View {
         }
         return "Queue, \(items.count) messages. Double tap to expand."
     }
-
-
-    /// handles the plain case, this gesture the swipe.
-    private var expandSwipe: some Gesture {
-        DragGesture(minimumDistance: 18)
-            .onEnded { value in
-                if value.translation.height < 0 {
-                    onExpand()
-                }
-            }
-    }
 }
 
 /// The run action's result line, shown just above the deck bar (plates
@@ -248,154 +216,114 @@ struct QueueRunStatusLine: View {
     }
 }
 
-/// The expanded deck panel (plates 16–18): grabber, "Queue / N messages"
-/// header and the scrollable card list. The height animates between the
-/// open and tall stages; a drag on the grabber moves one stage per
-/// gesture, dragging down past the bar collapses.
+private struct QueueCardsHeightKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
+enum QueueDeckLayout {
+    static let maximumCardsHeight: CGFloat = 320
+
+    static func visibleHeight(contentHeight: CGFloat, expanded: Bool, dragDistance: CGFloat) -> CGFloat {
+        let limit = min(contentHeight, maximumCardsHeight)
+        return min(max((expanded ? limit : 0) - dragDistance, 0), limit)
+    }
+}
+
+/// The queue stays in the layout above the composer. Its header remains in
+/// place while a drag reveals or hides the cards above it.
 struct QueueDeckPanel: View {
     let items: [QueueItem]
     let busyQueueIDs: Set<String>
-    let stage: QueueDeckStage
-    /// The expanded stage's height change (open ↔ tall), driven by drags.
-    let onStageChange: (QueueDeckStage) -> Void
-    let onCollapse: () -> Void
+    let runStatus: SessionConsoleModel.QueueRunStatus
+    let editingPrompt: String?
+    @Binding var expanded: Bool
+    let onRetry: () -> Void
     let onRun: (QueueItem) -> Void
     let onEdit: (QueueItem) -> Void
     let onRemove: (QueueItem) -> Void
 
-    /// The collapsed bar's height — the panel never shrinks below it.
-    static let barHeight: CGFloat = 48
-    /// The open stage covers about the lower half of the timeline area
-    /// (plate 16); the tall stage leaves a slim gap at the top (plate 18).
-    static let tallTopGap: CGFloat = 12
-
-    /// The live drag offset; held in plain state so the height follows the
-    /// finger and only snaps (animated) when the gesture ends.
-    @State private var dragTranslation: CGFloat = 0
-
+    @State private var cardsHeight: CGFloat = 0
+    @State private var dragDistance: CGFloat = 0
     @Environment(\.skinPalette) private var palette
 
     var body: some View {
-        GeometryReader { geometry in
-            let height = currentHeight(available: geometry.size.height)
-            content
-                .frame(height: height)
-                .frame(maxWidth: .infinity)
-                .background(
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .fill(palette.color(.bgBase))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                .stroke(palette.color(.borderStrong), lineWidth: 1)
-                        )
-                )
-                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .frame(height: geometry.size.height, alignment: .bottom)
-        }
-    }
-
-    private var content: some View {
         VStack(spacing: 0) {
-            grabber
-            header
             ScrollView {
-                VStack(alignment: .leading, spacing: 10) {
-                    ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-                        QueueCardView(
-                            item: item,
-                            position: index + 1,
-                            busy: busyQueueIDs.contains(item.queueID),
-                            onRun: { onRun(item) },
-                            onEdit: { onEdit(item) },
-                            onRemove: { onRemove(item) }
+                cards
+                    .background(GeometryReader { geometry in
+                        Color.clear.preference(
+                            key: QueueCardsHeightKey.self, value: geometry.size.height
                         )
-                    }
-                }
-                .padding(.horizontal, 14)
-                .padding(.bottom, 14)
+                    })
             }
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(height: visibleCardsHeight)
+            .clipped()
+            QueueDeckBar(
+                items: items, busyQueueIDs: busyQueueIDs,
+                runStatus: runStatus, editingPrompt: editingPrompt,
+                chevronDown: expanded,
+                onExpand: toggle, onRetry: onRetry,
+                onDragChanged: { dragDistance = $0 },
+                onDragEnded: finishDrag
+            )
+        }
+        .background(palette.color(.bgElevated), in: RoundedRectangle(cornerRadius: 12))
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+        .onPreferenceChange(QueueCardsHeightKey.self) { cardsHeight = $0 }
+    }
+
+    private var maximumCardsHeight: CGFloat {
+        min(cardsHeight, QueueDeckLayout.maximumCardsHeight)
+    }
+
+    private var visibleCardsHeight: CGFloat {
+        QueueDeckLayout.visibleHeight(
+            contentHeight: cardsHeight, expanded: expanded, dragDistance: dragDistance
+        )
+    }
+
+    private func toggle() {
+        withAnimation(.interactiveSpring(response: 0.3, dampingFraction: 0.88)) {
+            expanded.toggle()
+            dragDistance = 0
         }
     }
 
-    /// The grabber strip (plates 16/17): the pill plus a chevron, with the
-    /// drag that moves a stage per gesture; downward past the open stage
-    /// collapses the deck.
-    private var grabber: some View {
-        HStack(spacing: 8) {
-            Spacer()
-            Capsule()
-                .fill(palette.color(.textSecondary).opacity(0.45))
-                .frame(width: 40, height: 5)
-            Spacer()
+    private func finishDrag(_ projectedDistance: CGFloat) {
+        let shouldExpand: Bool
+        if projectedDistance < -35 {
+            shouldExpand = true
+        } else if projectedDistance > 35 {
+            shouldExpand = false
+        } else {
+            shouldExpand = visibleCardsHeight > maximumCardsHeight / 2
         }
-        .padding(.vertical, 8)
-        .contentShape(Rectangle())
-        .gesture(collapseDrag)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Queue panel handle")
-        .accessibilityHint("Drag down to collapse, up to make taller.")
-        .accessibilityAdjustableAction { direction in
-            switch direction {
-            case .increment: onStageChange(stage.shifted(by: 1))
-            case .decrement:
-                if stage == .open {
-                    onCollapse()
-                } else {
-                    onStageChange(stage.shifted(by: -1))
-                }
-            @unknown default:
-                break
-            }
+        withAnimation(.interactiveSpring(response: 0.3, dampingFraction: 0.88)) {
+            expanded = shouldExpand
+            dragDistance = 0
         }
     }
 
-    private var header: some View {
-        HStack {
-            Text("Queue")
-                .font(.headline)
-            Spacer()
-            Text("\(items.count) messages")
-                .font(.caption)
-                .foregroundStyle(palette.color(.textSecondary))
+    private var cards: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                QueueCardView(
+                    item: item,
+                    position: index + 1,
+                    busy: busyQueueIDs.contains(item.queueID),
+                    onRun: { onRun(item) },
+                    onEdit: { onEdit(item) },
+                    onRemove: { onRemove(item) }
+                )
+            }
         }
         .padding(.horizontal, 14)
-        .padding(.bottom, 10)
-    }
-
-    private func currentHeight(available: CGFloat) -> CGFloat {
-        let base: CGFloat
-        switch stage {
-        case .collapsed: base = Self.barHeight
-        case .open: base = available * 0.55
-        case .tall: base = available - Self.tallTopGap
-        }
-        return min(max(base + dragTranslation, Self.barHeight), available)
-    }
-
-    /// The stage drag: one gesture shifts one stage by the projected end
-    /// offset, so a flick up goes open → tall and down open → collapsed.
-    private var collapseDrag: some Gesture {
-        DragGesture(minimumDistance: 6)
-            .onChanged { value in
-                dragTranslation = value.translation.height
-            }
-            .onEnded { value in
-                dragTranslation = 0
-                let projected = value.predictedEndTranslation.height
-                let moved: Int
-                if projected < -50 {
-                    moved = 1
-                } else if projected > 50 {
-                    moved = -1
-                } else {
-                    moved = 0
-                }
-                if stage == .open, stage.shifted(by: moved) == .collapsed {
-                    onCollapse()
-                } else if moved != 0 {
-                    onStageChange(stage.shifted(by: moved))
-                }
-            }
+        .padding(.bottom, 14)
     }
 }
 

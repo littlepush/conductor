@@ -151,8 +151,7 @@ struct ConsoleBodyView: View {
     @State private var openFile: OpenFile?
     @State private var showingFiles = false
     @State private var showingTerminal = false
-    /// The queue deck's expansion stage (design plates 16–18, iPhone).
-    @State private var deckStage: QueueDeckStage = .collapsed
+    @State private var queueExpanded = false
     /// The pushed artifact pages (iPhone). Nil = not showing.
     @State private var openArtifactTarget: ArtifactTarget?
     @State private var artifactsTurnID: String?
@@ -203,7 +202,7 @@ struct ConsoleBodyView: View {
         // The deck resets when its queue drains (the empty state hides the
         // bar entirely — design plate 52).
         .onChange(of: model.state.queue) { queue in
-            if queue.isEmpty, deckStage != .collapsed {
+            if queue.isEmpty, queueExpanded {
                 collapseDeck()
             }
         }
@@ -410,29 +409,6 @@ struct ConsoleBodyView: View {
                 onReadingPositionChanged: onReadingPositionChanged,
                 onLoadOlderTurns: { await model.loadOlderTurns() }
             )
-            .overlay(alignment: .bottom) {
-                if !isPad, !model.state.queue.isEmpty, deckStage != .collapsed {
-                    QueueDeckPanel(
-                        items: model.state.queue,
-                        busyQueueIDs: busyQueueIDs,
-                        stage: deckStage,
-                        onStageChange: { newStage in
-                            withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
-                                deckStage = newStage
-                            }
-                        },
-                        onCollapse: collapseDeck,
-                        onRun: { item in Task { await model.runQueuedNow(item) } },
-                        onEdit: { item in
-                            collapseDeck()
-                            Task { await model.withdrawQueued(item, refill: true) }
-                        },
-                        onRemove: { item in Task { await model.withdrawQueued(item, refill: false) } }
-                    )
-                    .padding(.horizontal, 12)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-                }
-            }
         }
         if let error = model.loadError {
             loadErrorView(error)
@@ -547,15 +523,13 @@ struct ConsoleBodyView: View {
     }
 
     private func collapseDeck() {
-        withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
-            deckStage = .collapsed
+        withAnimation(.easeInOut(duration: 0.2)) {
+            queueExpanded = false
         }
     }
 
-    /// The queue's flow section above the human-request banner: the run
-    /// status line, the withdrawn toast and the collapsed bar (plates
-    /// 48–53). When the panel is expanded the bar steps aside — the panel
-    /// replaces it visually.
+    /// The queue remains in the bottom controls. Expanding its cards changes
+    /// the timeline's available height while the header stays above input.
     @ViewBuilder
     private var queueArea: some View {
         if !model.state.queue.isEmpty {
@@ -571,10 +545,10 @@ struct ConsoleBodyView: View {
                         items: model.state.queue,
                         busyQueueIDs: busyQueueIDs,
                         runStatus: model.queueRunStatus,
-                        expanded: deckStage != .collapsed,
+                        expanded: queueExpanded,
                         onToggle: {
                             withAnimation(.easeInOut(duration: 0.18)) {
-                                deckStage = deckStage == .collapsed ? .open : .collapsed
+                                queueExpanded.toggle()
                             }
                         },
                         onRetry: { Task { await model.retryFailedQueueRun() } },
@@ -583,23 +557,23 @@ struct ConsoleBodyView: View {
                         onRemove: { item in Task { await model.withdrawQueued(item, refill: false) } }
                     )
                     .padding(.horizontal, 12)
-                } else if deckStage == .collapsed {
-                    QueueDeckBar(
+                } else {
+                    QueueDeckPanel(
                         items: model.state.queue,
                         busyQueueIDs: busyQueueIDs,
                         runStatus: model.queueRunStatus,
                         editingPrompt: model.editingQueuePrompt,
-                        chevronDown: false,
-                        onExpand: {
-                            withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
-                                deckStage = .open
-                            }
+                        expanded: $queueExpanded,
+                        onRetry: { Task { await model.retryFailedQueueRun() } },
+                        onRun: { item in Task { await model.runQueuedNow(item) } },
+                        onEdit: { item in
+                            collapseDeck()
+                            Task { await model.withdrawQueued(item, refill: true) }
                         },
-                        onRetry: { Task { await model.retryFailedQueueRun() } }
+                        onRemove: { item in Task { await model.withdrawQueued(item, refill: false) } }
                     )
                     .padding(.horizontal, 12)
                     .padding(.bottom, 4)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
             }
         }

@@ -9,7 +9,28 @@ import XCTest
 /// toast; the artifacts per turn load once per turn status.
 @MainActor
 final class QueueDeckModelTests: XCTestCase {
-    func testOpenQueuePanelRestsAtBottomOfTimelineArea() throws {
+    func testQueueDragChangesVisibleHeightAndStopsAtContent() {
+        XCTAssertEqual(QueueDeckLayout.visibleHeight(
+            contentHeight: 180, expanded: false, dragDistance: 0
+        ), 0)
+        XCTAssertEqual(QueueDeckLayout.visibleHeight(
+            contentHeight: 180, expanded: false, dragDistance: -40
+        ), 40)
+        XCTAssertEqual(QueueDeckLayout.visibleHeight(
+            contentHeight: 180, expanded: false, dragDistance: -90
+        ), 90)
+        XCTAssertEqual(QueueDeckLayout.visibleHeight(
+            contentHeight: 180, expanded: false, dragDistance: -250
+        ), 180)
+        XCTAssertEqual(QueueDeckLayout.visibleHeight(
+            contentHeight: 180, expanded: true, dragDistance: 40
+        ), 140)
+        XCTAssertEqual(QueueDeckLayout.visibleHeight(
+            contentHeight: 700, expanded: true, dragDistance: 0
+        ), QueueDeckLayout.maximumCardsHeight)
+    }
+
+    func testExpandedQueueUsesTheSingleCardHeight() {
         let item = QueueItem(
             queueID: "q_1", sessionID: "cs_1",
             createdAt: "2026-11-01T10:00:00.000Z", provider: nil, agent: nil,
@@ -18,34 +39,29 @@ final class QueueDeckModelTests: XCTestCase {
             autoChooseEnabled: nil, preferred: false
         )
         let panel = QueueDeckPanel(
-            items: [item], busyQueueIDs: [], stage: .open,
-            onStageChange: { _ in }, onCollapse: {}, onRun: { _ in },
-            onEdit: { _ in }, onRemove: { _ in }
+            items: [item], busyQueueIDs: [], runStatus: .idle,
+            editingPrompt: nil, expanded: .constant(true), onRetry: {},
+            onRun: { _ in }, onEdit: { _ in }, onRemove: { _ in }
         )
         .environment(\.skinPalette, SkinPalette(.silver))
-        let renderer = ImageRenderer(content: panel.frame(width: 320, height: 400))
-        renderer.scale = 1
-        let image = try XCTUnwrap(renderer.uiImage)
-        let cgImage = try XCTUnwrap(image.cgImage)
-        var bytes = [UInt8](repeating: 0, count: cgImage.width * cgImage.height * 4)
-        let context = try XCTUnwrap(CGContext(
-            data: &bytes, width: cgImage.width, height: cgImage.height,
-            bitsPerComponent: 8, bytesPerRow: cgImage.width * 4,
-            space: CGColorSpaceCreateDeviceRGB(),
-            bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue
-                | CGImageAlphaInfo.premultipliedLast.rawValue
-        ))
-        context.draw(cgImage, in: CGRect(
-            x: 0, y: 0, width: cgImage.width, height: cgImage.height
-        ))
-        let topAlpha = bytes[((20 * cgImage.width) + 160) * 4 + 3]
-        let bottomAlpha = bytes[((380 * cgImage.width) + 160) * 4 + 3]
+        let host = UIHostingController(rootView: panel)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 800))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        host.view.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        let height = host.sizeThatFits(in: CGSize(width: 320, height: 800)).height
+        XCTAssertGreaterThan(height, 100)
+        XCTAssertLessThan(height, 300)
+        let image = UIGraphicsImageRenderer(bounds: window.bounds).image { context in
+            UIColor.white.setFill()
+            context.fill(window.bounds)
+            host.view.layer.render(in: context.cgContext)
+        }
         let attachment = XCTAttachment(image: image)
-        attachment.name = "Queue panel above composer"
+        attachment.name = "Expanded queue with one card"
         attachment.lifetime = .keepAlways
         add(attachment)
-        XCTAssertEqual(topAlpha, 0)
-        XCTAssertGreaterThan(bottomAlpha, 200)
     }
 
     func testLongQueuePromptKeepsCardHeightBounded() {
