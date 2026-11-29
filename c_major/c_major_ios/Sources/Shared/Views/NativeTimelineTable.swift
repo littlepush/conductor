@@ -260,6 +260,23 @@ final class NativeTimelineSectionStore {
     }
 }
 
+/// Reports the viewport change after UIKit has laid out the table. This is
+/// when the keyboard changes the visible height of the session timeline.
+final class TimelineTableView: UITableView {
+    var onViewportHeightChange: ((TimelineTableView) -> Void)?
+    private var previousViewportHeight: CGFloat = 0
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let height = bounds.height
+        let previous = previousViewportHeight
+        previousViewportHeight = height
+        if previous > 0, height > 0, abs(height - previous) > 0.5 {
+            onViewportHeightChange?(self)
+        }
+    }
+}
+
 /// Reuses UIKit cells while SwiftUI continues to own the appearance and
 /// actions of each record. Heights are measured by the table and reused as
 /// estimates until the row's content or available width changes.
@@ -277,8 +294,8 @@ struct NativeTimelineTable: UIViewRepresentable {
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
-    func makeUIView(context: Context) -> UITableView {
-        let table = UITableView(frame: .zero, style: .plain)
+    func makeUIView(context: Context) -> TimelineTableView {
+        let table = TimelineTableView(frame: .zero, style: .plain)
         table.backgroundColor = .clear
         table.separatorStyle = .none
         table.rowHeight = UITableView.automaticDimension
@@ -288,9 +305,10 @@ struct NativeTimelineTable: UIViewRepresentable {
         table.keyboardDismissMode = .interactive
         table.dataSource = context.coordinator
         table.delegate = context.coordinator
-        table.panGestureRecognizer.addTarget(
-            context.coordinator, action: #selector(Coordinator.handleTimelinePan(_:))
-        )
+        let coordinator = context.coordinator
+        table.onViewportHeightChange = { [weak coordinator] table in
+            coordinator?.viewportHeightDidChange(table)
+        }
         table.register(UITableViewCell.self, forCellReuseIdentifier: "timeline")
         let refresh = UIRefreshControl()
         refresh.addTarget(context.coordinator, action: #selector(Coordinator.refresh), for: .valueChanged)
@@ -300,7 +318,7 @@ struct NativeTimelineTable: UIViewRepresentable {
         return table
     }
 
-    func updateUIView(_ table: UITableView, context: Context) {
+    func updateUIView(_ table: TimelineTableView, context: Context) {
         context.coordinator.update(self, table: table)
     }
 
@@ -320,8 +338,6 @@ struct NativeTimelineTable: UIViewRepresentable {
         private var reportedUnread: Bool?
         private var isApplyingBatch = false
         private var pendingUpdate: NativeTimelineTable?
-        private var didDragDownToDismissKeyboard = false
-        private var dismissedKeyboardDuringPan = false
 
         init(_ parent: NativeTimelineTable) {
             self.parent = parent
@@ -372,44 +388,27 @@ struct NativeTimelineTable: UIViewRepresentable {
         }
 
         func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
-            didDragDownToDismissKeyboard = false
-            dismissedKeyboardDuringPan = false
             followState.userBeganDragging()
         }
 
-        @objc func handleTimelinePan(_ gesture: UIPanGestureRecognizer) {
-            guard gesture.state == .changed,
-                  !dismissedKeyboardDuringPan,
-                  gesture.translation(in: gesture.view).y > 40 else { return }
-            // The table's pan receives movement even when interactive
-            // dismissal consumes the scroll delegate's early callbacks.
-            dismissedKeyboardDuringPan = true
-            gesture.view?.window?.endEditing(true)
-        }
-
-        func scrollViewWillEndDragging(
-            _ scrollView: UIScrollView,
-            withVelocity velocity: CGPoint,
-            targetContentOffset: UnsafeMutablePointer<CGPoint>
-        ) {
-            // UIKit lets a short interactive pull snap the keyboard back.
-            // Finish a deliberate downward pull with the system dismissal
-            // animation so the pinned composer follows the keyboard.
-            didDragDownToDismissKeyboard =
-                scrollView.panGestureRecognizer.translation(in: scrollView).y > 40
-        }
-
         func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate: Bool) {
-            if didDragDownToDismissKeyboard && !dismissedKeyboardDuringPan {
-                scrollView.window?.endEditing(true)
-            }
-            didDragDownToDismissKeyboard = false
-            dismissedKeyboardDuringPan = false
             if !willDecelerate { finishUserScroll() }
         }
 
         func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
             finishUserScroll()
+        }
+
+        func viewportHeightDidChange(_ table: UITableView) {
+            guard !followState.isUserScrollingHistory,
+                  !table.isDragging, !table.isDecelerating else { return }
+            let bottom = max(
+                -table.adjustedContentInset.top,
+                table.contentSize.height - table.bounds.height + table.adjustedContentInset.bottom
+            )
+            if abs(table.contentOffset.y - bottom) > 0.5 {
+                table.setContentOffset(CGPoint(x: 0, y: bottom), animated: false)
+            }
         }
 
         private func finishUserScroll() {
@@ -544,19 +543,21 @@ struct NativeTimelineTable: UIViewRepresentable {
                 } else if !appended.isEmpty || !changed.isEmpty {
                     contentChanged = true
                     isApplyingBatch = true
-                    UIView.performWithoutAnimation {
+                    let animatesAppendedRows = initialPositionSettled
+                        && incrementalContent && !appended.isEmpty
+                    let applyRows: () -> Void = {
                         table.performBatchUpdates {
-                            table.insertRows(at: appended, with: .none)
+                            table.insertRows(at: appended, with: animatesAppendedRows ? .fade : .none)
                             table.reloadRows(at: changed, with: .none)
                         } completion: { _ in
                             if next.followRequestID > self.lastFollowRequest {
                                 self.followState.followRequested()
-                                self.scrollToBottom(table, animated: false)
+                                self.scrollToBottom(table, animated: animatesAppendedRows)
                                 self.setUnread(false)
                             } else if self.followState.shouldFollow(
                                 incrementalContent: incrementalContent && tailChanged
                             ) {
-                                self.scrollToBottom(table, animated: false)
+                                self.scrollToBottom(table, animated: animatesAppendedRows)
                             } else {
                                 self.restore(position, in: table)
                                 if incrementalContent && tailChanged { self.setUnread(true) }
@@ -565,6 +566,11 @@ struct NativeTimelineTable: UIViewRepresentable {
                             self.reportPosition()
                             self.finishBatch(in: table)
                         }
+                    }
+                    if animatesAppendedRows {
+                        applyRows()
+                    } else {
+                        UIView.performWithoutAnimation { applyRows() }
                     }
                 }
             }

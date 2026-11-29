@@ -8,6 +8,7 @@ import SwiftUI
 /// human step instead (design §3.4).
 struct PhoneComposerView: View {
     @ObservedObject var model: ComposerModel
+    var onFocusChanged: ((Bool) -> Void)? = nil
     @State private var showingAttachments = false
     @State private var showingMessageOptions = false
     @State private var editorFocused = false
@@ -71,6 +72,9 @@ struct PhoneComposerView: View {
         )
         .padding(.horizontal, ComposerLayout.phoneWidthInset)
         .padding(.bottom, 8)
+        .onChange(of: editorFocused) { _, focused in
+            onFocusChanged?(focused)
+        }
         .sheet(isPresented: $showingMessageOptions) {
             MessageOptionsView(
                 model: model,
@@ -117,6 +121,7 @@ struct PhoneComposerView: View {
 struct PadComposerView: View {
     @ObservedObject var model: ComposerModel
     var onOpenTerminal: (() -> Void)? = nil
+    var onFocusChanged: ((Bool) -> Void)? = nil
     @State private var showingAttachments = false
     @State private var showingMessageOptions = false
     @State private var editorFocused = false
@@ -178,6 +183,9 @@ struct PadComposerView: View {
         )
         .padding(.horizontal, ComposerLayout.padWidthInset)
         .padding(.bottom, 8)
+        .onChange(of: editorFocused) { _, focused in
+            onFocusChanged?(focused)
+        }
         .sheet(isPresented: $showingMessageOptions) {
             HStack(alignment: .top, spacing: 0) {
                 Color.clear

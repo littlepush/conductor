@@ -74,9 +74,9 @@ reuses cells per message and tool record, including records inside a long turn.
 It keeps measured row heights as estimates and invalidates only rows whose
 content changes or when the available width changes. Older pages insert table
 sections without rebuilding the rows already displayed.
-Tool disclosure state belongs to the timeline rather than reusable cells, and
-dragging the table moves the keyboard with the gesture and completes dismissal
-after a deliberate downward pull. A reconnect updates the existing
+Tool disclosure state belongs to the timeline rather than reusable cells.
+The table uses the system's interactive keyboard dismissal without a separate
+drag threshold. A reconnect updates the existing
 timeline in place while it fetches missed changes; only the first load replaces
 the table with a loading view. Collapsed tool rows use the shared 28-point data
 row height without additional vertical padding or a hosting cell minimum height.
@@ -90,7 +90,11 @@ its full height as attachments are added or removed.
 Streaming text and tool calls keep their original row positions. A tool call
 pauses the earlier message's Writing marker until a new message chunk arrives.
 The table follows new content, including text added to an existing row, while
-the reader stays at the bottom. Dragging into history pauses following and
+the reader stays at the bottom. When the keyboard changes the visible height,
+focusing the composer moves to the latest row, and the table keeps that row
+visible as its height changes.
+Live new rows fade in; older history still appears as one batch. Dragging into
+history pauses following and
 shows New messages; returning to the bottom or tapping that button resumes it.
 Opening a tool's details does not change the follow state.
 Long queued prompts show up to three lines inside each card, and attachment

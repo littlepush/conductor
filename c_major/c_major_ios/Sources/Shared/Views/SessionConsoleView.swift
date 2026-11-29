@@ -159,6 +159,7 @@ struct ConsoleBodyView: View {
     /// The iPhone turn detail page. iPad routes the same selection into its
     /// inspector instead of pushing this page.
     @State private var turnDetailsTurnID: String?
+    @State private var composerFocusFollowRequestID = 0
 
     /// One artifact the console wants to preview: the owning turn and the
     /// artifact name (the page refetches the current value).
@@ -403,7 +404,7 @@ struct ConsoleBodyView: View {
                 onOpenArtifact: routeArtifactPreview,
                 onOpenArtifacts: routeArtifactsList,
                 onOpenTurnDetails: routeTurnDetails,
-                followRequestID: model.timelineFollowRequestID,
+                followRequestID: model.timelineFollowRequestID + composerFocusFollowRequestID,
                 contentUpdateID: model.timelineContentUpdateID,
                 savedReadingPosition: savedReadingPosition,
                 onReadingPositionChanged: onReadingPositionChanged,
@@ -707,11 +708,16 @@ struct ConsoleBodyView: View {
         if UIDevice.current.userInterfaceIdiom == .pad {
             PadComposerView(
                 model: composer,
-                onOpenTerminal: compactPadSettingsAction == nil ? nil : { showingTerminal = true }
+                onOpenTerminal: compactPadSettingsAction == nil ? nil : { showingTerminal = true },
+                onFocusChanged: followLatestWhenComposerFocuses
             )
         } else {
-            PhoneComposerView(model: composer)
+            PhoneComposerView(model: composer, onFocusChanged: followLatestWhenComposerFocuses)
         }
+    }
+
+    private func followLatestWhenComposerFocuses(_ focused: Bool) {
+        if focused { composerFocusFollowRequestID += 1 }
     }
 
     private var isPad: Bool {
