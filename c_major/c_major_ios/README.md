@@ -48,7 +48,11 @@ write attempt.
 
 The console fetches the newest three complete turns before showing its timeline.
 Pull down at the top to fetch each older group of three turns. Fetching and
-assembling a group finishes before it appears in the native lazy scroll view.
+assembling a group finishes before it appears in the native table. The table
+reuses cells per message and tool record, including records inside a long turn.
+It keeps measured row heights as estimates and invalidates only rows whose
+content changes or when the available width changes. Older pages insert table
+sections without rebuilding the rows already displayed.
 Complete terminal turns are cached individually in the system caches directory,
 with a device-wide limit of 500 turns. Cache reads refresh the least recently
 used order. The session cache keeps only the newest three turns for an offline
