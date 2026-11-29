@@ -310,7 +310,7 @@ struct QueueDeckPanel: View {
     }
 
     private var cards: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 6) {
             ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
                 QueueCardView(
                     item: item,
@@ -323,7 +323,7 @@ struct QueueDeckPanel: View {
             }
         }
         .padding(.horizontal, 14)
-        .padding(.bottom, 14)
+        .padding(.bottom, 8)
     }
 }
 
@@ -348,13 +348,16 @@ struct QueueCardView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 4) {
                 Text(String(format: "%02d", position))
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(palette.color(.textSecondary))
-                Spacer()
                 statusChip
+                Spacer(minLength: 4)
+                actionButton(icon: "play.fill", label: "Run this queued item now", action: onRun)
+                actionButton(icon: "square.and.pencil", label: "Edit this queued item", action: onEdit)
+                actionButton(icon: "trash", label: "Remove this queued item", destructive: true, action: onRemove)
             }
             Text(item.promptText.isEmpty ? "(attachments only)" : item.promptText)
                 .font(.subheadline.weight(.medium))
@@ -371,14 +374,9 @@ struct QueueCardView: View {
                     .font(.caption)
                     .foregroundStyle(palette.color(.textSecondary))
             }
-            HStack(spacing: 4) {
-                Spacer()
-                actionButton(icon: "play.fill", label: "Run this queued item now", action: onRun)
-                actionButton(icon: "square.and.pencil", label: "Edit this queued item", action: onEdit)
-                actionButton(icon: "trash", label: "Remove this queued item", destructive: true, action: onRemove)
-            }
         }
-        .padding(12)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
         .background(palette.color(.bgElevated), in: RoundedRectangle(cornerRadius: 12))
         .opacity(busy ? 0.6 : 1)
         .accessibilityElement(children: .contain)

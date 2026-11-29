@@ -84,6 +84,8 @@ final class QueueDeckModelTests: XCTestCase {
 
         let shortHeight = cardHeight(for: "Short instruction")
         let longHeight = cardHeight(for: String(repeating: "Long queued instruction. ", count: 80))
+        XCTAssertGreaterThan(shortHeight, 70)
+        XCTAssertLessThan(shortHeight, 110)
         XCTAssertGreaterThan(longHeight, shortHeight)
         XCTAssertLessThan(longHeight - shortHeight, 100)
     }

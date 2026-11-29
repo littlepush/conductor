@@ -99,7 +99,9 @@ history pauses following and
 shows New messages; returning to the bottom or tapping that button resumes it.
 Opening a tool's details does not change the follow state.
 Long queued prompts show up to three lines inside each card, and attachment
-names show one line. The queue header stays directly above the composer.
+names show one line. Each card keeps its actions beside the status in the top
+row, so the actions do not add an empty row below the message. The queue header
+stays directly above the composer.
 Dragging that header reveals or hides cards continuously. Expansion stops at
 the cards' content height; a long queue scrolls inside a 320-point limit.
 Message option menus match the width of their fields. The menu border and
