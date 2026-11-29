@@ -69,6 +69,8 @@ struct NewSessionView: View {
         }
         .background(palette.color(.contentBackground).ignoresSafeArea())
         .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(palette.color(.contentBackground), for: .navigationBar)
+        .toolbarBackground(.visible, for: .navigationBar)
         .task {
             await model.loadPickers()
             applyVisualFixture()
@@ -207,6 +209,7 @@ struct NewSessionView: View {
             phoneHeader
             directoryField
             MessageOptionsView(model: composer, showsTitle: true, showsHelpText: false)
+                .zIndex(20)
             messageSection
             statusMessages
             sendExplanation(alignment: .center)

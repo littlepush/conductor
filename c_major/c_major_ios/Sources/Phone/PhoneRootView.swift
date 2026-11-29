@@ -20,6 +20,7 @@ struct PhoneRootView: View {
     @ObservedObject private var appearanceModel: AppearanceModel
     @ObservedObject private var preferences: PadPreferencesStore
     @State private var consoleSessionID: String?
+    @State private var showingSettings = false
     private let compactPadSettingsAction: (() -> Void)?
     private let readingPositionForSession: ((String) -> TimelineReadingPosition?)?
     private let onReadingPositionChanged: ((String, TimelineReadingPosition) -> Void)?
@@ -59,6 +60,7 @@ struct PhoneRootView: View {
     }
 
     var body: some View {
+        let settingsAction = compactPadSettingsAction ?? { showingSettings = true }
         NavigationStack {
             RootView(
                 manager: manager,
@@ -69,7 +71,7 @@ struct PhoneRootView: View {
                     // consoleSessionID too would push a second console).
                     onConsoleSessionChange?(sessionID)
                 },
-                compactPadSettingsAction: compactPadSettingsAction,
+                compactPadSettingsAction: settingsAction,
                 readingPositionForSession: readingPositionForSession,
                 onReadingPositionChanged: onReadingPositionChanged
             )
@@ -88,7 +90,7 @@ struct PhoneRootView: View {
                         onReadingPositionChanged: { position in
                             onReadingPositionChanged?(sessionID, position)
                         },
-                        compactPadSettingsAction: compactPadSettingsAction
+                        compactPadSettingsAction: settingsAction
                     )
                 }
             }
@@ -99,6 +101,13 @@ struct PhoneRootView: View {
         .environment(\.skinPalette, palette)
         .preferredColorScheme(palette.preferredColorScheme)
         .tint(palette.color(.accent))
+        .sheet(isPresented: $showingSettings) {
+            NavigationStack {
+                PhoneSettingsView(manager: manager, conductor: services.conductor)
+            }
+            .environment(\.skinPalette, palette)
+            .preferredColorScheme(palette.preferredColorScheme)
+        }
         .onChange(of: consoleSessionID) { sessionID in
             onConsoleSessionChange?(sessionID)
         }
@@ -112,6 +121,58 @@ struct PhoneRootView: View {
         .onReceive(NotificationCenter.default.publisher(for: .openCreatedSession)) { notification in
             guard let sessionID = notification.userInfo?["sessionID"] as? String else { return }
             consoleSessionID = sessionID
+        }
+    }
+}
+
+/// Settings on iPhone use a system navigation stack. Server selection and
+/// account sign-in stay reachable from the same place as on iPad.
+private struct PhoneSettingsView: View {
+    @ObservedObject var manager: ConnectionManager
+    @ObservedObject var conductor: ConductorAccountStore
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        List {
+            Section {
+                NavigationLink {
+                    ConnectionListView(
+                        manager: manager,
+                        conductor: conductor,
+                        showsDoneButton: false,
+                        usesSettingsSignIn: true
+                    )
+                } label: {
+                    Label("Servers", systemImage: "server.rack")
+                }
+            } header: {
+                Text("Connections")
+            } footer: {
+                Text(manager.activeServer.map { "Current server: \($0.displayName)" } ?? "No server selected")
+            }
+
+            Section("Account") {
+                NavigationLink {
+                    ConductorFlowView(
+                        account: conductor,
+                        manager: manager,
+                        usesSettingsSignIn: true
+                    )
+                } label: {
+                    Label(
+                        conductor.needsSignIn ? "Sign in to Conductor" : "Conductor account",
+                        systemImage: "person.crop.circle"
+                    )
+                }
+            }
+        }
+        .listStyle(.insetGrouped)
+        .navigationTitle("Settings")
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("Close", systemImage: "xmark") { dismiss() }
+                    .labelStyle(.iconOnly)
+            }
         }
     }
 }

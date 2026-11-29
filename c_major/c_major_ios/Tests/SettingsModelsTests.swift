@@ -395,10 +395,6 @@ final class SettingsModelsTests: XCTestCase {
             SettingsAdaptiveMetrics.actionSurfaceHeight(dynamicTypeSize: .medium),
             34
         )
-        XCTAssertEqual(
-            SettingsAdaptiveMetrics.headerHeight(dynamicTypeSize: .medium),
-            64
-        )
 
         XCTAssertEqual(
             SettingsAdaptiveMetrics.sidebarWidth(dynamicTypeSize: .accessibility5),
@@ -415,10 +411,6 @@ final class SettingsModelsTests: XCTestCase {
         XCTAssertGreaterThan(
             SettingsAdaptiveMetrics.actionSurfaceHeight(dynamicTypeSize: .accessibility5),
             34
-        )
-        XCTAssertGreaterThan(
-            SettingsAdaptiveMetrics.headerHeight(dynamicTypeSize: .accessibility5),
-            64
         )
     }
 

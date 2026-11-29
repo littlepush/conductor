@@ -182,3 +182,85 @@ struct ConductorSignInView: View {
         isBusy = false
     }
 }
+
+/// A separate sign-in form for Settings. The navigation stack supplies the
+/// standard back button, including while the keyboard is open.
+struct ConductorSettingsSignInView: View {
+    @ObservedObject var account: ConductorAccountStore
+    @ObservedObject var manager: ConnectionManager
+    @State private var server: String
+    @State private var email: String
+    @State private var password = ""
+    @State private var isBusy = false
+    @State private var failureText: String?
+
+    init(account: ConductorAccountStore, manager: ConnectionManager) {
+        self.account = account
+        self.manager = manager
+        _server = State(initialValue: account.account?.serverBaseURL ?? "")
+        _email = State(initialValue: account.account?.email ?? "")
+    }
+
+    var body: some View {
+        Form {
+            Section("Conductor server") {
+                TextField("Server URL", text: $server)
+                    .keyboardType(.URL)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .textContentType(.URL)
+            }
+            Section {
+                TextField("Email", text: $email)
+                    .keyboardType(.emailAddress)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .textContentType(.emailAddress)
+                SecureField("Password", text: $password)
+                    .textContentType(.password)
+            } header: {
+                Text("Account")
+            } footer: {
+                Text("Your account token is stored in the device Keychain.")
+            }
+            Section {
+                Button {
+                    Task { await signIn() }
+                } label: {
+                    if isBusy {
+                        ProgressView()
+                            .frame(maxWidth: .infinity)
+                    } else {
+                        Text("Sign in")
+                            .frame(maxWidth: .infinity)
+                    }
+                }
+                .disabled(isBusy)
+            }
+            if let failureText {
+                Section {
+                    Text(failureText)
+                        .foregroundStyle(.red)
+                }
+            }
+        }
+        .navigationTitle("Sign in to Conductor")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func signIn() async {
+        guard !isBusy else { return }
+        isBusy = true
+        failureText = nil
+        defer { isBusy = false }
+        do {
+            try await manager.conductorSignIn(
+                email: email,
+                password: password,
+                serverBaseURL: server
+            )
+        } catch {
+            failureText = error.requestMessage
+        }
+    }
+}

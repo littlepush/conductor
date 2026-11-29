@@ -818,7 +818,8 @@ struct MessageOptionsView: View {
                                     presentation == .padSheet ? .choiceText : .fieldText
                                 )
                             )
-                            .fixedSize(horizontal: false, vertical: true)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
                         Spacer()
                         DesignIcon("DesignSymbolChevronDown", size: 10)
                             .foregroundStyle(
@@ -846,11 +847,8 @@ struct MessageOptionsView: View {
                         field: field,
                         placeholder: placeholder
                     )
-                    let menuTitles = (includesEmptyChoice ? [emptyChoiceLabel] : [])
-                        + options.map(\.label)
                     let menuHeight = ComposerLayout.choiceMenuHeight(
-                        titles: menuTitles,
-                        availableTextWidth: menuWidth - 45 - ComposerLayout.choiceTitleWrapInset
+                        choiceCount: options.count + (includesEmptyChoice ? 1 : 0)
                     )
                     choiceMenu(
                         field: field,
@@ -865,7 +863,9 @@ struct MessageOptionsView: View {
                     .frame(width: menuWidth, height: menuHeight)
                     .offset(
                         y: ComposerLayout.choiceMenuYOffset(
-                            opensAbove: presentation.opensModelMenuAbove && field == .model,
+                            opensAbove: (presentation.opensModelMenuAbove && field == .model)
+                                || (presentation == .standard
+                                    && (field == .thought || field == .model)),
                             fieldHeight: proxy.size.height,
                             menuHeight: menuHeight
                         )
@@ -900,8 +900,10 @@ struct MessageOptionsView: View {
                         monospaced: false,
                         rowWidth: menuWidth - 10
                     ) {
-                        openField = nil
-                        onSelect(nil)
+                        withTransaction(Transaction(animation: nil)) {
+                            openField = nil
+                            onSelect(nil)
+                        }
                     }
                 }
                 ForEach(options) { option in
@@ -913,8 +915,10 @@ struct MessageOptionsView: View {
                         monospaced: true,
                         rowWidth: menuWidth - 10
                     ) {
-                        openField = nil
-                        onSelect(option.value)
+                        withTransaction(Transaction(animation: nil)) {
+                            openField = nil
+                            onSelect(option.value)
+                        }
                     }
                 }
             }
@@ -922,7 +926,7 @@ struct MessageOptionsView: View {
             .padding(.top, ComposerLayout.choiceMenuTopInset)
             .padding(.bottom, ComposerLayout.choiceMenuBottomInset)
         }
-        .scrollIndicators(.visible)
+        .scrollIndicators(.hidden)
         .frame(height: menuHeight)
         .background(
             RoundedRectangle(
@@ -1012,16 +1016,13 @@ struct MessageOptionsView: View {
                 .frame(width: width, alignment: .leading)
                 .accessibilityHidden(true)
         } else {
-                Text(ComposerLayout.wrappedChoiceTitle(
-                    title,
-                    availableWidth: max(0, width - ComposerLayout.choiceTitleWrapInset)
-                ))
+                Text(title)
                 .campusTextStyle(.choice)
                 .foregroundStyle(palette.color(.choiceText))
                 .offset(x: monospaced ? ComposerLayout.choiceMonospacedTextHorizontalOffset : 0)
                 .frame(width: width, alignment: .leading)
-                .lineLimit(nil)
-                .fixedSize(horizontal: false, vertical: true)
+                .lineLimit(1)
+                .truncationMode(.tail)
                 .multilineTextAlignment(.leading)
                 .accessibilityLabel(title)
         }
@@ -1057,6 +1058,7 @@ struct MessageOptionsView: View {
 struct ComposerAttachmentList: View {
     @ObservedObject var model: ComposerModel
     let onClose: () -> Void
+    var showsHeader = true
 
     @State private var showingFilePicker = false
     @State private var photoSelection: [PhotosPickerItem] = []
@@ -1065,24 +1067,26 @@ struct ComposerAttachmentList: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                Text("Attachments")
-                    .font(.system(size: 18, weight: .semibold))
-                Text("\(model.draft.attachments.count)")
-                    .font(.system(size: 12, design: .monospaced))
-                    .foregroundStyle(palette.color(.secondaryText))
-                Spacer()
-                Button(action: onClose) {
-                    DesignIcon("DesignSymbolXmark", size: 14)
-                        .frame(width: 44, height: 44)
-                        .overlay {
-                            if isPhone {
-                                Circle().stroke(palette.color(.borderStrong), lineWidth: 1)
+            if showsHeader {
+                HStack {
+                    Text("Attachments")
+                        .font(.system(size: 18, weight: .semibold))
+                    Text("\(model.draft.attachments.count)")
+                        .font(.system(size: 12, design: .monospaced))
+                        .foregroundStyle(palette.color(.secondaryText))
+                    Spacer()
+                    Button(action: onClose) {
+                        DesignIcon("DesignSymbolXmark", size: 14)
+                            .frame(width: 44, height: 44)
+                            .overlay {
+                                if isPhone {
+                                    Circle().stroke(palette.color(.borderStrong), lineWidth: 1)
+                                }
                             }
-                        }
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Close attachments")
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Close attachments")
             }
             if let error = model.uploadError {
                 Text(error)

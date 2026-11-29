@@ -8,6 +8,8 @@ struct ConnectionListView: View {
     /// The conductor account store (app-wide); it drives the Conductor
     /// section's label and its pushed flow.
     @ObservedObject var conductor: ConductorAccountStore
+    var showsDoneButton = true
+    var usesSettingsSignIn = false
     @Environment(\.dismiss) private var dismiss
     @Environment(\.skinPalette) private var palette
 
@@ -28,7 +30,9 @@ struct ConnectionListView: View {
                     Label {
                         VStack(alignment: .leading, spacing: 4) {
                             Text("No servers")
-                            Text("Add a server to connect. A conductor service can be added from the Conductor section below once you are signed in.")
+                            Text(usesSettingsSignIn
+                                ? "Add a server to connect."
+                                : "Add a server to connect. A conductor service can be added from the Conductor section below once you are signed in.")
                                 .font(.footnote)
                                 .foregroundStyle(.secondary)
                         }
@@ -37,13 +41,17 @@ struct ConnectionListView: View {
                     }
                 }
             }
-            conductorSection
+            if !usesSettingsSignIn {
+                conductorSection
+            }
         }
         .navigationTitle("Servers")
         .navigationBarTitleDisplayModeOnPhone(.inline)
         .toolbar {
-            ToolbarItem(placement: .cancellationAction) {
-                Button("Done") { dismiss() }
+            if showsDoneButton {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Done") { dismiss() }
+                }
             }
             ToolbarItem(placement: .primaryAction) {
                 Button {
@@ -104,7 +112,7 @@ struct ConnectionListView: View {
         .onChange(of: manager.servers.isEmpty) { _, isEmpty in
             // Deleting the last server returns to the first-launch form;
             // close this list so the form is visible.
-            if isEmpty { dismiss() }
+            if isEmpty && showsDoneButton { dismiss() }
         }
     }
 
@@ -113,7 +121,11 @@ struct ConnectionListView: View {
     private var conductorSection: some View {
         Section("Conductor") {
             NavigationLink {
-                ConductorFlowView(account: conductor, manager: manager)
+                ConductorFlowView(
+                    account: conductor,
+                    manager: manager,
+                    usesSettingsSignIn: usesSettingsSignIn
+                )
             } label: {
                 HStack {
                     Image(systemName: "figure.conducting")

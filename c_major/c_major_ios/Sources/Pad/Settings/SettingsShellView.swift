@@ -55,17 +55,6 @@ enum SettingsAdaptiveMetrics {
             13 * dynamicTypeSize.settingsScale + 20
         )
     }
-
-    static func headerHeight(dynamicTypeSize: DynamicTypeSize) -> CGFloat {
-        let breadcrumbHeight = SettingsTextStyle.breadcrumb
-            .font(dynamicTypeSize: dynamicTypeSize)
-            .lineHeight
-        let titleHeight = SettingsTextStyle.pageTitle
-            .font(dynamicTypeSize: dynamicTypeSize)
-            .lineHeight
-        let requiredHeight = 10 + breadcrumbHeight + 12 + titleHeight
-        return ceil(max(64, requiredHeight))
-    }
 }
 
 enum SettingsTextStyle: Equatable {
@@ -74,8 +63,6 @@ enum SettingsTextStyle: Equatable {
     case category
     case selectedCategory
     case action
-    case breadcrumb
-    case pageTitle
     case identityTitle
     case detailBody
     case detailSectionTitle
@@ -85,10 +72,10 @@ enum SettingsTextStyle: Equatable {
 
     fileprivate var name: String {
         switch self {
-        case .brand, .breadcrumb, .identityTitle, .detailBody, .detailFootnote:
+        case .brand, .identityTitle, .detailBody, .detailFootnote:
             "Inter-Regular"
         case .navigationTitle, .category, .selectedCategory, .action,
-             .pageTitle, .detailSectionTitle, .keyValueLabel:
+             .detailSectionTitle, .keyValueLabel:
             "Inter-Medium"
         case .keyValueValue:
             "JetBrainsMono-Regular"
@@ -97,11 +84,11 @@ enum SettingsTextStyle: Equatable {
 
     fileprivate var fallbackWeight: UIFont.Weight {
         switch self {
-        case .brand, .breadcrumb, .identityTitle, .detailBody, .detailFootnote,
+        case .brand, .identityTitle, .detailBody, .detailFootnote,
              .keyValueValue:
             .regular
         case .navigationTitle, .category, .selectedCategory, .action,
-             .pageTitle, .detailSectionTitle, .keyValueLabel:
+             .detailSectionTitle, .keyValueLabel:
             .medium
         }
     }
@@ -113,8 +100,6 @@ enum SettingsTextStyle: Equatable {
         case .category: SettingsLayoutMetrics.categoryFontSize
         case .selectedCategory: SettingsLayoutMetrics.selectedCategoryFontSize
         case .action: 13
-        case .breadcrumb: 11
-        case .pageTitle: 21
         case .identityTitle: 19
         case .detailBody: 13
         case .detailSectionTitle: 12.5
@@ -300,32 +285,11 @@ struct AgentsMDDraftCollection: Equatable {
 }
 
 /// The Settings overlay (settings/01–29 of the 2026-11 boards): a
-/// full-screen page. Regular width shows the identity sidebar beside the
+/// full-screen page. Regular width shows a system sidebar list beside the
 /// selected section. Compact iPad windows show the section list first and
 /// push the selected section as a detail page. The iPhone has no Settings
 /// entry point (design §4.2); this surface is iPad only.
 struct SettingsShellView: View {
-    private struct LayoutVariant {
-        let brandOffset: CGSize
-        let categoryOffset: CGSize
-        let serverFooterOffset: CGSize
-        let headerSpacing: CGFloat
-
-        static let standard = LayoutVariant(
-            brandOffset: .zero,
-            categoryOffset: .zero,
-            serverFooterOffset: .zero,
-            headerSpacing: 12
-        )
-
-        static let extensions = LayoutVariant(
-            brandOffset: CGSize(width: 0, height: -1),
-            categoryOffset: CGSize(width: 1, height: 1),
-            serverFooterOffset: CGSize(width: -2, height: -1),
-            headerSpacing: 13
-        )
-    }
-
     @ObservedObject var manager: ConnectionManager
     let services: AppServices
     @ObservedObject var preferences: PadPreferencesStore
@@ -373,6 +337,17 @@ struct SettingsShellView: View {
             }
         }
 
+        var systemName: String {
+            switch self {
+            case .servers: "server.rack"
+            case .templates: "rectangle.stack"
+            case .providers: "cpu"
+            case .extensions: "square.3.layers.3d"
+            case .statistics: "waveform.path.ecg"
+            case .about: "questionmark.bubble"
+            }
+        }
+
         var managesOwnScrolling: Bool {
             switch self {
             case .statistics, .about:
@@ -389,10 +364,6 @@ struct SettingsShellView: View {
     @State private var agentsMDDrafts = AgentsMDDraftCollection()
     @State private var confirmingDiscardAndClose = false
     @StateObject private var activeServerHealth = SettingsActiveServerHealthModel()
-
-    private var layoutVariant: LayoutVariant {
-        section == .extensions ? .extensions : .standard
-    }
 
     private var activeServerHealthTarget: SettingsServerHealthTarget? {
         manager.activeServer.map(SettingsServerHealthTarget.init)
@@ -427,7 +398,12 @@ struct SettingsShellView: View {
                 } else {
                     HStack(spacing: 0) {
                         navigation
-                        content(for: section)
+                        NavigationStack {
+                            content(for: section)
+                                .navigationTitle(detailTitle ?? section.title)
+                                .navigationBarTitleDisplayMode(.large)
+                                .toolbar { closeToolbar }
+                        }
                     }
                 }
             }
@@ -482,44 +458,20 @@ struct SettingsShellView: View {
     }
 
     private var compactCategoryList: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Text("Settings")
-                    .font(.system(size: 26, weight: .bold))
-                    .foregroundStyle(palette.color(.textPrimary))
-                Spacer()
-                Button(action: requestDismiss) {
-                    DesignIcon("SettingsCloseIcon", size: 16)
-                        .foregroundStyle(palette.color(.choiceText))
-                        .frame(
-                            width: CampusControlMetrics.touchTarget,
-                            height: CampusControlMetrics.touchTarget
-                        )
+        List {
+            ForEach(Section.allCases) { candidate in
+                NavigationLink(value: candidate) {
+                    Label(candidate.title, systemImage: candidate.systemName)
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Close Settings")
             }
-            .padding(.horizontal, 20)
-            .padding(.top, 16)
-            .padding(.bottom, 12)
-            ScrollView {
-                LazyVStack(spacing: 0) {
-                    ForEach(Section.allCases) { candidate in
-                        NavigationLink(value: candidate) {
-                            rowLabel(candidate, selected: section == candidate)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .padding(.horizontal, 12)
-            }
+        }
+        .listStyle(.insetGrouped)
+        .safeAreaInset(edge: .bottom) {
             serverFooter
         }
-        .background {
-            CampusNavigationBackground(palette: palette)
-                .ignoresSafeArea()
-        }
-        .navigationBarHidden(true)
+        .navigationTitle("Settings")
+        .navigationBarTitleDisplayMode(.large)
+        .toolbar { closeToolbar }
     }
 
     private func compactDetail(for candidate: Section) -> some View {
@@ -536,15 +488,16 @@ struct SettingsShellView: View {
         .background(palette.color(.bgBase))
         .navigationTitle(detailTitle ?? candidate.title)
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button {
-                    requestDismiss()
-                } label: {
-                    DesignIcon("SettingsCloseIcon", size: 16)
-                }
-                .accessibilityLabel("Close Settings")
+        .toolbar { closeToolbar }
+    }
+
+    @ToolbarContentBuilder
+    private var closeToolbar: some ToolbarContent {
+        ToolbarItem(placement: .topBarTrailing) {
+            Button(action: requestDismiss) {
+                Image(systemName: "xmark")
             }
+            .accessibilityLabel("Close Settings")
         }
     }
 
@@ -565,119 +518,34 @@ struct SettingsShellView: View {
     // MARK: - Sidebar
 
     private var navigation: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            brand
-                .padding(.leading, 15)
-                .padding(.trailing, 20)
-                .padding(.top, 6)
-            Text("Settings")
-                .settingsTextStyle(.navigationTitle)
-                .foregroundStyle(palette.color(.textPrimary))
-                .offset(y: 1)
-                .padding(.horizontal, 20)
-                .padding(.top, 32)
-                .padding(.bottom, 23)
-            ScrollView {
-                LazyVStack(spacing: 0) {
-                    ForEach(Section.allCases) { candidate in
-                        row(candidate)
+        NavigationStack {
+            List {
+                ForEach(Section.allCases) { candidate in
+                    Button {
+                        section = candidate
+                    } label: {
+                        Label(candidate.title, systemImage: candidate.systemName)
                     }
+                    .listRowBackground(
+                        section == candidate ? palette.color(.selectedBackground) : Color.clear
+                    )
                 }
-                .padding(.horizontal, 12)
             }
-            .scrollIndicators(.hidden)
-            Spacer()
-            serverFooter
+            .listStyle(.sidebar)
+            .safeAreaInset(edge: .bottom) {
+                serverFooter
+            }
+            .navigationTitle("Settings")
+            .navigationBarTitleDisplayMode(.large)
         }
         .frame(width: SettingsAdaptiveMetrics.sidebarWidth(dynamicTypeSize: dynamicTypeSize))
-        .background {
-            CampusNavigationBackground(palette: palette)
-                .ignoresSafeArea()
-        }
-    }
-
-    private var brand: some View {
-        HStack(spacing: 10) {
-            Image("SettingsConductorMark")
-                .renderingMode(.original)
-                .resizable()
-                .scaledToFit()
-                .frame(width: 33, height: 33)
-                .accessibilityHidden(true)
-            Text("Conductor")
-                .settingsTextStyle(.brand)
-                .foregroundStyle(palette.color(.identityText))
-                .offset(y: -3)
-        }
-        .offset(
-            x: layoutVariant.brandOffset.width,
-            y: -1 + layoutVariant.brandOffset.height
-        )
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Conductor")
-    }
-
-    private func row(_ candidate: Section) -> some View {
-        let selected = section == candidate
-        return Button {
-            section = candidate
-        } label: {
-            rowLabel(candidate, selected: selected)
-        }
-        .buttonStyle(.plain)
-        .frame(
-            minHeight: SettingsAdaptiveMetrics.categoryRowHeight(
-                dynamicTypeSize: dynamicTypeSize
-            )
-        )
-    }
-
-    private func rowLabel(_ candidate: Section, selected: Bool) -> some View {
-        HStack(spacing: 6) {
-            DesignIcon(candidate.assetName, size: 15)
-                .foregroundStyle(palette.color(.settingsContentIcon))
-                .frame(width: 18)
-                .offset(x: -2)
-            Text(candidate.title)
-                .settingsTextStyle(selected ? .selectedCategory : .category)
-                .foregroundStyle(palette.color(.textPrimary))
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer()
-            DesignIcon("SettingsChevronIcon", size: 10)
-                .foregroundStyle(palette.color(.settingsNavigationChevron))
-                .offset(x: 1)
-        }
-        .offset(
-            x: SettingsLayoutMetrics.categoryContentOffset.width
-                + layoutVariant.categoryOffset.width,
-            y: 1 + SettingsLayoutMetrics.categoryContentOffset.height
-                + layoutVariant.categoryOffset.height
-        )
-        .padding(.leading, 4)
-        .padding(.trailing, 8)
-        .frame(
-            minHeight: SettingsAdaptiveMetrics.categorySurfaceHeight(
-                dynamicTypeSize: dynamicTypeSize
-            )
-        )
-        .background(
-            RoundedRectangle(
-                cornerRadius: 8,
-                style: candidate == .extensions ? .circular : .continuous
-            )
-                .fill(selected ? palette.color(.selectedBackground) : Color.clear)
-        )
-        .contentShape(Rectangle())
-        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private var serverFooter: some View {
         let activeServer = manager.activeServer
         return HStack(spacing: 8) {
-            DesignIcon("SettingsServerIcon", size: 16)
-                .foregroundStyle(palette.color(.settingsContentIcon))
+            Image(systemName: "server.rack")
                 .frame(width: 18)
-                .offset(x: -2, y: -1)
             SettingsServerFooterText(
                 name: activeServer?.displayName ?? "No server",
                 status: activeServerHealth.status
@@ -686,57 +554,20 @@ struct SettingsShellView: View {
         }
         .padding(.horizontal, 19)
         .padding(.bottom, 18)
-        .offset(
-            x: layoutVariant.serverFooterOffset.width,
-            y: -3 + layoutVariant.serverFooterOffset.height
-        )
         .accessibilityElement(children: .combine)
     }
 
     // MARK: - Content
 
     private func content(for section: Section) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            ZStack(alignment: .topLeading) {
-                VStack(alignment: .leading, spacing: layoutVariant.headerSpacing) {
-                    Text(detailTitle == nil ? "Settings" : "Settings / \(section.title)")
-                        .settingsTextStyle(.breadcrumb)
-                        .foregroundStyle(palette.color(.textSecondary))
-                    Text(detailTitle ?? section.title)
-                        .settingsTextStyle(.pageTitle)
-                        .foregroundStyle(palette.color(.textPrimary))
+        Group {
+            if section.managesOwnScrolling {
+                wideSectionContent(for: section, fillsAvailableHeight: true)
+            } else {
+                ScrollView {
+                    wideSectionContent(for: section)
                 }
-                .padding(.leading, SettingsLayoutMetrics.contentInset)
-                .padding(.top, 9)
-                HStack {
-                    Spacer()
-                    Button {
-                        requestDismiss()
-                    } label: {
-                        DesignIcon("SettingsCloseIcon", size: 16)
-                            .foregroundStyle(palette.color(.choiceText))
-                            .frame(width: CampusControlMetrics.touchTarget, height: CampusControlMetrics.touchTarget)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Close Settings")
-                }
-                .padding(.trailing, 16)
-                .padding(.top, 3)
-            }
-            .frame(
-                height: SettingsAdaptiveMetrics.headerHeight(
-                    dynamicTypeSize: dynamicTypeSize
-                )
-            )
-            Group {
-                if section.managesOwnScrolling {
-                    wideSectionContent(for: section, fillsAvailableHeight: true)
-                } else {
-                    ScrollView {
-                        wideSectionContent(for: section)
-                    }
-                    .scrollIndicators(.hidden)
-                }
+                .scrollIndicators(.hidden)
             }
         }
     }

@@ -57,8 +57,6 @@ final class SkinThemeTests: XCTestCase {
             .category,
             .selectedCategory,
             .action,
-            .breadcrumb,
-            .pageTitle,
             .identityTitle,
             .detailBody,
             .detailSectionTitle,

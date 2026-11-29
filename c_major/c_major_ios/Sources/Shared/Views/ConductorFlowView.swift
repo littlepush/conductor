@@ -10,6 +10,7 @@ struct ConductorFlowView: View {
     /// Presented as a sheet (first-launch entry), a Done button closes it;
     /// pushed entries navigate back instead.
     var showsDoneButton = false
+    var usesSettingsSignIn = false
     /// Address already entered on the first connection page. Stored account
     /// data takes precedence when the user is signing in again.
     var suggestedServerBaseURL: String? = nil
@@ -23,11 +24,15 @@ struct ConductorFlowView: View {
                 isExpired: account.isExpired,
                 signInRequested: signInRequested
             ) {
-                ConductorSignInView(
-                    account: account,
-                    manager: manager,
-                    suggestedServerBaseURL: suggestedServerBaseURL
-                )
+                if usesSettingsSignIn {
+                    ConductorSettingsSignInView(account: account, manager: manager)
+                } else {
+                    ConductorSignInView(
+                        account: account,
+                        manager: manager,
+                        suggestedServerBaseURL: suggestedServerBaseURL
+                    )
+                }
             } else {
                 ConductorAccountView(
                     account: account,

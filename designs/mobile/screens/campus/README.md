@@ -73,13 +73,18 @@ Ignore the font size, word weight, line height, safe zones, or occlusion issues 
 
 ### 03 · iPhone
 
-The Sessions / Opened and Sessions / Empty boards now place Sessions in the navigation bar, omit the root back arrow and refresh instruction, and show a server entry in the connection footer. Their PNG files below still show the previous revision because Penpot export timed out on 2026-11-29. Use the Penpot boards as the current reference until the PNG files are replaced.
+The Sessions / Opened and Sessions / Empty boards place Sessions in the navigation bar. Server selection is in Settings > Servers. The Settings boards use system navigation and keep account sign-in on a page with a back button.
 
 | Artboard | PNG size | Artboard ID |
 | --- | ---: | --- |
 | [Running session / Campus Night] (iphone/03-iphone/running-session-campus-night.png) | 402 × 874 | `f957a49b-343e-4a6f-a37a-43d7ee310d96` |
 | [Running session / Campus] (iphone/03-iphone/running-session-campus.png) | 402 × 874 | `f4fee6d8-3b2a-43e8-a647-6b5e397e127e` |
 | [Sessions / Opened] (iphone/03-iphone/sessions-opened.png) | 402 × 874 | `cf36dac1-ca2c-4fe2-aed1-0d7e7a78b0f2` |
+| [Sessions / Empty](iphone/03-iphone/sessions-empty.png) | 402 × 874 | `83d23478-60f6-46e9-a0db-167e31290b85` |
+| [Settings / Campus](iphone/03-iphone/settings-campus.png) | 402 × 874 | `94aab3bb-269e-8097-8009-04f33c7d1e45` |
+| [Settings / Campus Night](iphone/03-iphone/settings-campus-night.png) | 402 × 874 | `94aab3bb-269e-8097-8009-04f33d5085e8` |
+| [Settings / Servers / Campus Night](iphone/03-iphone/settings-servers-campus-night.png) | 402 × 874 | `3714fe7d-167d-80ea-8009-056fed1bf668` |
+| [Settings / Sign in to Conductor / Campus Night](iphone/03-iphone/settings-sign-in-conductor-campus-night.png) | 402 × 874 | `3714fe7d-167d-80ea-8009-056df730075e` |
 | [Open session] (iphone/03-iphone/open-session.png) | 402 × 874 | `7a88577f-26fd-4ea3-a289-4f5f0a855ec6` |
 | [Connection / Test passed] (iphone/03-iphone/connection-test-passed.png) | 402 × 874 | `fc86be61-55d4-45bd-a706-45b474bbed9e` |
 | [Conductor sign-in / Campus] (iphone/03-iphone/conductor-sign-in-campus.png) | 402 × 874 | `370e516b-7936-80c2-8008-fc7ac21537d4` |

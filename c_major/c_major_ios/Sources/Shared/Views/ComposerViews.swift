@@ -77,30 +77,36 @@ struct PhoneComposerView: View {
             onFocusChanged?(focused)
         }
         .sheet(isPresented: $showingMessageOptions) {
-            MessageOptionsView(
-                model: model,
-                showsDoneButton: true,
-                titleFontSize: 17,
-                usesFullWidthDoneButton: true,
-                onDone: { showingMessageOptions = false }
-            )
-            .padding(.horizontal, ComposerLayout.phoneOptionsHorizontalPadding)
-            .padding(.vertical, 18)
-            .background(palette.color(.optionsPanelBackground).ignoresSafeArea())
-            .presentationDetents([.height(ComposerLayout.phoneOptionsDetentHeight)])
+            PhoneMessageOptionsSheet(model: model) {
+                showingMessageOptions = false
+            }
+            .presentationDetents([.medium, .large])
             .presentationDragIndicator(.visible)
-            .presentationCornerRadius(20)
         }
         .sheet(isPresented: $showingAttachments) {
             // Issue #315 T8: the list embeds the Files and Photos pickers
             // itself — one sheet, no chained source sheet.
-            ComposerAttachmentList(
-                model: model,
-                onClose: { showingAttachments = false }
-            )
+            NavigationStack {
+                ComposerAttachmentList(
+                    model: model,
+                    onClose: { showingAttachments = false },
+                    showsHeader: false
+                )
+                .navigationTitle("Attachments")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button {
+                            showingAttachments = false
+                        } label: {
+                            Image(systemName: "xmark")
+                        }
+                        .accessibilityLabel("Close attachments")
+                    }
+                }
+            }
             .presentationDetents([.medium, .large])
             .presentationDragIndicator(.visible)
-            .presentationCornerRadius(20)
         }
     }
 

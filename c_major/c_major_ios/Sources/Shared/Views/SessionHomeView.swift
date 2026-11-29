@@ -9,7 +9,6 @@ struct SessionHomeView: View {
     @EnvironmentObject private var services: AppServices
     @ObservedObject var manager: ConnectionManager
     @StateObject private var listModelHolder = SessionListModelHolder()
-    @State private var showingServers = false
     @State private var showingNewSession = false
     @State private var showingHistory = false
     @State private var consoleSessionID: String?
@@ -28,15 +27,15 @@ struct SessionHomeView: View {
 
     var body: some View {
         Group {
-            if let server = manager.activeServer, let listModel {
-                content(server: server, listModel: listModel)
+            if manager.activeServer != nil, let listModel {
+                content(listModel: listModel)
             } else {
                 VStack(spacing: 16) {
                     Text("No connection selected")
                         .campusTextStyle(.body)
                         .foregroundStyle(palette.color(.secondaryText))
-                    CampusButton(title: "Open servers", systemImage: "server.rack", style: .secondary) {
-                        showingServers = true
+                    CampusButton(title: "Open Settings", systemImage: "gearshape", style: .secondary) {
+                        compactPadSettingsAction?()
                     }
                     .frame(maxWidth: 260)
                 }
@@ -69,13 +68,6 @@ struct SessionHomeView: View {
                 .disabled(manager.activeServer == nil)
                 .accessibilityLabel("New session")
             }
-        }
-        .sheet(isPresented: $showingServers) {
-            NavigationStack {
-                ConnectionListView(manager: manager, conductor: services.conductor)
-            }
-            .environment(\.skinPalette, palette)
-            .preferredColorScheme(palette.preferredColorScheme)
         }
         .navigationDestination(isPresented: $showingNewSession) {
             if let server = manager.activeServer {
@@ -125,16 +117,13 @@ struct SessionHomeView: View {
     }
 
     @ViewBuilder
-    private func content(server: ServerConnection, listModel: SessionListModel) -> some View {
+    private func content(listModel: SessionListModel) -> some View {
         Group {
             if openedRows.isEmpty && !listModel.isLoading && listModel.error == nil {
                 emptyState
             } else {
                 openedContent(listModel: listModel)
             }
-        }
-        .safeAreaInset(edge: .bottom) {
-            connectionBar(server: server, listModel: listModel)
         }
     }
 
@@ -219,41 +208,6 @@ struct SessionHomeView: View {
             )
         }
         .buttonStyle(.plain)
-    }
-
-    private func connectionBar(
-        server: ServerConnection,
-        listModel: SessionListModel
-    ) -> some View {
-        Button {
-            showingServers = true
-        } label: {
-            HStack(spacing: 12) {
-                Image(systemName: "server.rack")
-                    .foregroundStyle(palette.color(.secondaryText))
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(server.name)
-                        .campusTextStyle(.control)
-                        .foregroundStyle(palette.color(.primaryText))
-                    Text(listModel.connected ? "Connected" : "Connecting")
-                        .campusTextStyle(.caption)
-                        .foregroundStyle(
-                            listModel.connected ? palette.color(.success) : palette.color(.waiting)
-                        )
-                }
-                Spacer()
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(palette.color(.secondaryText))
-            }
-            .padding(.horizontal, 24)
-            .frame(height: 98)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Manage servers")
-        .accessibilityValue("\(server.name), \(listModel.connected ? "Connected" : "Connecting")")
-        .background(palette.color(.navigationBackground))
     }
 
     private func openConsole(_ sessionID: String) {
