@@ -87,6 +87,56 @@ final class TimelineStateTests: XCTestCase {
         XCTAssertEqual(state.turns["tn_2"]?.liveMessages.first?.text, "Hel")
     }
 
+    func testToolCallPausesWritingUntilTheNextChunk() {
+        var state = TimelineState()
+        TimelineReducer.upsertTurn(&state, Fixtures.runningTurn(id: "tn_2"))
+        TimelineReducer.applyEvent(
+            &state, event: Fixtures.chunkEvent(
+                seq: 1, eventID: "c1", messageID: "mA", text: "Before the tool"
+            ), frameTurnID: "tn_2", frameJobID: nil
+        )
+        XCTAssertEqual(state.turns["tn_2"]?.liveMessages.first?.isWriting, true)
+
+        TimelineReducer.applyEvent(
+            &state, event: Fixtures.toolCallEvent(
+                seq: 2, eventID: "t1", toolCallID: "bash", status: "success"
+            ), frameTurnID: "tn_2", frameJobID: nil
+        )
+        XCTAssertEqual(state.turns["tn_2"]?.liveMessages.first?.isWriting, false)
+        XCTAssertEqual(state.turns["tn_2"]?.liveMessages.first?.text, "Before the tool")
+
+        TimelineReducer.applyEvent(
+            &state, event: Fixtures.chunkEvent(
+                seq: 3, eventID: "c2", messageID: "mA", text: " after the tool"
+            ), frameTurnID: "tn_2", frameJobID: nil
+        )
+        XCTAssertEqual(state.turns["tn_2"]?.liveMessages.first?.isWriting, true)
+
+        TimelineReducer.applyEvent(
+            &state, event: Fixtures.toolCallEvent(
+                seq: 4, eventID: "t2", toolCallID: "bash", status: "success"
+            ), frameTurnID: "tn_2", frameJobID: nil
+        )
+        XCTAssertEqual(state.turns["tn_2"]?.liveMessages.first?.isWriting, true)
+    }
+
+    func testToolCallHidesEmptyPausedWritingRow() {
+        var state = TimelineState()
+        TimelineReducer.upsertTurn(&state, Fixtures.runningTurn(id: "tn_2"))
+        TimelineReducer.applyEvent(
+            &state, event: Fixtures.chunkEvent(
+                seq: 1, eventID: "c1", messageID: "mA", text: ""
+            ), frameTurnID: "tn_2", frameJobID: nil
+        )
+        TimelineReducer.applyEvent(
+            &state, event: Fixtures.toolCallEvent(
+                seq: 2, eventID: "t1", toolCallID: "bash", status: "success"
+            ), frameTurnID: "tn_2", frameJobID: nil
+        )
+
+        XCTAssertEqual(ConsoleRowBuilder.rows(for: state.turns["tn_2"]!).map(\.id), ["tbash"])
+    }
+
     func testMessageFrameBeforeTurnFrameIsParkedUntilTheTurnArrives() {
         var state = TimelineState()
         let message = Fixtures.messageItem(id: 7, text: "early", messageID: "mA", turnID: "tn_late")

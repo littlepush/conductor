@@ -143,7 +143,7 @@ enum ConsoleRowBuilder {
         }
 
         for live in entry.liveMessages {
-            if live.role != "reasoning"
+            if (live.role == "assistant" && live.isWriting)
                 || !live.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 events.append(.live(live))
             }

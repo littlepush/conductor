@@ -3,6 +3,34 @@ import XCTest
 
 @MainActor
 final class NativeTimelineTableTests: XCTestCase {
+    func testFollowStatePausesForManualScrollAndResumesAtBottomOrButton() {
+        var follow = NativeTimelineFollowState()
+        XCTAssertTrue(follow.shouldFollow(incrementalContent: true))
+        XCTAssertFalse(follow.shouldFollow(incrementalContent: false))
+
+        follow.userBeganDragging()
+        follow.userEndedDragging(atBottom: false)
+        XCTAssertTrue(follow.isUserScrollingHistory)
+        XCTAssertFalse(follow.shouldFollow(incrementalContent: true))
+
+        follow.followRequested()
+        XCTAssertFalse(follow.isUserScrollingHistory)
+        XCTAssertTrue(follow.shouldFollow(incrementalContent: true))
+
+        follow.userBeganDragging()
+        follow.userEndedDragging(atBottom: true)
+        XCTAssertTrue(follow.shouldFollow(incrementalContent: true))
+    }
+
+    func testSavedHistoryPositionStartsWithFollowingPaused() {
+        var follow = NativeTimelineFollowState(savedPosition: TimelineReadingPosition(
+            anchorRowID: "tn_1/m1", atBottom: false
+        ))
+        XCTAssertFalse(follow.shouldFollow(incrementalContent: true))
+        follow.followRequested()
+        XCTAssertTrue(follow.shouldFollow(incrementalContent: true))
+    }
+
     func testMessagesAndSubagentRecordsHaveSeparateTableRows() {
         var entry = TurnEntry(turn: Fixtures.runningTurn())
         entry.messages = [

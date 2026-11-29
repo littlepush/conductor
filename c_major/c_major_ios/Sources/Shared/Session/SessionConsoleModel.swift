@@ -109,6 +109,7 @@ final class SessionConsoleModel: ObservableObject {
     private let channel: SessionChannel
 
     @Published private(set) var state = TimelineState()
+    private(set) var timelineContentUpdateID = 0
     @Published private(set) var phase: Phase = .connecting
     /// Set when entry loading failed; the console keeps whatever is visible
     /// and offers a retry (design: network errors never clear messages).
@@ -881,6 +882,7 @@ final class SessionConsoleModel: ObservableObject {
             }
         }
         TimelineReducer.apply(&state, frame: frame, sessionID: sessionID)
+        timelineContentUpdateID += 1
         objectWillChange.send()
         scheduleCacheSave()
         if case .turn(let turn) = frame, turn.isTerminal,

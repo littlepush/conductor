@@ -181,6 +181,8 @@ struct MessageTimelineView: View {
     /// Successful sends increase this value. The initial nonzero value is
     /// the send that created a new session before this view appeared.
     var followRequestID: Int = 0
+    /// Increases only when a server frame updates the timeline, not for disclosure taps.
+    var contentUpdateID: Int = 0
     /// The position to restore on the first fill (iPad window switch).
     /// Nil starts a newly opened session at the bottom. A saved bottom
     /// position resumes bottom-follow behavior.
@@ -222,7 +224,8 @@ struct MessageTimelineView: View {
             onReadingPosition: onReadingPositionChanged,
             onUnreadChange: { unreadTail = $0 },
             savedPosition: savedReadingPosition,
-            followRequestID: followRequestID + manualFollowRequestID
+            followRequestID: followRequestID + manualFollowRequestID,
+            contentUpdateID: contentUpdateID
         )
         .overlay(alignment: .center) {
             if sections.isEmpty {
@@ -399,7 +402,7 @@ struct MessageTimelineView: View {
             }
         case .live(let live):
             if live.role == "reasoning" {
-                thinkingRow(key: live.id, text: live.text, live: true)
+                thinkingRow(key: live.id, text: live.text, live: live.isWriting)
             } else {
                 LiveMessageRowView(live: live)
             }
@@ -723,12 +726,14 @@ struct LiveMessageRowView: View {
                     .contentTransition(.opacity)
                     .animation(.easeOut(duration: 0.16), value: live.text)
             }
-            HStack(spacing: 4) {
-                ProgressView()
-                    .controlSize(.small)
-                Text("Writing")
-                    .font(.caption2)
-                    .foregroundStyle(palette.color(.textSecondary))
+            if live.isWriting {
+                HStack(spacing: 4) {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text("Writing")
+                        .font(.caption2)
+                        .foregroundStyle(palette.color(.textSecondary))
+                }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

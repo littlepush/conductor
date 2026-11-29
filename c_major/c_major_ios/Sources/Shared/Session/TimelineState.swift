@@ -12,6 +12,8 @@ struct LiveMessage: Codable, Sendable, Equatable, Identifiable {
     var text: String
     let startedAt: String
     var appliedEventIDs: Set<String>
+    /// A tool call pauses the activity marker until this message receives another chunk.
+    var isWriting = true
 
     /// Desktop and native use the same live identity. Chunks from different
     /// jobs append when their message id, role, and sub-agent match.
@@ -447,6 +449,12 @@ enum TimelineReducer {
             )
         } else {
             entry.toolCalls.append(record)
+            // A new tool takes over the active stream. A later status update
+            // for this same tool must not pause text that resumed after it.
+            for index in entry.liveMessages.indices
+            where entry.liveMessages[index].subagent == record.subagent {
+                entry.liveMessages[index].isWriting = false
+            }
         }
         state.turns[ownerID] = entry
     }
@@ -488,6 +496,7 @@ enum TimelineReducer {
             guard !entry.liveMessages[index].appliedEventIDs.contains(event.eventID) else { return }
             entry.liveMessages[index].text += text
             entry.liveMessages[index].appliedEventIDs.insert(event.eventID)
+            entry.liveMessages[index].isWriting = true
         } else {
             entry.liveMessages.append(LiveMessage(
                 messageID: messageID, role: role, subagent: subagent,

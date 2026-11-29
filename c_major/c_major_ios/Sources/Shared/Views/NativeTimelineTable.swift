@@ -42,6 +42,28 @@ struct NativeTimelineAppendPlan: Equatable {
     }
 }
 
+/// Dragging away from the tail pauses automatic following until the reader
+/// returns to the bottom or explicitly requests the new messages.
+struct NativeTimelineFollowState {
+    private(set) var isUserScrollingHistory: Bool
+
+    init(savedPosition: TimelineReadingPosition? = nil) {
+        isUserScrollingHistory = savedPosition?.atBottom == false
+    }
+
+    mutating func userBeganDragging() { isUserScrollingHistory = true }
+
+    mutating func userEndedDragging(atBottom: Bool) {
+        if atBottom { isUserScrollingHistory = false }
+    }
+
+    mutating func followRequested() { isUserScrollingHistory = false }
+
+    func shouldFollow(incrementalContent: Bool) -> Bool {
+        incrementalContent && !isUserScrollingHistory
+    }
+}
+
 /// Builds the table's data from one turn. A terminal turn can keep its
 /// section until its data or a disclosure choice actually changes.
 enum NativeTimelineRows {
@@ -251,6 +273,7 @@ struct NativeTimelineTable: UIViewRepresentable {
     let onUnreadChange: (Bool) -> Void
     let savedPosition: TimelineReadingPosition?
     let followRequestID: Int
+    let contentUpdateID: Int
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -288,6 +311,8 @@ struct NativeTimelineTable: UIViewRepresentable {
         private var initialPositionApplied = false
         private var initialPositionSettled = false
         private var lastFollowRequest = 0
+        private var lastContentUpdateID = 0
+        private var followState: NativeTimelineFollowState
         private var reportedPosition: TimelineReadingPosition?
         private var reportedUnread: Bool?
         private var isApplyingBatch = false
@@ -295,6 +320,7 @@ struct NativeTimelineTable: UIViewRepresentable {
 
         init(_ parent: NativeTimelineTable) {
             self.parent = parent
+            followState = NativeTimelineFollowState(savedPosition: parent.savedPosition)
         }
 
         func numberOfSections(in tableView: UITableView) -> Int { sections.count }
@@ -336,6 +362,25 @@ struct NativeTimelineTable: UIViewRepresentable {
         }
 
         func scrollViewDidScroll(_ scrollView: UIScrollView) {
+            reportPosition()
+        }
+
+        func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+            followState.userBeganDragging()
+        }
+
+        func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate: Bool) {
+            if !willDecelerate { finishUserScroll() }
+        }
+
+        func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
+            finishUserScroll()
+        }
+
+        private func finishUserScroll() {
+            guard let table else { return }
+            followState.userEndedDragging(atBottom: isNearBottom(table))
+            if !followState.isUserScrollingHistory { setUnread(false) }
             reportPosition()
         }
 
@@ -386,6 +431,8 @@ struct NativeTimelineTable: UIViewRepresentable {
             let oldSections = sections
             let oldPalette = parent.palette
             let wasNearBottom = isNearBottom(table)
+            let incrementalContent = next.contentUpdateID > lastContentUpdateID
+            lastContentUpdateID = next.contentUpdateID
             let position = firstVisible(table)
             var contentChanged = false
             var tailChanged = oldSections.last?.turnID != next.sections.last?.turnID
@@ -418,6 +465,7 @@ struct NativeTimelineTable: UIViewRepresentable {
                             table.reloadRows(at: headers, with: .none)
                         }
                         if next.followRequestID > self.lastFollowRequest {
+                            self.followState.followRequested()
                             self.scrollToBottom(table, animated: false)
                             self.setUnread(false)
                         } else {
@@ -460,7 +508,6 @@ struct NativeTimelineTable: UIViewRepresentable {
                     if !wasNearBottom { restore(position, in: table) }
                 } else if !appended.isEmpty || !changed.isEmpty {
                     contentChanged = true
-                    if appended.isEmpty { tailChanged = false }
                     isApplyingBatch = true
                     UIView.performWithoutAnimation {
                         table.performBatchUpdates {
@@ -468,12 +515,16 @@ struct NativeTimelineTable: UIViewRepresentable {
                             table.reloadRows(at: changed, with: .none)
                         } completion: { _ in
                             if next.followRequestID > self.lastFollowRequest {
+                                self.followState.followRequested()
                                 self.scrollToBottom(table, animated: false)
                                 self.setUnread(false)
-                            } else if wasNearBottom && !appended.isEmpty {
+                            } else if self.followState.shouldFollow(
+                                incrementalContent: incrementalContent && tailChanged
+                            ) {
                                 self.scrollToBottom(table, animated: false)
                             } else {
                                 self.restore(position, in: table)
+                                if incrementalContent && tailChanged { self.setUnread(true) }
                             }
                             self.lastFollowRequest = next.followRequestID
                             self.reportPosition()
@@ -484,7 +535,6 @@ struct NativeTimelineTable: UIViewRepresentable {
             }
 
             if isApplyingBatch {
-                if contentChanged, tailChanged, !wasNearBottom { setUnread(true) }
                 return
             }
 
@@ -503,11 +553,14 @@ struct NativeTimelineTable: UIViewRepresentable {
                     self.reportPosition()
                 }
             } else if initialPositionApplied, next.followRequestID > lastFollowRequest {
+                followState.followRequested()
                 scrollToBottom(table, animated: true)
                 setUnread(false)
-            } else if contentChanged, tailChanged, !wasNearBottom {
+            } else if contentChanged, tailChanged, incrementalContent,
+                      followState.isUserScrollingHistory {
                 setUnread(true)
-            } else if contentChanged, tailChanged, wasNearBottom {
+            } else if contentChanged, tailChanged,
+                      followState.shouldFollow(incrementalContent: incrementalContent) {
                 scrollToBottom(table, animated: false)
             }
             lastFollowRequest = next.followRequestID
@@ -526,7 +579,7 @@ struct NativeTimelineTable: UIViewRepresentable {
         private func reportPosition() {
             guard let table, initialPositionSettled else { return }
             let nearBottom = isNearBottom(table)
-            if nearBottom { setUnread(false) }
+            if nearBottom && !followState.isUserScrollingHistory { setUnread(false) }
             let position = TimelineReadingPosition(
                 anchorRowID: firstVisible(table)?.id,
                 atBottom: nearBottom

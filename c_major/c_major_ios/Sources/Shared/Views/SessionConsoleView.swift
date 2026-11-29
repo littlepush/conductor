@@ -403,6 +403,7 @@ struct ConsoleBodyView: View {
                 onOpenArtifacts: routeArtifactsList,
                 onOpenTurnDetails: routeTurnDetails,
                 followRequestID: model.timelineFollowRequestID,
+                contentUpdateID: model.timelineContentUpdateID,
                 savedReadingPosition: savedReadingPosition,
                 onReadingPositionChanged: onReadingPositionChanged,
                 onLoadOlderTurns: { await model.loadOlderTurns() }
