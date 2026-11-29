@@ -31,27 +31,24 @@ struct SessionHomeView: View {
             if let server = manager.activeServer, let listModel {
                 content(server: server, listModel: listModel)
             } else {
-                Text("No connection selected. Open Servers to pick one.")
-                    .campusTextStyle(.caption)
-                    .foregroundStyle(palette.color(.secondaryText))
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                VStack(spacing: 16) {
+                    Text("No connection selected")
+                        .campusTextStyle(.body)
+                        .foregroundStyle(palette.color(.secondaryText))
+                    CampusButton(title: "Open servers", systemImage: "server.rack", style: .secondary) {
+                        showingServers = true
+                    }
+                    .frame(maxWidth: 260)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         .background(palette.color(.contentBackground).ignoresSafeArea())
-        .navigationTitle("")
+        .navigationTitle("Sessions")
         .navigationBarTitleDisplayModeOnPhone(.inline)
         .toolbarBackground(palette.color(.contentBackground), for: .navigationBar)
         .toolbarBackground(.visible, for: .navigationBar)
         .toolbar {
-            ToolbarItem(placement: .cancellationAction) {
-                Button {
-                    showingServers = true
-                } label: {
-                    Image(systemName: "chevron.left")
-                        .frame(width: 44, height: 44)
-                }
-                .accessibilityLabel("Manage servers")
-            }
             ToolbarItemGroup(placement: .primaryAction) {
                 if let compactPadSettingsAction {
                     Button(action: compactPadSettingsAction) {
@@ -129,12 +126,7 @@ struct SessionHomeView: View {
 
     @ViewBuilder
     private func content(server: ServerConnection, listModel: SessionListModel) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text("Sessions")
-                .campusTextStyle(.sessionTitle)
-                .foregroundStyle(palette.color(.primaryText))
-                .padding(.horizontal, 16)
-
+        Group {
             if openedRows.isEmpty && !listModel.isLoading && listModel.error == nil {
                 emptyState
             } else {
@@ -233,26 +225,34 @@ struct SessionHomeView: View {
         server: ServerConnection,
         listModel: SessionListModel
     ) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: "server.rack")
-                .foregroundStyle(palette.color(.secondaryText))
-            VStack(alignment: .leading, spacing: 2) {
-                Text(server.name)
-                    .campusTextStyle(.control)
-                    .foregroundStyle(palette.color(.primaryText))
-                Text(listModel.connected ? "Connected" : "Connecting")
-                    .campusTextStyle(.caption)
-                    .foregroundStyle(
-                        listModel.connected ? palette.color(.success) : palette.color(.waiting)
-                    )
+        Button {
+            showingServers = true
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "server.rack")
+                    .foregroundStyle(palette.color(.secondaryText))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(server.name)
+                        .campusTextStyle(.control)
+                        .foregroundStyle(palette.color(.primaryText))
+                    Text(listModel.connected ? "Connected" : "Connecting")
+                        .campusTextStyle(.caption)
+                        .foregroundStyle(
+                            listModel.connected ? palette.color(.success) : palette.color(.waiting)
+                        )
+                }
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(palette.color(.secondaryText))
             }
-            Spacer()
-            Text("Pull to refresh")
-                .campusTextStyle(.caption)
-                .foregroundStyle(palette.color(.secondaryText))
+            .padding(.horizontal, 24)
+            .frame(height: 98)
+            .contentShape(Rectangle())
         }
-        .padding(.horizontal, 24)
-        .frame(height: 98)
+        .buttonStyle(.plain)
+        .accessibilityLabel("Manage servers")
+        .accessibilityValue("\(server.name), \(listModel.connected ? "Connected" : "Connecting")")
         .background(palette.color(.navigationBackground))
     }
 
