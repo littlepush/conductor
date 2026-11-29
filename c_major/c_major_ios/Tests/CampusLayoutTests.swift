@@ -74,6 +74,54 @@ final class CampusLayoutTests: XCTestCase {
         XCTAssertEqual(placement.height, 63)
     }
 
+    @MainActor
+    func testCollapsedToolRowMeasuresWithoutTheRegularExpansionButtonHeight() throws {
+        let tool = ToolCallRecord(
+            toolCallID: "tool-1", turnID: "turn-1", jobID: nil,
+            subagent: nil, title: "Bash", name: "bash", kind: nil,
+            action: "other", status: "completed", targets: nil,
+            content: nil, startedAt: "2026-11-01T10:00:00Z",
+            endedAt: "2026-11-01T10:00:01Z",
+            raw: .object(["rawInput": .string("pwd")])
+        )
+        let toolRow = ToolCallRowView(tool: tool, onOpenFile: { _ in })
+            .environment(\.skinPalette, SkinPalette(.silver))
+            .frame(width: 330)
+        let regularRow = CampusDataRow(
+            title: "Regular row", isExpanded: false, onToggleExpansion: {}
+        ) {
+            Text("1s")
+        }
+        .environment(\.skinPalette, SkinPalette(.silver))
+        .frame(width: 330)
+        let enlargedToolRow = ToolCallRowView(tool: tool, onOpenFile: { _ in })
+            .environment(\.skinPalette, SkinPalette(.silver))
+            .environment(\.dynamicTypeSize, .accessibility5)
+            .frame(width: 330)
+        let toolList = VStack(spacing: 0) {
+            ForEach(0..<4, id: \.self) { _ in
+                ToolCallRowView(tool: tool, onOpenFile: { _ in })
+                    .padding(.vertical, 5)
+            }
+        }
+        .environment(\.skinPalette, SkinPalette(.silver))
+        .frame(width: 330)
+        .background(Color.white)
+
+        let toolHeight = try XCTUnwrap(ImageRenderer(content: toolRow).uiImage).size.height
+        let regularHeight = try XCTUnwrap(ImageRenderer(content: regularRow).uiImage).size.height
+        let enlargedHeight = try XCTUnwrap(ImageRenderer(content: enlargedToolRow).uiImage).size.height
+        let listImage = try XCTUnwrap(ImageRenderer(content: toolList).uiImage)
+        XCTAssertLessThanOrEqual(toolHeight, 32)
+        XCTAssertGreaterThanOrEqual(regularHeight, CampusControlMetrics.touchTarget)
+        XCTAssertGreaterThan(enlargedHeight, toolHeight)
+        XCTAssertLessThanOrEqual(listImage.size.height, 168)
+        let attachment = XCTAttachment(image: listImage)
+        attachment.name = "Collapsed tool rows"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
     func testActionPlacementKeepsEqualRowHeightsAndWrapsCompleteActions() {
         let result = CampusWrappingActionPlacement.place(
             sizes: [

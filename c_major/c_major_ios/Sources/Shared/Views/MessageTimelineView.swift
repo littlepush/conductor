@@ -864,6 +864,7 @@ struct ToolCallRowView: View {
             customLeading: AnyView(toolStatusIndicator),
             titleStyle: .command,
             isExpanded: details.isEmpty ? nil : detailsExpanded,
+            compactExpandableRow: true,
             onToggleExpansion: details.isEmpty ? nil : { detailsExpanded.toggle() }
         ) {
             Text(tool.isTerminal

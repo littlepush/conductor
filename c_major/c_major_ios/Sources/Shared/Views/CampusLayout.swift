@@ -231,6 +231,8 @@ struct CampusDataRow<Trailing: View>: View {
     var titleColor: Color? = nil
     var detailColor: Color? = nil
     var isExpanded: Bool? = nil
+    /// Activity rows expand from the full row without a tall trailing button.
+    var compactExpandableRow = false
     var onToggleExpansion: (() -> Void)? = nil
     @ViewBuilder let trailing: Trailing
 
@@ -247,6 +249,7 @@ struct CampusDataRow<Trailing: View>: View {
         titleColor: Color? = nil,
         detailColor: Color? = nil,
         isExpanded: Bool? = nil,
+        compactExpandableRow: Bool = false,
         onToggleExpansion: (() -> Void)? = nil,
         @ViewBuilder trailing: () -> Trailing
     ) {
@@ -258,11 +261,27 @@ struct CampusDataRow<Trailing: View>: View {
         self.titleColor = titleColor
         self.detailColor = detailColor
         self.isExpanded = isExpanded
+        self.compactExpandableRow = compactExpandableRow
         self.onToggleExpansion = onToggleExpansion
         self.trailing = trailing()
     }
 
     var body: some View {
+        Group {
+            if compactExpandableRow, isExpanded != nil, let onToggleExpansion {
+                Button(action: onToggleExpansion) {
+                    rowContent
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint(isExpanded == true ? "Collapse details" : "Expand details")
+            } else {
+                rowContent
+            }
+        }
+        .accessibilityElement(children: .contain)
+    }
+
+    private var rowContent: some View {
         CampusTrailingColumnLayout(
             horizontalSpacing: CampusLayoutMetrics.iconLabelSpacing,
             verticalSpacing: CampusLayoutMetrics.titleDetailSpacing
@@ -276,7 +295,6 @@ struct CampusDataRow<Trailing: View>: View {
             minHeight: CampusLayoutMetrics.dataRowMinimumHeight,
             alignment: .leading
         )
-        .accessibilityElement(children: .contain)
     }
 
     private var detailContent: some View {
@@ -321,20 +339,31 @@ struct CampusDataRow<Trailing: View>: View {
             trailing
                 .fixedSize(horizontal: false, vertical: true)
             if let isExpanded {
-                Button {
-                    onToggleExpansion?()
-                } label: {
+                if compactExpandableRow {
                     Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
                         .font(.system(size: 12, weight: .medium))
                         .frame(
                             width: CampusControlMetrics.touchTarget,
-                            height: CampusControlMetrics.touchTarget
+                            height: CampusLayoutMetrics.dataRowMinimumHeight
                         )
+                        .foregroundStyle(palette.color(.secondaryText))
+                        .accessibilityHidden(true)
+                } else {
+                    Button {
+                        onToggleExpansion?()
+                    } label: {
+                        Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                            .font(.system(size: 12, weight: .medium))
+                            .frame(
+                                width: CampusControlMetrics.touchTarget,
+                                height: CampusControlMetrics.touchTarget
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(palette.color(.secondaryText))
+                    .accessibilityLabel(isExpanded ? "Collapse" : "Expand")
+                    .disabled(onToggleExpansion == nil)
                 }
-                .buttonStyle(.plain)
-                .foregroundStyle(palette.color(.secondaryText))
-                .accessibilityLabel(isExpanded ? "Collapse" : "Expand")
-                .disabled(onToggleExpansion == nil)
             }
         }
     }
