@@ -93,7 +93,7 @@ final class SessionListModelTests: XCTestCase {
                 headerFields: ["Content-Type": "application/json"]
             )!
             if request.url?.path == "/api/opened-sessions" {
-                Thread.sleep(forTimeInterval: 0.5)
+                Thread.sleep(forTimeInterval: 1)
                 return (response, Data(#"{"items": [], "total": 0}"#.utf8))
             }
             return (response, Data("""
@@ -105,7 +105,10 @@ final class SessionListModelTests: XCTestCase {
         }
         let model = makeModel()
         let loading = Task { await model.reload() }
-        try await Task.sleep(nanoseconds: 200_000_000)
+        let start = Date()
+        while model.rows.isEmpty, Date().timeIntervalSince(start) < 0.8 {
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
 
         XCTAssertTrue(model.isLoading)
         XCTAssertEqual(model.rows.map(\.session.title), ["Ready"])
@@ -113,6 +116,33 @@ final class SessionListModelTests: XCTestCase {
         await loading.value
         XCTAssertFalse(model.isLoading)
         XCTAssertEqual(model.rows.map(\.session.title), ["Ready"])
+    }
+
+    func testOpenedStatusSurvivesWhenSessionPageArrivesLater() async {
+        MockURLProtocol.handler = { request in
+            let response = HTTPURLResponse(
+                url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1",
+                headerFields: ["Content-Type": "application/json"]
+            )!
+            let status = request.url?.path == "/api/sessions" ? "completed" : "running"
+            if request.url?.path == "/api/sessions" {
+                Thread.sleep(forTimeInterval: 0.5)
+            }
+            let session = """
+            {"session_id":"cs_1","title":"Current","default_provider":null,
+             "default_workdir":null,"created_at":"2026-11-01T10:00:00.000Z",
+             "updated_at":"2026-11-01T10:00:00.000Z","active_turn":null,
+             "last_turn_status":"\(status)","last_turn_created_at":null}
+            """
+            let body = request.url?.path == "/api/sessions"
+                ? "{\"items\":[\(session)],\"total\":1}"
+                : "{\"items\":[{\"session_id\":\"cs_1\",\"opened_at\":\"2026-11-01T12:00:00.000Z\",\"session\":\(session)}],\"total\":1}"
+            return (response, Data(body.utf8))
+        }
+        let model = makeModel()
+        await model.reload()
+        XCTAssertEqual(model.rows.count, 1)
+        XCTAssertEqual(model.rows[0].session.lastTurnStatus, "running")
     }
 
     func testSearchUsesServerQParameter() async throws {

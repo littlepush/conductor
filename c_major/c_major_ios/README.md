@@ -53,7 +53,9 @@ the client fetches missing details in groups of eight. The first HTTP refresh
 starts immediately on entry and on return to the page. The WebSocket
 acknowledgement refreshes again so changes made while connecting are included.
 Each response updates the visible list when it arrives; missing details from
-older servers appear in groups rather than delaying all rows.
+older servers appear in groups rather than delaying all rows. Once both list
+responses arrive, opened-session summaries take precedence and only entries
+still missing from the page require detail requests.
 While the list is visible, it refreshes opened-session status every eight
 seconds without showing a loading indicator. Leaving the page stops these
 requests.

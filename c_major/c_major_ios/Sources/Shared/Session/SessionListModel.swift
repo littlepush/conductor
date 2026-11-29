@@ -62,6 +62,7 @@ final class SessionListModel: ObservableObject {
     private var searchTask: Task<Void, Never>?
     private var statusTask: Task<Void, Never>?
     private var startupReloadTask: Task<Void, Never>?
+    private var reloadGeneration = 0
     private let statusRefreshInterval: Duration
 
     /// Sessions read from the list pages for the current search (§4.3).
@@ -215,13 +216,7 @@ final class SessionListModel: ObservableObject {
             Task { [weak self] in
                 await startup?.value
                 guard let self, self.channel != nil else { return }
-                async let sessions: Void = self.refreshSessions(
-                    userInitiated: false, showLoading: false
-                )
-                async let opened: Void = self.refreshOpened(
-                    userInitiated: false, showLoading: false
-                )
-                _ = await (sessions, opened)
+                await self.reload(userInitiated: false, showLoading: false)
             }
         case .frame(let frame):
             switch frame {
@@ -241,13 +236,37 @@ final class SessionListModel: ObservableObject {
 
     /// Fetch both resources at once. Each response publishes its own rows
     /// when ready, so a slow request cannot hold the other list off screen.
-    func reload() async {
+    func reload(userInitiated: Bool = true, showLoading: Bool = true) async {
         if SettingsVisualFixture.usesMessageData {
             return
         }
-        async let sessions: Void = refreshSessions()
-        async let opened: Void = refreshOpened()
+        reloadGeneration += 1
+        let generation = reloadGeneration
+        async let sessions: Void = refreshSessions(
+            userInitiated: userInitiated, showLoading: showLoading
+        )
+        async let opened: Void = refreshOpened(
+            userInitiated: userInitiated, showLoading: showLoading,
+            loadExtraDetails: false
+        )
         _ = await (sessions, opened)
+        guard generation == reloadGeneration else { return }
+        // If opened summaries arrived first, the later session page may
+        // have replaced them. Reconcile once both reads have finished.
+        if openedError == nil, !openedSessionsByID.isEmpty {
+            pagedSessions = pagedSessions.map { openedSessionsByID[$0.sessionID] ?? $0 }
+            extraSessions = extraSessions.map { openedSessionsByID[$0.sessionID] ?? $0 }
+            rebuildRows()
+            saveListCache()
+        }
+        if openedError == nil {
+            // Missing details are known only after the session page returns.
+            // Fetching them earlier would request rows already in that page.
+            await syncOpenedExtras()
+            guard generation == reloadGeneration else { return }
+            rebuildRows()
+            saveListCache()
+        }
     }
 
     /// Re-reads the session list for the current search (§4.3).
@@ -301,7 +320,11 @@ final class SessionListModel: ObservableObject {
 
     /// Re-reads the opened-sessions list (§4.6) and refreshes the opened
     /// marks; the session rows themselves keep whatever the pages carry.
-    func refreshOpened(userInitiated: Bool = true, showLoading: Bool = true) async {
+    func refreshOpened(
+        userInitiated: Bool = true,
+        showLoading: Bool = true,
+        loadExtraDetails: Bool = true
+    ) async {
         openedGeneration += 1
         let generation = openedGeneration
         if showLoading { beginRefresh() }
@@ -320,12 +343,14 @@ final class SessionListModel: ObservableObject {
             saveListCache()
             openedError = nil
             publishError()
-            await syncOpenedExtras()
-            guard generation == openedGeneration else { return }
-            rebuildRows()
-            saveListCache()
-            openedError = nil
-            publishError()
+            if loadExtraDetails {
+                await syncOpenedExtras()
+                guard generation == openedGeneration else { return }
+                rebuildRows()
+                saveListCache()
+                openedError = nil
+                publishError()
+            }
         } catch {
             guard generation == openedGeneration else { return }
             if userInitiated {
