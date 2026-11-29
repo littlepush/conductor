@@ -135,6 +135,43 @@ final class CampusLayoutTests: XCTestCase {
     }
 
     @MainActor
+    func testLongRawContentScrollsInsideABoundedTableRow() throws {
+        let raw = String(repeating: "{\"output\":\"long command result\"}\n", count: 2_000)
+        let content = RawToolContentView(text: raw)
+            .environment(\.skinPalette, SkinPalette(.silver))
+            .frame(width: 330)
+        let host = UIHostingController(rootView: content)
+        host.loadViewIfNeeded()
+        let size = host.sizeThatFits(in: CGSize(width: 330, height: 10_000))
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 330, height: 400))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+
+        func textView(in view: UIView) -> UITextView? {
+            if let view = view as? UITextView { return view }
+            for child in view.subviews {
+                if let found = textView(in: child) { return found }
+            }
+            return nil
+        }
+
+        host.view.frame = CGRect(origin: .zero, size: size)
+        host.view.layoutIfNeeded()
+        let scrollable = try XCTUnwrap(textView(in: host.view))
+        XCTAssertTrue(scrollable.isScrollEnabled)
+        XCTAssertEqual(scrollable.text, raw)
+        XCTAssertLessThanOrEqual(size.height, 250)
+        let image = UIGraphicsImageRenderer(size: size).image { _ in
+            _ = host.view.drawHierarchy(in: host.view.bounds, afterScreenUpdates: true)
+        }
+        let attachment = XCTAttachment(image: image)
+        attachment.name = "Long Raw content"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    @MainActor
     func testAttachmentPanelKeepsItsLayoutAfterAddingAndRemovingAnItem() throws {
         let server = ServerConnection(
             id: UUID(), name: "test", baseURL: "http://127.0.0.1:4099",

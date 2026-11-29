@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// Measured spacing from the Campus live-session boards. The disclosure
 /// control and the details control keep separate tap areas.
@@ -746,14 +747,17 @@ struct ToolCallDisplayDetails: Equatable, Sendable {
     let inputSummary: String?
     let outputSummary: String?
     let contentPreview: String?
+    let hasRaw: Bool
     let rawText: String?
 
     var isEmpty: Bool {
         inputSummary == nil && outputSummary == nil
-            && contentPreview == nil && rawText == nil
+            && contentPreview == nil && !hasRaw
     }
 
-    static func make(for tool: ToolCallRecord) -> ToolCallDisplayDetails {
+    static func make(
+        for tool: ToolCallRecord, includeRawText: Bool = true
+    ) -> ToolCallDisplayDetails {
         let rawObject = tool.raw?.objectValue
         let rawInput = rawObject?["rawInput"]
         let rawOutput = rawObject?["rawOutput"]
@@ -770,7 +774,8 @@ struct ToolCallDisplayDetails: Equatable, Sendable {
             inputSummary: inputSummary,
             outputSummary: outputSummary,
             contentPreview: preview(contentText),
-            rawText: tool.raw.flatMap { prettyJSON($0) }
+            hasRaw: tool.raw != nil,
+            rawText: includeRawText ? tool.raw.flatMap { prettyJSON($0) } : nil
         )
     }
 
@@ -875,7 +880,9 @@ struct ToolCallRowView: View {
     }
 
     private var details: ToolCallDisplayDetails {
-        ToolCallDisplayDetails.make(for: tool)
+        ToolCallDisplayDetails.make(
+            for: tool, includeRawText: detailsExpanded && rawExpanded
+        )
     }
 
     var body: some View {
@@ -951,21 +958,20 @@ struct ToolCallRowView: View {
                         in: RoundedRectangle(cornerRadius: 6, style: .continuous)
                     )
             }
-            if let rawText = details.rawText {
+            if details.hasRaw {
                 Button {
                     onToggleRaw()
                 } label: {
                     Label("Raw", systemImage: rawExpanded ? "chevron.down" : "chevron.right")
                         .campusTextStyle(.metadata)
+                        .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(palette.color(.textSecondary))
-                if rawExpanded {
-                    Text(rawText)
-                        .font(.system(.caption2, design: .monospaced))
-                        .foregroundStyle(palette.color(.textSecondary))
-                        .textSelection(.enabled)
-                        .fixedSize(horizontal: false, vertical: true)
+                .accessibilityLabel(rawExpanded ? "Collapse Raw" : "Expand Raw")
+                if rawExpanded, let rawText = details.rawText {
+                    RawToolContentView(text: rawText)
                 }
             }
         }
@@ -1011,6 +1017,63 @@ struct ToolCallRowView: View {
         case "cancelled", "aborted": return palette.color(.warn)
         default: return palette.color(.info)
         }
+    }
+}
+
+/// Keeps long JSON inside a fixed-height native text view. A full JSON dump
+/// must not turn one reusable table cell into a page taller than the screen.
+struct RawToolContentView: View {
+    let text: String
+
+    @Environment(\.skinPalette) private var palette
+
+    private static let inlineCharacterLimit = 1_200
+    private static let longContentHeight: CGFloat = 240
+
+    var body: some View {
+        Group {
+            if text.count <= Self.inlineCharacterLimit {
+                Text(text)
+                    .font(.system(.caption2, design: .monospaced))
+                    .foregroundStyle(palette.color(.textSecondary))
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(8)
+            } else {
+                RawToolScrollableText(text: text, color: UIColor(palette.color(.textSecondary)))
+                    .frame(height: Self.longContentHeight)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            palette.color(.codeBackground).opacity(0.55),
+            in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+        )
+    }
+}
+
+private struct RawToolScrollableText: UIViewRepresentable {
+    let text: String
+    let color: UIColor
+
+    func makeUIView(context: Context) -> UITextView {
+        let view = UITextView()
+        view.isEditable = false
+        view.isSelectable = true
+        view.isScrollEnabled = true
+        view.backgroundColor = .clear
+        view.textContainerInset = UIEdgeInsets(top: 8, left: 8, bottom: 8, right: 8)
+        view.textContainer.lineFragmentPadding = 0
+        view.adjustsFontForContentSizeCategory = true
+        view.font = UIFontMetrics(forTextStyle: .caption2).scaledFont(
+            for: .monospacedSystemFont(ofSize: 11, weight: .regular)
+        )
+        return view
+    }
+
+    func updateUIView(_ view: UITextView, context: Context) {
+        if view.text != text { view.text = text }
+        view.textColor = color
     }
 }
 

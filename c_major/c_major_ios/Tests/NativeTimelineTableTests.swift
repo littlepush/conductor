@@ -196,4 +196,35 @@ final class NativeTimelineTableTests: XCTestCase {
         XCTAssertEqual(plan?.changedRows.map { after[$0].id }, ["tn_2/tfirst"])
         XCTAssertTrue(plan?.appendedRows.isEmpty == true)
     }
+
+    func testRawRowCanExpandAndCollapseWithoutChangingOtherRows() {
+        var state = TimelineState()
+        TimelineReducer.upsertTurn(&state, Fixtures.completedTurn(id: "tn_2"))
+        TimelineReducer.applyEvent(
+            &state,
+            event: Fixtures.toolCallEvent(
+                seq: 1, eventID: "tool_1", toolCallID: "first", status: "completed"
+            ),
+            frameTurnID: "tn_2", frameJobID: nil
+        )
+        let store = NativeTimelineSectionStore()
+        func rows(rawExpanded: Bool) -> [NativeTimelineRow] {
+            store.sections(
+                state: state, artifactsByTurn: [:], transitionsByTurn: [:],
+                collapsedTurns: [], collapsedGroups: [], expandedThinking: [],
+                expandedTools: ["tn_2/tfirst"],
+                expandedRawTools: rawExpanded ? ["tn_2/tfirst"] : [],
+                showsArtifacts: false
+            )[0].rows
+        }
+
+        let closed = rows(rawExpanded: false)
+        let opened = rows(rawExpanded: true)
+        let closedAgain = rows(rawExpanded: false)
+        let openChange = NativeTimelineAppendPlan.make(before: closed, after: opened)
+        let closeChange = NativeTimelineAppendPlan.make(before: opened, after: closedAgain)
+        XCTAssertEqual(openChange?.changedRows.map { opened[$0].id }, ["tn_2/tfirst"])
+        XCTAssertEqual(closeChange?.changedRows.map { closedAgain[$0].id }, ["tn_2/tfirst"])
+        XCTAssertEqual(closed, closedAgain)
+    }
 }

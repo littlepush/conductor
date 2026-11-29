@@ -109,6 +109,11 @@ final class ConsoleRowBuilderTests: XCTestCase {
         XCTAssertEqual(details.contentPreview, "first line\nsecond line …")
         XCTAssertTrue(details.rawText?.contains("\"rawInput\"") == true)
         XCTAssertFalse(details.isEmpty)
+
+        let collapsed = ToolCallDisplayDetails.make(for: tool, includeRawText: false)
+        XCTAssertTrue(collapsed.hasRaw)
+        XCTAssertNil(collapsed.rawText)
+        XCTAssertFalse(collapsed.isEmpty)
     }
 
     func testToolCallDetailsDeriveFileInputAndResultWithoutRawData() {
