@@ -41,6 +41,7 @@ final class NativeTimelineTableTests: XCTestCase {
         }
         let table = try XCTUnwrap(findTable(in: host.view))
         table.layoutIfNeeded()
+        XCTAssertEqual(table.keyboardDismissMode, .interactive)
         XCTAssertEqual(table.numberOfRows(inSection: 0), 6)
         let heights = (1..<6).map { table.rectForRow(at: IndexPath(row: $0, section: 0)).height }
         XCTAssertTrue(heights.allSatisfy { $0 <= 32 }, "tool row heights: \(heights)")

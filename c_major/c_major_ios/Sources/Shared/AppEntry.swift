@@ -10,9 +10,9 @@ struct CMajorApp: App {
     @StateObject private var services = AppServices.standard()
 
     init() {
-        // A drag in the page content dismisses the keyboard. The composer
+        // Scrollable pages move the keyboard with a drag. The composer
         // editor keeps its own scrolling behavior for long drafts.
-        UIScrollView.appearance().keyboardDismissMode = .onDrag
+        UIScrollView.appearance().keyboardDismissMode = .interactive
     }
 
     var body: some Scene {

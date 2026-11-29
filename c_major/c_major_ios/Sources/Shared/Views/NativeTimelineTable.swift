@@ -285,7 +285,7 @@ struct NativeTimelineTable: UIViewRepresentable {
         table.estimatedRowHeight = 64
         table.sectionHeaderHeight = .leastNormalMagnitude
         table.sectionFooterHeight = .leastNormalMagnitude
-        table.keyboardDismissMode = .onDrag
+        table.keyboardDismissMode = .interactive
         table.dataSource = context.coordinator
         table.delegate = context.coordinator
         table.register(UITableViewCell.self, forCellReuseIdentifier: "timeline")
@@ -317,6 +317,7 @@ struct NativeTimelineTable: UIViewRepresentable {
         private var reportedUnread: Bool?
         private var isApplyingBatch = false
         private var pendingUpdate: NativeTimelineTable?
+        private var didDragDownToDismissKeyboard = false
 
         init(_ parent: NativeTimelineTable) {
             self.parent = parent
@@ -367,10 +368,27 @@ struct NativeTimelineTable: UIViewRepresentable {
         }
 
         func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+            didDragDownToDismissKeyboard = false
             followState.userBeganDragging()
         }
 
+        func scrollViewWillEndDragging(
+            _ scrollView: UIScrollView,
+            withVelocity velocity: CGPoint,
+            targetContentOffset: UnsafeMutablePointer<CGPoint>
+        ) {
+            // UIKit lets a short interactive pull snap the keyboard back.
+            // Finish a deliberate downward pull with the system dismissal
+            // animation so the pinned composer follows the keyboard.
+            didDragDownToDismissKeyboard =
+                scrollView.panGestureRecognizer.translation(in: scrollView).y > 40
+        }
+
         func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate: Bool) {
+            if didDragDownToDismissKeyboard {
+                scrollView.window?.endEditing(true)
+            }
+            didDragDownToDismissKeyboard = false
             if !willDecelerate { finishUserScroll() }
         }
 
