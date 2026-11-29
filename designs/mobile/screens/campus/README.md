@@ -73,6 +73,8 @@ Ignore the font size, word weight, line height, safe zones, or occlusion issues 
 
 ### 03 · iPhone
 
+The Sessions / Opened and Sessions / Empty boards now place Sessions in the navigation bar, omit the root back arrow and refresh instruction, and show a server entry in the connection footer. Their PNG files below still show the previous revision because Penpot export timed out on 2026-11-29. Use the Penpot boards as the current reference until the PNG files are replaced.
+
 | Artboard | PNG size | Artboard ID |
 | --- | ---: | --- |
 | [Running session / Campus Night] (iphone/03-iphone/running-session-campus-night.png) | 402 × 874 | `f957a49b-343e-4a6f-a37a-43d7ee310d96` |
