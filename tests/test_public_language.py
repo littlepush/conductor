@@ -456,8 +456,6 @@ def _preserved_frontend_reason(relative_path: str, value: str) -> str:
 _RAW_REASON_PLACEHOLDER = "Assigned from the source-specific reason maps above."
 
 
-
-
 # BEGIN PRESERVED FRONTEND TEST DATA
 _RAW_FRONTEND_SOURCE_FRAGMENTS: dict[str, tuple[AllowedText, ...]] = {
     "musical/frontend/src/components/Markdown.test.tsx": tuple(
