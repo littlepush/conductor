@@ -112,6 +112,7 @@ struct PhoneRootView: View {
             }
             .environment(\.skinPalette, palette)
             .preferredColorScheme(palette.preferredColorScheme)
+            .tint(palette.color(.accent))
         }
         .onChange(of: consoleSessionID) { sessionID in
             onConsoleSessionChange?(sessionID)
@@ -138,6 +139,7 @@ private struct PhoneSettingsView: View {
     @ObservedObject var appearanceModel: AppearanceModel
     @ObservedObject var preferences: PadPreferencesStore
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.skinPalette) private var palette
 
     private var appearanceName: String {
         guard let server = manager.activeServer else {
@@ -169,6 +171,7 @@ private struct PhoneSettingsView: View {
                             .foregroundStyle(.secondary)
                     }
                 }
+                .listRowBackground(palette.color(.controlBackground))
             }
 
             Section("Insights") {
@@ -177,11 +180,13 @@ private struct PhoneSettingsView: View {
                 } label: {
                     Label("Statistics", systemImage: "chart.bar")
                 }
+                .listRowBackground(palette.color(.controlBackground))
                 NavigationLink {
                     PhoneAboutSettingsView(manager: manager)
                 } label: {
                     Label("About", systemImage: "info.circle")
                 }
+                .listRowBackground(palette.color(.controlBackground))
             }
 
             Section {
@@ -195,6 +200,7 @@ private struct PhoneSettingsView: View {
                 } label: {
                     Label("Servers", systemImage: "server.rack")
                 }
+                .listRowBackground(palette.color(.controlBackground))
             } header: {
                 Text("Connections")
             } footer: {
@@ -214,10 +220,17 @@ private struct PhoneSettingsView: View {
                         systemImage: "person.crop.circle"
                     )
                 }
+                .listRowBackground(palette.color(.controlBackground))
             }
         }
         .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+        .foregroundStyle(palette.color(.primaryText))
+        .background(palette.color(.contentBackground).ignoresSafeArea())
         .navigationTitle("Settings")
+        .navigationBarTitleDisplayModeOnPhone(.inline)
+        .toolbarBackground(palette.color(.contentBackground), for: .navigationBar)
+        .toolbarBackground(.visible, for: .navigationBar)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button("Close", systemImage: "xmark") { dismiss() }

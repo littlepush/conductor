@@ -33,6 +33,9 @@ final class SessionListModel: ObservableObject {
 
     @Published private(set) var rows: [Row] = []
     @Published private(set) var total = 0
+    /// The query that produced `rows`. The view waits for this to match the
+    /// field before showing results from a previous search.
+    @Published private(set) var loadedQuery: String?
     @Published var searchText = "" {
         didSet {
             if oldValue != searchText {
@@ -275,15 +278,16 @@ final class SessionListModel: ObservableObject {
     func refreshSessions(append: Bool = false, userInitiated: Bool = true, showLoading: Bool = true) async {
         sessionsGeneration += 1
         let generation = sessionsGeneration
+        let requestedQuery = effectiveQuery()
         if showLoading { beginRefresh() }
         defer { if showLoading { endRefresh() } }
         do {
             let page = try await repository.listSessions(
                 limit: Self.pageSize,
                 offset: append ? loadedFromPages : 0,
-                query: effectiveQuery()
+                query: requestedQuery
             )
-            guard generation == sessionsGeneration else { return }
+            guard generation == sessionsGeneration, requestedQuery == effectiveQuery() else { return }
             if append {
                 var merged = pagedSessions
                 let known = Set(merged.map { $0.sessionID })
@@ -295,6 +299,7 @@ final class SessionListModel: ObservableObject {
                 loadedFromPages = page.items.count
             }
             total = page.total
+            loadedQuery = requestedQuery
             let pageIDs = Set(pagedSessions.map { $0.sessionID })
             if effectiveQuery() == nil {
                 extraSessions.removeAll { pageIDs.contains($0.sessionID) }
@@ -306,7 +311,7 @@ final class SessionListModel: ObservableObject {
             sessionsError = nil
             publishError()
         } catch {
-            guard generation == sessionsGeneration else { return }
+            guard generation == sessionsGeneration, requestedQuery == effectiveQuery() else { return }
             // Issue #315 N8: a background (WS-frame-driven) refresh keeps
             // the list and stays silent — a transient racing teardown must
             // not raise a permanent red banner. User-initiated loads keep
@@ -521,6 +526,8 @@ final class SessionListModel: ObservableObject {
             return
         }
         searchTask?.cancel()
+        sessionsError = nil
+        publishError()
         searchTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 300_000_000)
             guard !Task.isCancelled else { return }

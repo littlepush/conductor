@@ -6,6 +6,7 @@ struct PhoneAppearanceSettingsView: View {
     @ObservedObject var manager: ConnectionManager
     @ObservedObject var appearanceModel: AppearanceModel
     @ObservedObject var preferences: PadPreferencesStore
+    @Environment(\.skinPalette) private var palette
 
     private var selectedChoice: AppearanceChoice {
         manager.activeServer.map { preferences.appearance(for: $0.id) }
@@ -28,6 +29,7 @@ struct PhoneAppearanceSettingsView: View {
                         } label: {
                             selectionRow(choice.displayName, selected: selectedChoice == choice)
                         }
+                        .listRowBackground(palette.color(.controlBackground))
                     }
                 }
                 if !appearanceModel.skins.isEmpty {
@@ -44,13 +46,20 @@ struct PhoneAppearanceSettingsView: View {
                                         } == true
                                 )
                             }
+                            .listRowBackground(palette.color(.controlBackground))
                         }
                     }
                 }
             }
         }
         .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+        .foregroundStyle(palette.color(.primaryText))
+        .background(palette.color(.contentBackground).ignoresSafeArea())
         .navigationTitle("Appearance")
+        .navigationBarTitleDisplayModeOnPhone(.inline)
+        .toolbarBackground(palette.color(.contentBackground), for: .navigationBar)
+        .toolbarBackground(.visible, for: .navigationBar)
     }
 
     private func selectionRow(_ title: String, selected: Bool) -> some View {
@@ -78,6 +87,7 @@ struct PhoneStatisticsSettingsView: View {
     }
 
     @ObservedObject var manager: ConnectionManager
+    @Environment(\.skinPalette) private var palette
     @State private var period: Period = .seven
     @State private var stats: StatsResponse?
     @State private var error: String?
@@ -98,10 +108,12 @@ struct PhoneStatisticsSettingsView: View {
                         selection: $period
                     )
                 }
+                .listRowBackground(palette.color(.controlBackground))
                 if let error {
                     Section {
                         Text(error).foregroundStyle(.secondary)
                     }
+                    .listRowBackground(palette.color(.controlBackground))
                 }
                 if let stats {
                     Section("Activity") {
@@ -110,12 +122,14 @@ struct PhoneStatisticsSettingsView: View {
                         LabeledContent("Sessions", value: stats.sessions.total.formatted())
                         LabeledContent("Active sessions", value: stats.sessions.active.formatted())
                     }
+                    .listRowBackground(palette.color(.controlBackground))
                     if stats.tokens.available {
                         Section("Tokens") {
                             LabeledContent("Total", value: stats.tokens.total.formatted())
                             LabeledContent("Input", value: stats.tokens.input.formatted())
                             LabeledContent("Output", value: stats.tokens.output.formatted())
                         }
+                        .listRowBackground(palette.color(.controlBackground))
                     }
                     if !stats.providerShare.isEmpty {
                         Section("Providers") {
@@ -123,6 +137,7 @@ struct PhoneStatisticsSettingsView: View {
                                 LabeledContent(share.provider, value: "\(share.pct)%")
                             }
                         }
+                        .listRowBackground(palette.color(.controlBackground))
                     }
                 } else if error == nil {
                     ProgressView("Loading statistics")
@@ -130,7 +145,13 @@ struct PhoneStatisticsSettingsView: View {
             }
         }
         .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+        .foregroundStyle(palette.color(.primaryText))
+        .background(palette.color(.contentBackground).ignoresSafeArea())
         .navigationTitle("Statistics")
+        .navigationBarTitleDisplayModeOnPhone(.inline)
+        .toolbarBackground(palette.color(.contentBackground), for: .navigationBar)
+        .toolbarBackground(.visible, for: .navigationBar)
         .task(id: "\(manager.activeServer?.id.uuidString ?? "none")-\(period.rawValue)") {
             await load()
         }
@@ -165,6 +186,7 @@ struct PhoneStatisticsSettingsView: View {
 
 struct PhoneAboutSettingsView: View {
     @ObservedObject var manager: ConnectionManager
+    @Environment(\.skinPalette) private var palette
     @State private var health: HealthResponse?
     @State private var error: String?
 
@@ -179,26 +201,36 @@ struct PhoneAboutSettingsView: View {
             Section("Conductor") {
                 LabeledContent("App version", value: appVersion)
             }
+            .listRowBackground(palette.color(.controlBackground))
             if let server = manager.activeServer {
                 Section("Server") {
                     LabeledContent("Name", value: server.displayName)
                     LabeledContent("Version", value: health?.version ?? "—")
                     LabeledContent("Baton", value: health?.batonVersion ?? "—")
                 }
+                .listRowBackground(palette.color(.controlBackground))
                 if let error {
                     Section {
                         Text(error).foregroundStyle(.secondary)
                     }
+                    .listRowBackground(palette.color(.controlBackground))
                 }
             } else {
                 Section {
                     Text("No server selected")
                         .foregroundStyle(.secondary)
                 }
+                .listRowBackground(palette.color(.controlBackground))
             }
         }
         .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+        .foregroundStyle(palette.color(.primaryText))
+        .background(palette.color(.contentBackground).ignoresSafeArea())
         .navigationTitle("About")
+        .navigationBarTitleDisplayModeOnPhone(.inline)
+        .toolbarBackground(palette.color(.contentBackground), for: .navigationBar)
+        .toolbarBackground(.visible, for: .navigationBar)
         .task(id: manager.activeServer?.id) {
             await loadHealth()
         }

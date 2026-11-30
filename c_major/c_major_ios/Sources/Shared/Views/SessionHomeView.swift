@@ -3,8 +3,8 @@ import SwiftUI
 import UIKit
 
 /// The compact session entry page used by iPhone and narrow iPad windows.
-/// It shows only sessions currently opened on the server. Full history and
-/// server-side search live on the separate Open session page.
+/// It shows opened sessions by default. Search uses the server's full
+/// session list and keeps results on this page.
 struct SessionHomeView: View {
     @EnvironmentObject private var services: AppServices
     @ObservedObject var manager: ConnectionManager
@@ -20,9 +20,16 @@ struct SessionHomeView: View {
     @Environment(\.skinPalette) private var palette
 
     private var listModel: SessionListModel? { listModelHolder.model }
+    private var searchQuery: String? {
+        let query = listModelHolder.search.trimmingCharacters(in: .whitespacesAndNewlines)
+        return query.isEmpty ? nil : query
+    }
+    private var isSearching: Bool { searchQuery != nil }
+    private var rowsAreCurrent: Bool { listModel?.loadedQuery == searchQuery }
 
     private var openedRows: [SessionListModel.Row] {
-        sortOpenedByLastInputDesc(listModel?.rows.filter { $0.openedAt != nil } ?? [])
+        guard rowsAreCurrent else { return [] }
+        return sortOpenedByLastInputDesc(listModel?.rows.filter { $0.openedAt != nil } ?? [])
     }
 
     var body: some View {
@@ -118,8 +125,14 @@ struct SessionHomeView: View {
 
     @ViewBuilder
     private func content(listModel: SessionListModel) -> some View {
-        Group {
-            if openedRows.isEmpty && !listModel.isLoading && listModel.error == nil {
+        VStack(spacing: 0) {
+            searchField
+                .padding(.horizontal, 16)
+                .padding(.top, 16)
+                .padding(.bottom, 20)
+
+            if rowsAreCurrent && !isSearching && openedRows.isEmpty
+                && !listModel.isLoading && listModel.error == nil {
                 emptyState
             } else {
                 openedContent(listModel: listModel)
@@ -130,16 +143,38 @@ struct SessionHomeView: View {
     private func openedContent(listModel: SessionListModel) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                findSessionButton
-                    .padding(.top, 16)
-                    .padding(.bottom, 28)
-
                 if let error = listModel.error {
                     CampusErrorBanner(title: error)
                         .padding(.bottom, 20)
                 }
 
-                if !openedRows.isEmpty {
+                if !rowsAreCurrent {
+                    ProgressView(isSearching ? "Searching sessions" : "Loading sessions")
+                        .frame(maxWidth: .infinity)
+                } else if isSearching {
+                    CampusSectionHeader(title: "Search results")
+                        .padding(.bottom, 10)
+                    if listModel.rows.isEmpty && !listModel.isLoading && listModel.error == nil {
+                        Text("No sessions match “\(searchQuery ?? "")”.")
+                            .campusTextStyle(.caption)
+                            .foregroundStyle(palette.color(.secondaryText))
+                            .padding(.vertical, 24)
+                    } else {
+                        LazyVStack(spacing: 2) {
+                            ForEach(listModel.rows) { row in
+                                SessionEntryRow(row: row, showsStatus: false) {
+                                    openConsole(row.session.sessionID)
+                                }
+                            }
+                        }
+                    }
+                    if listModel.canLoadMore {
+                        CampusButton(title: "Load more", systemImage: "arrow.down", style: .quiet) {
+                            Task { await listModel.loadMore() }
+                        }
+                        .padding(.top, 12)
+                    }
+                } else if !openedRows.isEmpty {
                     CampusSectionHeader(title: "Opened")
                         .padding(.bottom, 10)
                     LazyVStack(spacing: 2) {
@@ -155,6 +190,7 @@ struct SessionHomeView: View {
             .padding(.bottom, 40)
         }
         .scrollIndicators(.hidden)
+        .scrollDismissesKeyboard(.interactively)
         .refreshable {
             await listModel.reload()
         }
@@ -189,25 +225,36 @@ struct SessionHomeView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private var findSessionButton: some View {
-        Button {
-            showingHistory = true
-        } label: {
-            HStack(spacing: 10) {
-                Image(systemName: "magnifyingglass")
-                Text("Find a session")
-                Spacer()
+    private var searchField: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(palette.color(.secondaryText))
+            TextField("Search all sessions", text: listModelHolder.searchBinding)
+                .textFieldStyle(.plain)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .submitLabel(.search)
+            if isSearching {
+                Button {
+                    listModelHolder.clearSearch()
+                } label: {
+                    Image(systemName: "xmark")
+                        .frame(width: 32, height: 32)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Clear search")
             }
-            .campusTextStyle(.caption)
-            .foregroundStyle(palette.color(.secondaryText))
-            .padding(.horizontal, 12)
-            .frame(minHeight: 44)
-            .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(palette.color(.fieldBackground))
-            )
         }
-        .buttonStyle(.plain)
+        .campusTextStyle(.body)
+        .foregroundStyle(palette.color(.primaryText))
+        .padding(.horizontal, 12)
+        .frame(minHeight: 44)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(palette.color(.fieldBackground))
+        )
+        .accessibilityIdentifier("session-home-search")
     }
 
     private func openConsole(_ sessionID: String) {

@@ -389,13 +389,16 @@ final class SessionListModelTests: XCTestCase {
         // pulled by detail and leads the rows.
         await model.reload()
         XCTAssertEqual(model.rows.map { $0.session.sessionID }, ["cs_hidden", "cs_1"])
+        XCTAssertNil(model.loadedQuery)
         let detailCountBeforeSearch = detailCount.value
 
         // With a search: only the matched session shows, no detail fetch
         // for the opened session outside the matched set.
         model.searchText = "gif"
+        XCTAssertNil(model.loadedQuery, "old rows are identifiable while the new query is pending")
         await model.refreshSessions()
         XCTAssertEqual(model.rows.map { $0.session.sessionID }, ["cs_match"], "the search result carries no non-matching opened rows")
+        XCTAssertEqual(model.loadedQuery, "gif")
         XCTAssertEqual(detailCount.value, detailCountBeforeSearch, "no detail fetch for opened sessions outside the matched set")
         XCTAssertFalse(model.canLoadMore)
 
@@ -403,6 +406,7 @@ final class SessionListModelTests: XCTestCase {
         model.searchText = ""
         await model.reload()
         XCTAssertEqual(model.rows.map { $0.session.sessionID }, ["cs_hidden", "cs_1"])
+        XCTAssertNil(model.loadedQuery)
     }
 
     /// Review finding (design phase 2): the load-more availability follows
