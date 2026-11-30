@@ -55,25 +55,27 @@ struct SessionHomeView: View {
         .toolbarBackground(palette.color(.contentBackground), for: .navigationBar)
         .toolbarBackground(.visible, for: .navigationBar)
         .toolbar {
-            ToolbarItemGroup(placement: .primaryAction) {
-                if let compactPadSettingsAction {
-                    Button(action: compactPadSettingsAction) {
-                        Image(systemName: "gearshape")
-                    }
-                    .accessibilityLabel("Open Settings")
+            if let compactPadSettingsAction {
+                ToolbarItem(placement: .topBarTrailing) {
+                    CampusIconButton(
+                        systemImage: "gearshape",
+                        accessibilityLabel: "Open Settings",
+                        style: .quiet,
+                        action: compactPadSettingsAction
+                    )
                 }
-                Button {
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                CampusIconButton(
+                    systemImage: "plus",
+                    accessibilityLabel: "New session",
+                    style: .quiet
+                ) {
                     if manager.activeServer != nil {
                         showingNewSession = true
                     }
-                } label: {
-                    Image(systemName: "plus")
-                        .font(.system(size: 21, weight: .regular))
-                        .frame(width: 40, height: 40)
-                        .overlay(Circle().stroke(palette.color(.metadataText), lineWidth: 1))
                 }
                 .disabled(manager.activeServer == nil)
-                .accessibilityLabel("New session")
             }
         }
         .navigationDestination(isPresented: $showingNewSession) {
