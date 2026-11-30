@@ -8,7 +8,6 @@ split write endpoints return 410 so callers cannot bypass this contract.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import math
 
@@ -29,7 +28,7 @@ from podium.conductor.templates import (
 )
 from podium.ids import now_ts
 from podium.metadata_service import TTL_SECONDS, cache_key
-from podium.store import Store, TemplateWriteError
+from podium.store import Store, TemplateWriteError, template_content_fingerprint
 
 
 def _serialize(row: dict, *, canvas: dict | None = None, warnings: list[str] | None = None) -> dict:
@@ -146,10 +145,7 @@ def _template_write_error(exc: TemplateWriteError) -> web.Response:
 
 def _write_fingerprint(payload: dict) -> str:
     """Identify an idempotent request without becoming a template version identifier."""
-    encoded = json.dumps(
-        payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False
-    ).encode()
-    return hashlib.sha256(encoded).hexdigest()
+    return template_content_fingerprint(payload)
 
 
 async def save_template(request: web.Request) -> web.Response:

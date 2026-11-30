@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
 import json
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -68,6 +69,23 @@ class TemplateWriteError(Exception):
         self.message = message
         self.details = details
         super().__init__(message)
+
+
+def template_content_fingerprint(payload: dict[str, Any]) -> str:
+    """Return the stable SHA-256 fingerprint for template write content.
+
+    Example::
+
+        revision = template_content_fingerprint({"body": body, "canvas": None})
+    """
+    encoded = json.dumps(
+        payload,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+        allow_nan=False,
+    ).encode()
+    return hashlib.sha256(encoded).hexdigest()
 
 
 def _json_strict_equal(left: Any, right: Any) -> bool:
@@ -4372,8 +4390,16 @@ class Store:
         request_fingerprint: str,
         updated_at: str,
         agent_ids_by_provider: dict[str, list[str]] | None = None,
+        expected_revision: str | None = None,
+        preserve_canvas: bool = False,
     ) -> dict[str, Any]:
-        """Create, update, or rename a template and its canvas atomically."""
+        """Create, update, or rename a template and its canvas atomically.
+
+        Existing REST callers compare ``original`` with the stored content.
+        Revision-based callers instead pass ``expected_revision`` and may set
+        ``preserve_canvas`` so a body-only edit keeps the canvas read by this
+        transaction.
+        """
         from podium.conductor.templates import validate_template_issue_report
 
         target_name = body.get("name")
@@ -4437,11 +4463,12 @@ class Store:
 
             if original_name is None:
                 allowed_original_requirement_declarations = frozenset()
-                if original is not None:
+                if original is not None or expected_revision is not None or preserve_canvas:
                     raise TemplateWriteError(
                         "original_content_invalid",
-                        "original must be null when creating a template",
+                        "original content and revision must be absent when creating a template",
                     )
+                canvas_to_write = canvas
             else:
                 current_body = bodies.get(original_name)
                 if current_body is None:
@@ -4454,7 +4481,14 @@ class Store:
                     canvas_row = await cursor.fetchone()
                 current_canvas = json.loads(canvas_row[0]) if canvas_row is not None else None
                 current = {"body": current_body, "canvas": current_canvas}
-                if not isinstance(original, dict) or not _json_strict_equal(current, original):
+                if expected_revision is not None:
+                    unchanged = (
+                        original is None
+                        and template_content_fingerprint(current) == expected_revision
+                    )
+                else:
+                    unchanged = isinstance(original, dict) and _json_strict_equal(current, original)
+                if not unchanged:
                     raise TemplateWriteError(
                         "template_changed",
                         "This template changed. Reload it before saving.",
@@ -4462,6 +4496,7 @@ class Store:
                 allowed_original_requirement_declarations = original_requirement_declarations(
                     current_body
                 )
+                canvas_to_write = current_canvas if preserve_canvas else canvas
 
             overlay = dict(bodies)
             if original_name is not None:
@@ -4594,14 +4629,19 @@ class Store:
                     "UPDATE templates SET body_json = ?, updated_at = ? WHERE name = ?",
                     (json.dumps(parent_body, ensure_ascii=False), updated_at, parent_name),
                 )
-            if canvas is None:
+            if canvas_to_write is None:
                 await conn.execute("DELETE FROM template_canvas WHERE name = ?", (target_name,))
             else:
                 await conn.execute(
                     "INSERT INTO template_canvas(name, canvas_json, created_at, updated_at)"
                     " VALUES (?, ?, ?, ?) ON CONFLICT(name) DO UPDATE SET"
                     " canvas_json = excluded.canvas_json, updated_at = excluded.updated_at",
-                    (target_name, json.dumps(canvas, ensure_ascii=False), updated_at, updated_at),
+                    (
+                        target_name,
+                        json.dumps(canvas_to_write, ensure_ascii=False),
+                        updated_at,
+                        updated_at,
+                    ),
                 )
             result = await self._template_write_result(
                 conn,
@@ -4639,12 +4679,17 @@ class Store:
         self,
         *,
         name: str,
-        original: dict[str, Any],
+        original: dict[str, Any] | None,
         request_id: str,
         request_fingerprint: str,
         updated_at: str,
+        expected_revision: str | None = None,
     ) -> dict[str, Any]:
-        """Delete an unchanged, unreferenced template in one transaction."""
+        """Delete an unchanged, unreferenced template in one transaction.
+
+        The caller supplies either the complete ``original`` content or an
+        ``expected_revision`` computed from that content.
+        """
         async with self._atomic_write() as conn:
             async with conn.execute(
                 "SELECT operation, request_fingerprint, result_name, result_json"
@@ -4684,7 +4729,13 @@ class Store:
                 "body": json.loads(row[0]),
                 "canvas": json.loads(canvas_row[0]) if canvas_row is not None else None,
             }
-            if not _json_strict_equal(current, original):
+            if expected_revision is not None:
+                unchanged = (
+                    original is None and template_content_fingerprint(current) == expected_revision
+                )
+            else:
+                unchanged = isinstance(original, dict) and _json_strict_equal(current, original)
+            if not unchanged:
                 raise TemplateWriteError(
                     "template_changed", "This template changed. Reload it before deleting."
                 )

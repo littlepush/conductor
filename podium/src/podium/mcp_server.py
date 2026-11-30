@@ -18,6 +18,7 @@ from podium.auth import is_loopback
 from podium.conductor.human_request import WAIT_KIND_DECLARED
 from podium.publishing import PublishFailure, create_published_session, publish_session_turn
 from podium.serializers import message_to_api, turn_to_api, waiting_request_to_api
+from podium.store import template_content_fingerprint
 
 MCP_PATH = "/mcp"
 MCP_PROTOCOL_VERSION = "2025-11-25"
@@ -631,6 +632,54 @@ async def _list_messages(request: web.Request, arguments: dict[str, Any]) -> dic
     return _tool_success({"items": [message_to_api(row) for row in rows], "total": total})
 
 
+async def _list_templates(request: web.Request, arguments: dict[str, Any]) -> dict[str, Any]:
+    error = _validate_argument_names(arguments, allowed={"limit", "offset"})
+    if error is not None:
+        return error
+    limit, offset, error = _parse_page(arguments)
+    if error is not None:
+        return error
+    rows, total = await request.app[KEY_STORE].list_templates(limit, offset)
+    return _tool_success(
+        {
+            "items": [
+                {
+                    "name": row["name"],
+                    "created_at": row["created_at"],
+                    "updated_at": row["updated_at"],
+                }
+                for row in rows
+            ],
+            "total": total,
+        }
+    )
+
+
+async def _get_template(request: web.Request, arguments: dict[str, Any]) -> dict[str, Any]:
+    error = _validate_argument_names(
+        arguments,
+        allowed={"name"},
+        required_strings=("name",),
+    )
+    if error is not None:
+        return error
+    name = arguments["name"]
+    row = await request.app[KEY_STORE].get_template_with_canvas(name)
+    if row is None:
+        return _tool_error(404, "not_found", f"template not found: {name}")
+    body = json.loads(row["body_json"])
+    canvas = json.loads(row["canvas_json"]) if row["canvas_json"] is not None else None
+    return _tool_success(
+        {
+            "name": row["name"],
+            "body": body,
+            "revision": template_content_fingerprint({"body": body, "canvas": canvas}),
+            "created_at": row["created_at"],
+            "updated_at": row["updated_at"],
+        }
+    )
+
+
 def _publish_error(error: PublishFailure) -> dict[str, Any]:
     code = "invalid_arguments" if error.code == "bad_request" else error.code
     return _tool_error(error.status, code, error.message)
@@ -825,11 +874,11 @@ TOOL_HANDLERS: dict[str, ToolHandler] = {
     "create_session": _create_session,
     "delete_template": _not_implemented,
     "get_session": _get_session,
-    "get_template": _not_implemented,
+    "get_template": _get_template,
     "get_turn": _get_turn,
     "list_messages": _list_messages,
     "list_sessions": _list_sessions,
-    "list_templates": _not_implemented,
+    "list_templates": _list_templates,
     "list_turns": _list_turns,
     "publish_turn": _publish_turn,
     "save_template": _not_implemented,
