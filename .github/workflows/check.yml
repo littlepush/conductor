@@ -1,0 +1,49 @@
+name: check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@v5
+      - run: uv sync
+      - name: Run the tests selected for the pull request
+        if: github.event_name == 'pull_request'
+        run: uv run python tools/run_python_tests.py --base-ref "${{ github.event.pull_request.base.sha }}"
+      - name: Run the full test suite on main
+        if: github.event_name == 'push'
+        run: uv run pytest
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+
+  musical:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: musical/frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: musical/frontend/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run test
+      - run: npm run check
+      - run: npm run build
+
+  stand:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: swift build --package-path stand
+      - run: swift test --package-path stand

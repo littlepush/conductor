@@ -1,6 +1,10 @@
 # Conductor
 
+[![check](https://github.com/littlepush/conductor/actions/workflows/check.yml/badge.svg)](https://github.com/littlepush/conductor/actions/workflows/check.yml)
+
 Conductor coordinates multi-agent workflows through reusable templates. A local server stores sessions and artifacts, agent adapters execute turns, and web and native clients present the same session state.
+
+Contributions are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md) for how changes are reviewed and merged.
 
 ## Components
 

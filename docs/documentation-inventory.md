@@ -1,6 +1,6 @@
 # Documentation Inventory
 
-This inventory records the disposition of every repository-owned Markdown document in the public-candidate baseline commit `2c639804`. The baseline contains 64 documents.
+This inventory records the disposition of every repository-owned Markdown document in the public-candidate baseline commit `a4926c73`. The baseline contains 64 documents.
 
 Current repository documentation must be written in formal English. Historical commits are not rewritten solely to change language. External text, user input, and agent output may remain in their original language only when a repository test registers the exact value and explains why it must be preserved.
 
@@ -78,6 +78,7 @@ Current repository documentation must be written in formal English. Historical c
 | Path | Purpose |
 | --- | --- |
 | `docs/documentation-inventory.md` | Records the disposition of all baseline documents and the rule for later additions. |
+| `CONTRIBUTING.md` | Explains the fork and pull request flow, the public check jobs, and how approved changes merge through the internal repository and the mirror. |
 
 Every later repository-owned Markdown document must be added to this section. The repository language test verifies this list, checks that retained and removed baseline documents match the current tree, and rejects unexplained non-English project text before a documentation change is accepted.
 

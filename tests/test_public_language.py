@@ -17,7 +17,7 @@ from pathlib import Path
 
 REPOSITORY_ROOT = Path(__file__).resolve().parent.parent
 PUBLIC_CANDIDATE_REVISION = "HEAD"
-DOCUMENTATION_BASELINE = "2c639804"
+DOCUMENTATION_BASELINE = "a4926c73"
 DOCUMENTATION_INVENTORY = "docs/documentation-inventory.md"
 DOCUMENTATION_LANGUAGE_REVIEW = "tests/documentation_language_review.json"
 VISUAL_MANIFEST = "musical/frontend/visual/manifest.mjs"
