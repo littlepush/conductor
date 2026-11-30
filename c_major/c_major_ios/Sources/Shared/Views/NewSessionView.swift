@@ -395,6 +395,9 @@ struct NewSessionView: View {
                     restoreCursor: composer.textCursor,
                     onCursorChanged: { offset, composing in
                         composer.textCursorChanged(offset, composing: composing)
+                    },
+                    onPasteImage: { data in
+                        composer.addAttachment(name: "pasted.png", data: data)
                     }
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)

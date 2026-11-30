@@ -4,6 +4,25 @@ import XCTest
 @testable import c_major_ios
 
 final class ComposerTextViewTests: XCTestCase {
+    func testImageItemProviderPasteAddsAttachmentWithoutChangingText() {
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 2, height: 2)).image { context in
+            UIColor.red.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 2, height: 2))
+        }
+        let textView = PasteAwareTextView()
+        textView.text = "draft"
+        let pasted = expectation(description: "Image paste")
+        textView.onPasteImage = { data in
+            XCTAssertNotNil(UIImage(data: data))
+            pasted.fulfill()
+        }
+
+        textView.paste(itemProviders: [NSItemProvider(object: image)])
+
+        wait(for: [pasted], timeout: 3)
+        XCTAssertEqual(textView.text, "draft")
+    }
+
     func testUnchangedFocusDoesNotDismissKeyboardDuringUpdates() {
         let state = ComposerTextViewState(text: "draft", focused: false)
         let coordinator = makeCoordinator(state: state)

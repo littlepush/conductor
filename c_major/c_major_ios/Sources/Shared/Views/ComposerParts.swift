@@ -2103,6 +2103,23 @@ extension ComposerModel {
 final class PasteAwareTextView: UITextView {
     var onPasteImage: ((Data) -> Void)?
 
+    override func paste(itemProviders: [NSItemProvider]) {
+        let imageProviders = itemProviders.filter { $0.canLoadObject(ofClass: UIImage.self) }
+        guard !imageProviders.isEmpty else {
+            super.paste(itemProviders: itemProviders)
+            return
+        }
+
+        for provider in imageProviders {
+            provider.loadObject(ofClass: UIImage.self) { [weak self] object, _ in
+                guard let data = (object as? UIImage)?.pngData() else { return }
+                DispatchQueue.main.async {
+                    self?.onPasteImage?(data)
+                }
+            }
+        }
+    }
+
     override func paste(_ sender: Any?) {
         let pasteboard = UIPasteboard.general
         // Only divert the paste when there is an image and no plain text;
