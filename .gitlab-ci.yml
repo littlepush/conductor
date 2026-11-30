@@ -16,11 +16,18 @@ variables:
 
 workflow:
   rules:
-    - if: '$CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME !~ /^chore\/release-/'
+    # Every merge request keeps a pipeline, release branches included: the
+    # project merge gate refuses a merge request without a passing pipeline,
+    # and a pipeline-less release merge request could therefore never merge.
+    # Release branches (chore/release-*) run only release-version-check; the
+    # product check jobs and the shared combination preflight exclude them.
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
 
 .merge-request-check:
   rules:
-    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    # A release merge request changes only version files, so the product
+    # suites add no signal there and stay off its pipeline.
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME !~ /^chore\/release-/'
 
 check-python:
   extends: .merge-request-check
@@ -63,3 +70,28 @@ check-stand:
     - swift --version
     - swift build --package-path stand
     - swift test --package-path stand
+
+release-version-check:
+  # The release merge request pipeline: one fast job verifying that every
+  # version definition point declares the same version. It keeps the
+  # "pipelines must succeed" merge gate satisfiable for the version-file-only
+  # release change without the product check suites. The job stays out of
+  # .pre on purpose: GitLab does not create a pipeline whose job list holds
+  # only .pre and .post jobs.
+  stage: check
+  image: $PRODUCT_BUILDER_IMAGE
+  tags:
+    - linux
+    - x86_64
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME =~ /^chore\/release-/'
+  script:
+    - uv run --no-project python tools/verify_release_version.py
+
+# Keyword override of the shared template job: a release merge request
+# carries no product change, so the combination preflight adds no signal
+# there, and the shell delivery later re-runs the full combination on the
+# recorded pins. Local keywords merge over the included job definition.
+candidate-combination:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME !~ /^chore\/release-/'
