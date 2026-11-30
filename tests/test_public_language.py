@@ -456,183 +456,6 @@ def _preserved_frontend_reason(relative_path: str, value: str) -> str:
 _RAW_REASON_PLACEHOLDER = "Assigned from the source-specific reason maps above."
 
 
-# BEGIN PRESERVED iOS FIXTURE DATA
-# iOS visual fixtures mirror the Penpot Campus boards, whose session titles
-# and composer texts are Chinese; the guard preserves them verbatim.
-_RAW_IOS_FIXTURE_VALUES: dict[str, tuple[AllowedText, ...]] = {
-    "c_major/c_major_ios/Sources/Shared/Session/SessionConsoleModel.swift": (
-        AllowedText(
-            _decode_escapes(
-                r"\u53cc\u5199\u7a97\u53e3\u671f\u5efa\u8bae\u907f\u5f00\u5468\u4e94\u5cf0\u503c\uff0c\u5148\u5728\u5f71\u5b50\u5e93\u6821\u9a8c\u3002"
-            ),
-            _RAW_REASON_PLACEHOLDER,
-        ),
-        AllowedText(
-            _decode_escapes(
-                r"\u53d1\u5e03\u524d\u66f4\u65b0 VERSION.md \u548c\u53d8\u66f4\u65e5\u5fd7"
-            ),
-            _RAW_REASON_PLACEHOLDER,
-        ),
-        AllowedText(
-            _decode_escapes(
-                r"\u628a\u5bf9\u8d26\u6a21\u5757\u7684\u5b58\u50a8\u5f15\u64ce\u6539\u4e3a PostgreSQL \u65b9\u6848"
-            ),
-            _RAW_REASON_PLACEHOLDER,
-        ),
-        AllowedText(
-            _decode_escapes(r"\u652f\u4ed8\u6a21\u5757\u91cd\u6784"), _RAW_REASON_PLACEHOLDER
-        ),
-        AllowedText(
-            _decode_escapes(
-                r"\u66f4\u65b0 README \u5b89\u88c5\u7ae0\u8282\uff0c\u8865\u5145\u4ece\u5907\u4efd\u6062\u590d\u7684\u6b65\u9aa4"
-            ),
-            _RAW_REASON_PLACEHOLDER,
-        ),
-        AllowedText(
-            _decode_escapes(r"\u6838\u5bf9 rollback.md \u91cc\u7684\u56de\u6eda\u987a\u5e8f"),
-            _RAW_REASON_PLACEHOLDER,
-        ),
-        AllowedText(
-            _decode_escapes(
-                r"\u68c0\u67e5\u53d1\u5e03\u6e05\u5355\u5e76\u51c6\u5907\u56de\u6eda\u8bf4\u660e"
-            ),
-            _RAW_REASON_PLACEHOLDER,
-        ),
-        AllowedText(
-            _decode_escapes(
-                r"\u7ed9 ledger.bin \u7684\u89e3\u6790\u52a0\u4e0a\u5355\u5143\u6d4b\u8bd5"
-            ),
-            _RAW_REASON_PLACEHOLDER,
-        ),
-        AllowedText(
-            _decode_escapes(
-                r"\u8865\u5145\uff1a\u6570\u636e\u5e93\u9009\u578b\u786e\u5b9a\u540e\u66f4\u65b0\u8fc1\u79fb\u7ae0\u8282"
-            ),
-            _RAW_REASON_PLACEHOLDER,
-        ),
-        AllowedText(
-            _decode_escapes(
-                r"\u8865\u5145\uff1a\u8fc1\u79fb\u7ae0\u8282\u52a0\u56de\u6eda\u7b56\u7565"
-            ),
-            _RAW_REASON_PLACEHOLDER,
-        ),
-        AllowedText(
-            _decode_escapes(
-                r"\u8dd1\u5b8c\u8fd9\u8f6e\u540e\u628a\u8fc1\u79fb\u811a\u672c\u63d0\u4ea4\u5230 dev \u5206\u652f"
-            ),
-            _RAW_REASON_PLACEHOLDER,
-        ),
-        AllowedText(
-            _decode_escapes(
-                r"\u9700\u8981\u5148\u786e\u8ba4 pg_dump \u7684\u7a97\u53e3\u671f\u2026"
-            ),
-            _RAW_REASON_PLACEHOLDER,
-        ),
-        AllowedText(
-            _decode_escapes(
-                r"\u9700\u8981\u5148\u786e\u8ba4\u6570\u636e\u5e93\u8fc1\u79fb\u6b65\u9aa4\u3002"
-            ),
-            _RAW_REASON_PLACEHOLDER,
-        ),
-    ),
-    "c_major/c_major_ios/Sources/Shared/Session/SessionListModel.swift": (
-        AllowedText(
-            _decode_escapes(r"review baton \u4e0a\u62a5\u534f\u8bae\u5b9e\u73b0"),
-            _RAW_REASON_PLACEHOLDER,
-        ),
-        AllowedText(
-            _decode_escapes(r"\u4fee\u590d podium WS \u65ad\u7ebf\u91cd\u8fde"),
-            _RAW_REASON_PLACEHOLDER,
-        ),
-        AllowedText(
-            _decode_escapes(r"\u534f\u8bae\u517c\u5bb9\u6027\u68c0\u67e5"), _RAW_REASON_PLACEHOLDER
-        ),
-        AllowedText(
-            _decode_escapes(r"\u540c\u6b65\u6784\u5efa\u4f9d\u8d56"), _RAW_REASON_PLACEHOLDER
-        ),
-        AllowedText(
-            _decode_escapes(r"\u652f\u4ed8\u6a21\u5757\u91cd\u6784"), _RAW_REASON_PLACEHOLDER
-        ),
-        AllowedText(
-            _decode_escapes(r"\u6574\u7406\u53d1\u5e03 checklist v0.2"), _RAW_REASON_PLACEHOLDER
-        ),
-        AllowedText(
-            _decode_escapes(r"\u8fc1\u79fb\u524d\u5907\u4efd\u8ba1\u5212"), _RAW_REASON_PLACEHOLDER
-        ),
-    ),
-    "c_major/c_major_ios/Tests/ComposerTextViewTests.swift": (
-        AllowedText(_decode_escapes(r"sent \u4f60"), _RAW_REASON_PLACEHOLDER),
-        AllowedText(_decode_escapes(r"\u4f60\u597d\uff0c\u7ee7\u7eed"), _RAW_REASON_PLACEHOLDER),
-        AllowedText(_decode_escapes(r"\u4f60"), _RAW_REASON_PLACEHOLDER),
-    ),
-    "c_major/c_major_ios/Tests/ComposerModelsTests.swift": (
-        AllowedText(
-            _decode_escapes(r"\u6a21\u578b\u540d\u79f0ending-in-Z"), _RAW_REASON_PLACEHOLDER
-        ),
-    ),
-    "c_major/c_major_ios/Sources/Shared/Views/NewSessionView.swift": (
-        AllowedText(
-            _decode_escapes(
-                r"\u628a\u5bf9\u8d26\u6a21\u5757\u7684\u5b58\u50a8\u5f15\u64ce\u6539\u4e3a PostgreSQL \u65b9\u6848"
-            ),
-            _RAW_REASON_PLACEHOLDER,
-        ),
-    ),
-    "c_major/c_major_ios/Sources/Shared/Views/ComponentCatalog/ComponentCatalogView.swift": (
-        AllowedText(
-            _decode_escapes(
-                r"\u8bf7\u8f93\u5165\u4f1a\u8bdd\u7684\u5de5\u4f5c\u76ee\u5f55\u8def\u5f84\uff0c\u8f83\u957f\u7684\u8bf4\u660e\u6587\u5b57\u5fc5\u987b\u4fdd\u7559\u5728\u8f93\u5165\u6846\u7684\u5185\u5bb9\u533a\u57df\u5185"
-            ),
-            _RAW_REASON_PLACEHOLDER,
-        ),
-    ),
-    "c_major/c_major_ios/Sources/Shared/Input/ComposerModel.swift": (
-        AllowedText(
-            _decode_escapes(r"\u53cc\u5199\u671f\u95f4\u51fa\u95ee\u9898\u600e\u4e48\u56de\u9000"),
-            _RAW_REASON_PLACEHOLDER,
-        ),
-    ),
-}
-
-_PRESERVED_IOS_FIXTURE_REASON_BY_PATH = {
-    "c_major/c_major_ios/Sources/Shared/Input/ComposerModel.swift": (
-        "Fixture takeover answer mirroring the Penpot waiting board verbatim."
-    ),
-    "c_major/c_major_ios/Sources/Shared/Session/SessionConsoleModel.swift": (
-        "Visual-fixture frames replaying the Penpot board session content verbatim."
-    ),
-    "c_major/c_major_ios/Sources/Shared/Session/SessionListModel.swift": (
-        "Fixture session rows copied from the Penpot Campus boards."
-    ),
-    "c_major/c_major_ios/Tests/ComposerTextViewTests.swift": (
-        "User-authored composer text used to verify IME composition handling verbatim."
-    ),
-    "c_major/c_major_ios/Tests/ComposerModelsTests.swift": (
-        "User-authored choice text used to verify draft persistence verbatim."
-    ),
-    "c_major/c_major_ios/Sources/Shared/Views/NewSessionView.swift": (
-        "Preview fixture text mirroring the Penpot composer board."
-    ),
-    "c_major/c_major_ios/Sources/Shared/Views/ComponentCatalog/ComponentCatalogView.swift": (
-        "Catalog example placeholder verifying long Chinese text stays inside the field."
-    ),
-}
-
-
-def _preserved_ios_fixture_reason(relative_path: str, value: str) -> str:
-    return _PRESERVED_IOS_FIXTURE_REASON_BY_PATH[relative_path]
-
-
-_RAW_IOS_FIXTURE_FRAGMENTS: dict[str, tuple[AllowedText, ...]] = {
-    relative_path: tuple(
-        AllowedText(item.value, _preserved_ios_fixture_reason(relative_path, item.value))
-        for item in entries
-    )
-    for relative_path, entries in _RAW_IOS_FIXTURE_VALUES.items()
-}
-
-ALLOWED_IOS_FIXTURE_FRAGMENTS = _RAW_IOS_FIXTURE_FRAGMENTS
-# END PRESERVED iOS FIXTURE DATA
 
 
 # BEGIN PRESERVED FRONTEND TEST DATA
@@ -2006,10 +1829,6 @@ def test_public_candidate_source_text_has_no_unexplained_cjk() -> None:
             if item.value in text_for_scan:
                 used_source_fragment_allowances.add((relative_path, item.value))
                 text_for_scan = _blank_source_fragment(text_for_scan, item.value)
-        for item in ALLOWED_IOS_FIXTURE_FRAGMENTS.get(relative_path, ()):
-            if item.value in text_for_scan:
-                used_source_fragment_allowances.add((relative_path, item.value))
-                text_for_scan = _blank_source_fragment(text_for_scan, item.value)
 
         for line_number, line in enumerate(text_for_scan.splitlines(), start=1):
             if _contains_cjk(line):
@@ -2051,10 +1870,6 @@ def test_public_candidate_source_text_has_no_unexplained_cjk() -> None:
     expected_source_fragment_allowances = {
         (path, item.value)
         for path, items in ALLOWED_NON_PYTHON_SOURCE_FRAGMENTS.items()
-        for item in items
-    } | {
-        (path, item.value)
-        for path, items in ALLOWED_IOS_FIXTURE_FRAGMENTS.items()
         for item in items
     }
     stale_python_allowances = expected_python_allowances - used_python_allowances

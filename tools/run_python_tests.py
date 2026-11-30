@@ -57,7 +57,6 @@ NO_PYTHON_TEST_FILES = {
     "musical/frontend/package.json",
 }
 NO_PYTHON_TEST_PREFIXES = (
-    "c_major/",
     "designs/",
     "stand/",
     "musical/frontend/",

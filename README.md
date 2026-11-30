@@ -10,10 +10,9 @@ Conductor coordinates multi-agent workflows through reusable templates. A local 
 | [Baton](baton/README.md) | Agent-provider adapters and the reporting protocol used by Podium. |
 | [Musical](musical/README.md) | React and Vite web client served by Podium under `/web/`. |
 | [Stand](stand/README.md) | macOS menu-bar host and DMG assembly. |
-| [C Major](c_major/c_major_ios/README.md) | Universal iPhone and iPad client. |
 | Conductor site (`conductor-site` repository) | Optional account, device authorization, public site pages, and remote proxy service. |
 
-The Python packages form one uv workspace. Stand is a Swift package, and C Major is an Xcode project.
+The Python packages form one uv workspace. Stand is a Swift package.
 
 The separate `conductor-site` repository owns the public service and its authoritative protocol at `docs/api.md`. This repository retains the Podium connector and its loopback-only local management API. The `conductor-shell` repository pins exact site and product commits for internal CI and deployment.
 

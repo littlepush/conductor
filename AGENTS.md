@@ -4,7 +4,7 @@ Read and follow this file before changing the repository.
 
 ## Repository and environment
 
-Conductor is a uv workspace containing the root package plus Baton, Podium, and Musical. Stand is a separate Swift package. C Major is a Universal Xcode project.
+Conductor is a uv workspace containing the root package plus Baton, Podium, and Musical. Stand is a separate Swift package.
 
 - Manage Python dependencies with `uv`; add a dependency with `uv add <package>`.
 - Run Python commands through `uv run`. Do not invoke `python` or `python3` directly.

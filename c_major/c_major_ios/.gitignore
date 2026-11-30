@@ -1,6 +1,0 @@
-# Xcode user state and build artifacts never enter version control.
-xcuserdata/
-*.xcuserstate
-DerivedData/
-*.ipa
-*.dSYM.zip

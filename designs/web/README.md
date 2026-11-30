@@ -97,20 +97,6 @@ The current S4 approved exports are maintained in the separate `conductor-site` 
 | `C-Human_Banner-Declared_Input.png` | 760 × 154 | Manual input step prompt |
 | `C-Human_Banner-Declared_Verdict.png` | 760 × 167 | Manual enumeration selection |
 | `C-Additional_Input_Item.png` | 720 × 500 | Add the first and last entries, default titles, and save error status |
-## Final Draft Source of the Native iPad Client (c_major_ios)
-The native iPhone and iPad client is implemented under `c_major/`; see [`c_major/c_major_ios/README.md`](../../c_major/c_major_ios/README.md) for project instructions. Its authoritative visual source is the current branch's [`designs/mobile/screens/campus/README.md`](../mobile/screens/campus/README.md) and the PNG files indexed there. Commit `38a6ed84` records their import and can be used to confirm that the files have not been replaced. Old Glass exports and the S series in this directory are not native-client acceptance references. The S series remains the implementation and acceptance reference for the web client.
-The groups related to iPad in the Campus index are as follows:
-| Group | Quantity | Content |
-| --- | ---: | --- |
-| `ipad-workspace` | 117 | 1194 × 834 workspace, 600 pt narrow window, files, manual requests, and live inspection area |
-| `ipad-input-terminal` | 37 | Wide-screen input controls, inline queue expansion, attachment overlay, terminal and process switching |
-| `ipad-settings` | 29 | Eight categories of iPad settings, as well as edit, confirm, error, and statistics cycle |
-| `message-options` | 76 | Shared controls for new sessions and in-session options, keyboard, and interaction state |
-| `in-app-browser` | 100 | Side-by-side and full-screen web pages, multiple pages, collapse, login, failure, and recovery |
-| `design-system` | 86 | Brand, controls, spacing, keyboard, focus, animation, and accessibility |
-Each image must be positioned using grouping, PNG relative path, artboard ID, and logical dimensions together.
-Component examples are validated on the actual page; process frames are accepted according to their respective operation branches. Pages that can be navigated independently must be entered and returned from the normal application entry. On 2026-11-25, an itemized list of 568 items was established according to the index; among them, `ipad-workspace` has 2 items with directly positionable product screenshots and have passed, with 115 items pending comparison.
-The detailed requirements and existing product screenshot paths can be found in Section 6 of the design document.
 ## Rules of Use
 1. When implementing a web page, first locate the corresponding finalized design image according to the checklist above, and implement the layout and content based on the image.
 2. Colors, fonts, border-radius, and common spacing must be taken from the corresponding CSS variables in `design-tokens.md`; dimensions and positions explicitly marked on the artboard can be written into CSS according to the numerical rules in that file.
