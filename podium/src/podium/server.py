@@ -56,7 +56,7 @@ import sys
 
 from aiohttp import web
 
-from podium import __version__, terminal, ws_client
+from podium import __version__, mcp_server, terminal, ws_client
 from podium.api import agents_md as api_agents_md
 from podium.api import custom_skins as api_custom_skins
 from podium.api import fs as api_fs
@@ -389,6 +389,7 @@ def create_app(
     terminal.register_routes(app)
     baton_ws.register_routes(app)
     binding.register_routes(app)
+    mcp_server.register_routes(app)
     # Catch-all 404 fallback for unknown /api and /ws paths (registered after all API / WS routes, before static)
     app.router.add_route("*", "/api{tail:.*}", _api_or_ws_not_found)
     app.router.add_route("*", "/ws{tail:.*}", _api_or_ws_not_found)

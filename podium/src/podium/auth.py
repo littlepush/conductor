@@ -1,6 +1,6 @@
 """The access control middleware (design doc D5 / D15 / D16 / §8.1 general conventions).
 
-Three kinds of paths with three policies:
+Four kinds of paths with four policies:
 
 - **/api/health**: never authed, any origin allowed (read-only version info, nothing sensitive);
 - **internal endpoints** (/ws/baton and binding HTTP): no **user** credential is
@@ -9,6 +9,9 @@ Three kinds of paths with three policies:
   request header is read) + the D16 turn token check (a constant-time
   comparison against the full in-flight turn token set; a hit pre-associates
   the turn); on failure: 403 at the WS handshake (terminal) / 401 for binding;
+- **MCP** (/mcp): public Basic or Bearer credentials are required when they
+  are configured; without configured credentials only loopback peers are
+  allowed, and query parameters never provide credentials;
 - **static assets** (paths outside /api and /ws, W4): no auth — the UI itself
   contains no data; all data goes through /api and /ws authed per the existing
   policy;
@@ -134,11 +137,14 @@ def _basic_credentials(request: web.Request) -> tuple[str, str] | None:
     return user, password
 
 
-def _externally_authorized(config, request: web.Request) -> bool:
+def _externally_authorized(config, request: web.Request, *, allow_query_token: bool = True) -> bool:
     """The public auth judgment (D5): either Basic or the API Token passing allows the request (constant-time comparison)."""
     # API Token: either the Bearer header or ?token= hits (this branch is skipped when no token is configured)
     if config.api_token:
-        for token in _candidate_tokens(request):
+        candidates = _candidate_tokens(request) if allow_query_token else [_bearer_token(request)]
+        for token in candidates:
+            if token is None:
+                continue
             if hmac.compare_digest(token, config.api_token):
                 return True
     # Basic: the username and the password are compared in constant time respectively (this branch is skipped when Basic is not fully configured)
@@ -204,7 +210,27 @@ async def access_control(request: web.Request, handler) -> web.StreamResponse:
         request[REQUEST_TURN_CTX] = ctx
         return await handler(request)
 
-    # 3) Static assets (paths outside /api and /ws): no auth (W4) — the UI itself contains no data;
+    # 3) MCP uses the public credentials on every request. Without configured
+    # credentials it remains available only over a loopback connection.
+    if raw_path == "/mcp":
+        config = request.app[KEY_CONFIG]
+        if config.has_auth():
+            if not _externally_authorized(config, request, allow_query_token=False):
+                return _error(
+                    401,
+                    "unauthorized",
+                    "authentication required: Basic (username/password) or Bearer token",
+                    www_authenticate=config.basic_ready,
+                )
+        elif not is_loopback(request.remote or ""):
+            return _error(
+                403,
+                "forbidden",
+                "MCP requires configured credentials for non-loopback connections",
+            )
+        return await handler(request)
+
+    # 4) Static assets (paths outside /api and /ws): no auth (W4) — the UI itself contains no data;
     #    all data goes through /api and /ws authed per the existing policy
     if not is_api_or_ws_path(raw_path):
         return await handler(request)
@@ -217,7 +243,7 @@ async def access_control(request: web.Request, handler) -> web.StreamResponse:
         request[REQUEST_DOWNLOAD_PATH] = path
         return await handler(request)
 
-    # 4) Public APIs: allowed when no credential is configured (D5); when configured, Basic / Bearer must pass
+    # 5) Public APIs: allowed when no credential is configured (D5); when configured, Basic / Bearer must pass
     config = request.app[KEY_CONFIG]
     if config.has_auth() and not _externally_authorized(config, request):
         return _error(
