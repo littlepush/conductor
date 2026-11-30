@@ -76,9 +76,19 @@ struct NewSessionView: View {
             applyVisualFixture()
         }
         .onDisappear {
+            editorFocused = false
             if createdSessionID == nil {
                 composer.persistNow()
             }
+        }
+        .onChange(of: showingWorkdirPicker) { _, presented in
+            if presented { editorFocused = false }
+        }
+        .onChange(of: showingFilePicker) { _, presented in
+            if presented { editorFocused = false }
+        }
+        .onChange(of: showingAttachments) { _, presented in
+            if presented { editorFocused = false }
         }
         .sheet(isPresented: $showingWorkdirPicker) {
             WorkdirPickerView(

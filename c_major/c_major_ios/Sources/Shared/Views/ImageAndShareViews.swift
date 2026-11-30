@@ -10,8 +10,12 @@ struct ZoomableImageView: UIViewRepresentable {
     let image: UIImage
 
     func makeUIView(context: Context) -> UIScrollView {
-        let scrollView = UIScrollView()
+        let scrollView = LayoutAwareScrollView()
         scrollView.delegate = context.coordinator
+        scrollView.onLayout = { [weak scrollView, weak coordinator = context.coordinator] in
+            guard let scrollView, let coordinator else { return }
+            coordinator.layout(scrollView: scrollView)
+        }
         scrollView.minimumZoomScale = 1
         scrollView.maximumZoomScale = 8
         scrollView.showsVerticalScrollIndicator = false
@@ -39,12 +43,22 @@ struct ZoomableImageView: UIViewRepresentable {
         if imageChanged {
             context.coordinator.image = image
             context.coordinator.imageView.image = image
+            context.coordinator.laidOutSize = .zero
         }
         context.coordinator.layout(scrollView: scrollView)
     }
 
     func makeCoordinator() -> Coordinator {
         Coordinator(image: image)
+    }
+
+    final class LayoutAwareScrollView: UIScrollView {
+        var onLayout: (() -> Void)?
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            onLayout?()
+        }
     }
 
     final class Coordinator: NSObject, UIScrollViewDelegate {
@@ -61,10 +75,12 @@ struct ZoomableImageView: UIViewRepresentable {
         /// Sizes the zoom area to the image's aspect ratio so zooming scales
         /// the picture, not empty margins; the initial scale fits the screen.
         func layout(scrollView: UIScrollView) {
-            laidOutSize = scrollView.bounds.size
-            imageView.frame = scrollView.bounds
             let bounds = scrollView.bounds.size
-            guard bounds.width > 0, bounds.height > 0, image.size.width > 0 else { return }
+            guard bounds.width > 0, bounds.height > 0,
+                  image.size.width > 0, image.size.height > 0,
+                  bounds != laidOutSize else { return }
+            laidOutSize = bounds
+            imageView.frame = CGRect(origin: .zero, size: image.size)
             let widthScale = bounds.width / image.size.width
             let heightScale = bounds.height / image.size.height
             let fitScale = min(widthScale, heightScale)

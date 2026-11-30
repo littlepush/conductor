@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// How the console's drawer-equivalent entries open (design §3.2/§3.3):
 /// iPhone pushes them as pages; iPad routes them to the shell's overlays
@@ -159,6 +160,7 @@ struct ConsoleBodyView: View {
     /// inspector instead of pushing this page.
     @State private var turnDetailsTurnID: String?
     @State private var composerFocusFollowRequestID = 0
+    @State private var composerNavigationID = 0
 
     /// One artifact the console wants to preview: the owning turn and the
     /// artifact name (the page refetches the current value).
@@ -186,6 +188,7 @@ struct ConsoleBodyView: View {
                     accessibilityLabel: "Files changed in this session",
                     style: .quiet
                 ) {
+                    prepareForNavigation()
                     showingFiles = true
                 }
             }
@@ -195,6 +198,7 @@ struct ConsoleBodyView: View {
                     accessibilityLabel: "Open the server terminal",
                     style: .quiet
                 ) {
+                    prepareForNavigation()
                     showingTerminal = true
                 }
             }
@@ -214,6 +218,7 @@ struct ConsoleBodyView: View {
             if overlayRouting == nil, isPad {
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     Button {
+                        prepareForNavigation()
                         showingFiles = true
                     } label: {
                         Image(systemName: "folder")
@@ -229,12 +234,16 @@ struct ConsoleBodyView: View {
                         .accessibilityLabel("Open turn details")
                     }
                     if let compactPadSettingsAction {
-                        Button(action: compactPadSettingsAction) {
+                        Button {
+                            prepareForNavigation()
+                            compactPadSettingsAction()
+                        } label: {
                             Image(systemName: "gearshape")
                         }
                         .accessibilityLabel("Open Settings")
                     } else {
                         Button {
+                            prepareForNavigation()
                             showingTerminal = true
                         } label: {
                             Image(systemName: "terminal")
@@ -255,6 +264,7 @@ struct ConsoleBodyView: View {
                     turnNumber: TurnPresentation.number(for: turnID, in: model.state),
                     artifacts: model.artifacts(forTurn: turnID),
                     onOpenArtifact: { name in
+                        prepareForNavigation()
                         openArtifactTarget = ArtifactTarget(turnID: turnID, name: name)
                     }
                 )
@@ -332,6 +342,9 @@ struct ConsoleBodyView: View {
             composer.syncTakeOver(with: model)
         }
         .onDisappear {
+            UIApplication.shared.sendAction(
+                #selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil
+            )
             composer.persistNow()
             // Leaving the console stops the model: the session channel and
             // the artifact re-check chains end here, and nothing keeps
@@ -390,7 +403,10 @@ struct ConsoleBodyView: View {
                     }
                 },
                 onOpenFile: handleFileAction,
-                onOpenWebLink: { url in services.webPages.open(url: url) },
+                onOpenWebLink: { url in
+                    prepareForNavigation()
+                    services.webPages.open(url: url)
+                },
                 artifactsByTurn: model.artifactsByTurn,
                 transitionsByTurn: model.transitionsByTurn,
                 artifactsLoadKey: { entry in model.artifactsLoadKey(for: entry) },
@@ -508,6 +524,7 @@ struct ConsoleBodyView: View {
 
     private func openHumanRequestSheet() {
         guard let waiting = model.waiting else { return }
+        prepareForNavigation()
         humanAnswerDraft = preparedHumanAnswerDraft(for: waiting)
         showingHumanSheet = true
     }
@@ -650,6 +667,7 @@ struct ConsoleBodyView: View {
     // MARK: - Artifact routing
 
     private func routeArtifactPreview(turnID: String, name: String) {
+        prepareForNavigation()
         if let routing = overlayRouting {
             routing.openArtifact(turnID, name)
         } else {
@@ -658,6 +676,7 @@ struct ConsoleBodyView: View {
     }
 
     private func routeArtifactsList(turnID: String) {
+        prepareForNavigation()
         if let routing = overlayRouting {
             routing.openArtifacts(turnID)
         } else {
@@ -666,6 +685,7 @@ struct ConsoleBodyView: View {
     }
 
     private func routeTurnDetails(turnID: String) {
+        prepareForNavigation()
         if let routing = overlayRouting {
             routing.selectTurn(turnID)
         } else {
@@ -684,11 +704,16 @@ struct ConsoleBodyView: View {
         if UIDevice.current.userInterfaceIdiom == .pad {
             PadComposerView(
                 model: composer,
-                onOpenTerminal: compactPadSettingsAction == nil ? nil : { showingTerminal = true },
+                onOpenTerminal: compactPadSettingsAction == nil ? nil : {
+                    prepareForNavigation()
+                    showingTerminal = true
+                },
                 onFocusChanged: followLatestWhenComposerFocuses
             )
+            .id(composerNavigationID)
         } else {
             PhoneComposerView(model: composer, onFocusChanged: followLatestWhenComposerFocuses)
+                .id(composerNavigationID)
         }
     }
 
@@ -744,11 +769,21 @@ struct ConsoleBodyView: View {
     }
 
     private func openFileTarget(_ request: FileRequest, diffText: String?) {
+        prepareForNavigation()
         if let routing = overlayRouting {
             routing.openFile(request, diffText)
         } else {
             openFile = OpenFile(request: request, diffText: diffText)
         }
+    }
+
+    private func prepareForNavigation() {
+        UIApplication.shared.sendAction(
+            #selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil
+        )
+        // A pushed page keeps the console alive. Recreate its editor so a
+        // previously focused UITextView cannot reopen the keyboard on back.
+        composerNavigationID += 1
     }
 
     /// The first turn's workdir — the fallback context for paths opened

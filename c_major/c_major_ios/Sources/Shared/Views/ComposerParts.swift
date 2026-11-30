@@ -1640,6 +1640,10 @@ struct ComposerTextView: UIViewRepresentable {
         Coordinator(self)
     }
 
+    static func dismantleUIView(_ view: UITextView, coordinator: Coordinator) {
+        view.resignFirstResponder()
+    }
+
     final class Coordinator: NSObject, UITextViewDelegate {
         private struct PendingTextUpdate {
             var text: String
@@ -1670,14 +1674,16 @@ struct ComposerTextView: UIViewRepresentable {
         }
 
         /// Focus state is both a report from UITextView and a request from a
-        /// user action. A changed true value may request focus. UIKit owns
-        /// ending edits and reports that change through the delegate.
+        /// user action. Navigation clears the binding, so a false request
+        /// must also release the first responder before the page changes.
         func applyFocusRequest(to view: UITextView, focused: Bool) {
             guard lastFocusRequest != focused else { return }
             defer { lastFocusRequest = focused }
 
             if focused, !view.isFirstResponder {
                 view.becomeFirstResponder()
+            } else if !focused, view.isFirstResponder {
+                view.resignFirstResponder()
             }
         }
 

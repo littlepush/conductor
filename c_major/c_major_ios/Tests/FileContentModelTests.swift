@@ -1,4 +1,5 @@
 import XCTest
+import UIKit
 @testable import c_major_ios
 
 /// The file content model's reuse rules: the page reuses one model, so a
@@ -102,6 +103,50 @@ final class FileContentModelTests: XCTestCase {
         {"path": "\(path)", "name": "\(path)", "size": 3, "binary": false,
          "encoding": null, "lines": 1, "truncated": false, "content": "\(text)"}
         """
+    }
+
+    func testImageAttachmentLoadsForPreview() async throws {
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 4, height: 6)).image { context in
+            UIColor.red.setFill()
+            context.cgContext.fill(CGRect(x: 0, y: 0, width: 4, height: 6))
+        }
+        let data = try XCTUnwrap(image.pngData())
+        MockURLProtocol.handler = { request in
+            XCTAssertEqual(
+                request.url?.path,
+                "/api/sessions/cs_1/attachments/photo.png"
+            )
+            let response = HTTPURLResponse(
+                url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1",
+                headerFields: ["Content-Type": "image/png"]
+            )!
+            return (response, data)
+        }
+
+        let model = makeModel(request: .uploaded(name: "photo.png", sessionID: "cs_1"))
+        await model.load()
+
+        XCTAssertEqual(model.phase, .loaded)
+        XCTAssertEqual(model.image?.cgImage?.width, image.cgImage?.width)
+        XCTAssertEqual(model.image?.cgImage?.height, image.cgImage?.height)
+    }
+
+    func testZoomableImageUsesOriginalImageSizeBeforeFitting() {
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 1206, height: 2622)).image {
+            context in
+            UIColor.red.setFill()
+            context.cgContext.fill(CGRect(x: 0, y: 0, width: 1206, height: 2622))
+        }
+        let coordinator = ZoomableImageView.Coordinator(image: image)
+        let scrollView = UIScrollView(frame: CGRect(x: 0, y: 0, width: 402, height: 700))
+        scrollView.delegate = coordinator
+        scrollView.addSubview(coordinator.imageView)
+
+        coordinator.layout(scrollView: scrollView)
+
+        XCTAssertEqual(coordinator.imageView.bounds.size, image.size)
+        XCTAssertEqual(scrollView.zoomScale, 700 / 2622, accuracy: 0.001)
+        XCTAssertEqual(coordinator.imageView.frame.height, 700, accuracy: 1)
     }
 
     func testSlowReadForThePreviousFileNeverLandsUnderTheNewFile() async throws {

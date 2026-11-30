@@ -55,8 +55,14 @@ struct PhoneComposerView: View {
             .frame(minHeight: ComposerLayout.textMinimumHeight)
             ComposerActionBar(
                 model: model,
-                onOpenOptions: { showingMessageOptions = true },
-                onOpenAttachments: { showingAttachments = true }
+                onOpenOptions: {
+                    editorFocused = false
+                    showingMessageOptions = true
+                },
+                onOpenAttachments: {
+                    editorFocused = false
+                    showingAttachments = true
+                }
             )
         }
         .padding(.horizontal, 12)
@@ -75,6 +81,9 @@ struct PhoneComposerView: View {
         .padding(.bottom, 8)
         .onChange(of: editorFocused) { _, focused in
             onFocusChanged?(focused)
+        }
+        .onDisappear {
+            editorFocused = false
         }
         .sheet(isPresented: $showingMessageOptions) {
             PhoneMessageOptionsSheet(model: model) {
@@ -171,8 +180,14 @@ struct PadComposerView: View {
             .frame(minHeight: ComposerLayout.textMinimumHeight)
             ComposerActionBar(
                 model: model,
-                onOpenOptions: { showingMessageOptions = true },
-                onOpenAttachments: { showingAttachments = true },
+                onOpenOptions: {
+                    editorFocused = false
+                    showingMessageOptions = true
+                },
+                onOpenAttachments: {
+                    editorFocused = false
+                    showingAttachments = true
+                },
                 onOpenTerminal: onOpenTerminal
             )
         }
@@ -192,6 +207,9 @@ struct PadComposerView: View {
         .padding(.bottom, 8)
         .onChange(of: editorFocused) { _, focused in
             onFocusChanged?(focused)
+        }
+        .onDisappear {
+            editorFocused = false
         }
         .sheet(isPresented: $showingMessageOptions) {
             HStack(alignment: .top, spacing: 0) {
