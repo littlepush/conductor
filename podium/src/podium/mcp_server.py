@@ -60,7 +60,7 @@ PROMPT_BLOCK_SCHEMA: dict[str, Any] = {
             "type": "object",
             "properties": {
                 "type": {"const": "text"},
-                "text": _string(),
+                "text": {"type": "string"},
             },
             "required": ["type", "text"],
             "additionalProperties": False,
@@ -421,7 +421,7 @@ def _allowed_origins(request: web.Request) -> set[str]:
     config = request.app[KEY_CONFIG]
     allowed: set[str] = set()
     if config.cors_origin and config.cors_origin not in {"*", "null"}:
-        allowed.add(config.cors_origin.rstrip("/"))
+        allowed.add(config.cors_origin)
 
     port = _listener_port(request)
     host = config.host.strip()
@@ -440,7 +440,7 @@ def _origin_allowed(request: web.Request) -> bool:
         return True
     if origin in {"*", "null"}:
         return False
-    return origin.rstrip("/") in _allowed_origins(request)
+    return origin in _allowed_origins(request)
 
 
 async def _call_tool(request: web.Request, request_id: str | int, params: Any) -> web.Response:
@@ -470,14 +470,16 @@ async def _call_tool(request: web.Request, request_id: str | int, params: Any) -
 async def _dispatch_message(request: web.Request, message: Any) -> web.Response:
     if not isinstance(message, dict) or message.get("jsonrpc") != "2.0":
         return _jsonrpc_error(None, -32600, "Invalid JSON-RPC request")
-    request_id = message.get("id")
-    if request_id is not None and (
-        isinstance(request_id, bool) or not isinstance(request_id, (str, int))
-    ):
-        return _jsonrpc_error(None, -32600, "Invalid JSON-RPC request")
     method = message.get("method")
     if not isinstance(method, str):
-        return _jsonrpc_error(request_id, -32600, "Invalid JSON-RPC request")
+        return _jsonrpc_error(None, -32600, "Invalid JSON-RPC request")
+
+    has_request_id = "id" in message
+    request_id = message.get("id")
+    if has_request_id and (isinstance(request_id, bool) or not isinstance(request_id, (str, int))):
+        return _jsonrpc_error(None, -32600, "Request id must be a string or integer")
+    if not has_request_id and method != "notifications/initialized":
+        return _jsonrpc_error(None, -32600, "Request id must be a string or integer")
 
     if method == "initialize":
         params = message.get("params")
@@ -516,7 +518,12 @@ async def _dispatch_message(request: web.Request, message: Any) -> web.Response:
             data={"supported": [MCP_PROTOCOL_VERSION]},
         )
 
-    if request_id is None:
+    if method == "notifications/initialized":
+        if has_request_id:
+            return _jsonrpc_error(None, -32600, "Notifications must not include an id")
+        params = message.get("params", {})
+        if not isinstance(params, dict):
+            return _jsonrpc_error(None, -32600, "Invalid initialized notification")
         return web.Response(status=202)
     if method == "ping":
         return _jsonrpc_result(request_id, {})

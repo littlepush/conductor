@@ -90,6 +90,11 @@ def test_tool_catalog_and_dispatch_table_are_fixed() -> None:
         assert annotation["readOnlyHint"] is (name in READ_ONLY_TOOLS)
         assert annotation["destructiveHint"] is (name == "delete_template")
 
+    create_schema = next(tool["inputSchema"] for tool in tools if tool["name"] == "create_session")
+    prompt_item = create_schema["properties"]["prompt"]["items"]
+    text_schema = prompt_item["oneOf"][0]["properties"]["text"]
+    assert text_schema == {"type": "string"}
+
 
 def test_list_tools_returns_independent_values() -> None:
     first = list_tools()
@@ -203,6 +208,13 @@ async def test_http_request_guards(podium_config) -> None:
         ) as response:
             assert response.status == 200
 
+        async with client.post(
+            f"{pod.base_url}/mcp",
+            headers={**MCP_HEADERS, "Origin": f"{pod.base_url}/"},
+            json=initialize_message(),
+        ) as response:
+            assert response.status == 403
+
 
 @pytest.mark.asyncio
 async def test_configured_credentials_are_required(podium_config) -> None:
@@ -268,3 +280,44 @@ async def test_protocol_and_json_rpc_errors(podium_config) -> None:
             error = await response.json()
         assert error["id"] == 8
         assert error["error"]["code"] == -32602
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "message",
+    [
+        {
+            "jsonrpc": "2.0",
+            "method": "initialize",
+            "params": {
+                "protocolVersion": MCP_PROTOCOL_VERSION,
+                "capabilities": {},
+                "clientInfo": {"name": "podium-test", "version": "1.0"},
+            },
+        },
+        {"jsonrpc": "2.0", "method": "ping"},
+        {"jsonrpc": "2.0", "method": "tools/list", "params": {}},
+        {
+            "jsonrpc": "2.0",
+            "method": "tools/call",
+            "params": {"name": "list_sessions", "arguments": {}},
+        },
+        {"jsonrpc": "2.0", "id": None, "method": "ping"},
+        {
+            "jsonrpc": "2.0",
+            "id": 9,
+            "method": "notifications/initialized",
+            "params": {},
+        },
+    ],
+)
+async def test_request_and_notification_ids_are_validated(podium_config, message) -> None:
+    async with (
+        running_podium(podium_config) as pod,
+        aiohttp.ClientSession() as client,
+        client.post(f"{pod.base_url}/mcp", headers=MCP_HEADERS, json=message) as response,
+    ):
+        assert response.status == 200
+        payload = await response.json()
+    assert payload["id"] is None
+    assert payload["error"]["code"] == -32600
