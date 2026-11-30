@@ -11,30 +11,20 @@
 
 from __future__ import annotations
 
-import logging
 from pathlib import Path
 
 from aiohttp import web
 
 from podium.api.errors import bad_request, error_response, not_found, parse_json_body, parse_paging
 from podium.api.serializers import (
-    extract_turn_params,
-    resolve_workdir,
     session_to_api,
-    title_from_blocks,
 )
 from podium.appkeys import KEY_BUS, KEY_CONFIG, KEY_STORE, KEY_TURN_MANAGER
-from podium.conductor.subtemplate import TemplateRefMissing
-from podium.ids import new_session_id, now_ts
-from podium.llm_title import schedule_session_title
-from podium.store import Store
-from podium.turn_manager import InvalidPromptBlock, StagingFileMissing
-from podium.uploads import UploadNameConflict, UploadStore
+from podium.publishing import PublishFailure, create_published_session
+from podium.uploads import UploadStore
 
 # The session title length cap (for the rename validation; the title derivation at creation remains the first 50 characters of the first prompt)
 MAX_SESSION_TITLE_LENGTH = 100
-
-logger = logging.getLogger("podium.sessions")
 
 
 async def create_session(request: web.Request) -> web.Response:
@@ -42,98 +32,11 @@ async def create_session(request: web.Request) -> web.Response:
     body = await parse_json_body(request)
     if body is None:
         return bad_request("request body is not a valid JSON object")
-    params, err = extract_turn_params(body, require_all=True)
-    if err is not None:
-        return err
-
-    store = request.app[KEY_STORE]
-    turn_manager = request.app[KEY_TURN_MANAGER]
-    workdir, err = resolve_workdir(params["workdir"], None)
-    if err is not None:
-        return err
-    blocks = params["blocks"]
-    template_row = None
-    if params["conductor_template"]:
-        template_row = await store.get_template(params["conductor_template"])
-        if template_row is None:
-            return not_found(f"template not found: {params['conductor_template']}")
     try:
-        session_id = new_session_id()
-        await store.insert_session(
-            session_id=session_id,
-            title=title_from_blocks(blocks),
-            default_provider=params["provider"],
-            default_workdir=workdir,
-            default_model=params["model"],
-            created_at=now_ts(),
-        )
-        try:
-            if params["conductor_template"]:
-                # Orchestration publish: the provider may be omitted (each agent step declares its
-                # own provider, enforced at write time; publishing does not validate templates, Issue #201)
-                ctx = await turn_manager.publish_orchestrated_turn(
-                    session_id=session_id,
-                    workdir=workdir,
-                    prompt_blocks=blocks,
-                    template_row=template_row,
-                    default_provider=params["provider"],
-                    auto_choose_enabled=params["auto_choose_enabled"],
-                )
-            else:
-                ctx = await turn_manager.publish_turn(
-                    session_id=session_id,
-                    provider=params["provider"],
-                    workdir=workdir,
-                    prompt_blocks=blocks,
-                    agent=params["agent"],
-                    thought_level=params["thought_level"],
-                    model=params["model"],
-                )
-        except BaseException:
-            await _remove_incomplete_session(store, session_id)
-            raise
-    except (InvalidPromptBlock, StagingFileMissing) as exc:
-        return bad_request(str(exc))
-    except TemplateRefMissing as exc:
-        # A sub-template reference cannot be resolved while accepting the task
-        # (reference existence handling — the stored parent keeps its name)
-        return error_response(400, "template_ref_missing", str(exc))
-    except UploadNameConflict as exc:
-        # The duplicate-name deduplication within the session directory keeps failing (an anomalous directory, not a problem of the request itself)
-        return error_response(500, "internal", str(exc))
-
-    try:
-        await store.upsert_last_selected(
-            {
-                "provider": params["provider"],
-                "agent": params["agent"],
-                "thought_level": params["thought_level"],
-                "model": params["model"],
-                "template": params["conductor_template"],
-            },
-            now_ts(),
-        )
-    except Exception:
-        logger.exception(
-            "failed to record last_selected (this create still succeeds): session_id=%s", session_id
-        )
-
-    schedule_session_title(request.app, session_id=session_id, blocks=blocks)
-
-    request.app[KEY_BUS].publish_server(
-        frame={"frame": "sessions_changed", "action": "created", "session_id": session_id}
-    )
-    return web.json_response(
-        {"session_id": session_id, "turn_id": ctx.turn_id, "status": "pending"}, status=202
-    )
-
-
-async def _remove_incomplete_session(store: Store, session_id: str) -> None:
-    """Remove a just-created session when first-turn publication wrote no turn."""
-    try:
-        await store.delete_session_if_empty(session_id)
-    except Exception:
-        logger.exception("failed to remove incomplete session %s", session_id)
+        result = await create_published_session(request.app, body)
+    except PublishFailure as exc:
+        return error_response(exc.status, exc.code, exc.message)
+    return web.json_response(result, status=202)
 
 
 async def list_sessions(request: web.Request) -> web.Response:

@@ -73,8 +73,17 @@ def extract_turn_params(
     response). The former is None on an error.
     """
 
-    def fail(message: str):
-        return None, bad_request(message)
+    params, error = parse_turn_params(body, require_all=require_all)
+    return params, bad_request(error) if error is not None else None
+
+
+def parse_turn_params(
+    body: dict[str, Any], *, require_all: bool
+) -> tuple[dict[str, Any] | None, str | None]:
+    """Parse publish parameters without binding the result to an HTTP response."""
+
+    def fail(message: str) -> tuple[None, str]:
+        return None, message
 
     provider = body.get("provider")
     workdir = body.get("workdir")
@@ -166,17 +175,23 @@ def resolve_workdir(
     explicit: str | None, default_workdir: str | None
 ) -> tuple[str | None, web.Response | None]:
     """Resolve workdir."""
+    workdir, error = resolve_workdir_path(explicit, default_workdir)
+    return workdir, bad_request(error) if error is not None else None
+
+
+def resolve_workdir_path(
+    explicit: str | None, default_workdir: str | None
+) -> tuple[str | None, str | None]:
+    """Resolve and validate a publish work directory without creating an HTTP response."""
     workdir = explicit or default_workdir
     if not workdir:
-        return None, bad_request(
-            "missing workdir (this session has no default, provide it explicitly)"
-        )
+        return None, "missing workdir (this session has no default, provide it explicitly)"
 
     workdir = os.path.abspath(os.path.expanduser(workdir))
     if not os.path.isdir(workdir):
-        return None, bad_request(f"workdir is not an existing directory: {workdir}")
+        return None, f"workdir is not an existing directory: {workdir}"
     if is_temp_path(workdir):
-        return None, bad_request(
+        return None, (
             f"workdir cannot be a temporary directory ({workdir}): temporary directories get cleaned up, choose a stable project directory"
         )
     return workdir, None

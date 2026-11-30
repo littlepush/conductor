@@ -20,11 +20,7 @@ from aiohttp import web
 from podium.api import history
 from podium.api.errors import bad_request, error_response, not_found, parse_json_body, parse_paging
 from podium.api.ownership import owned_turn
-from podium.api.serializers import (
-    extract_turn_params,
-    resolve_workdir,
-    turn_to_api,
-)
+from podium.api.serializers import turn_to_api
 from podium.appkeys import KEY_BUS, KEY_STORE, KEY_TURN_MANAGER
 from podium.conductor.human_request import (
     ACTION_ANSWER,
@@ -38,10 +34,10 @@ from podium.conductor.human_request import (
     event_questions,
     step_input_values,
 )
-from podium.conductor.resume import ResumeUnavailable
-from podium.conductor.subtemplate import TemplateRefMissing, resolve_runtime_step
+from podium.conductor.subtemplate import resolve_runtime_step
 from podium.deep_json import loads_deep
 from podium.ids import now_ts
+from podium.publishing import PublishFailure, publish_session_turn
 from podium.serializers import (
     artifact_to_api,
     build_legacy_input,
@@ -52,14 +48,8 @@ from podium.serializers import (
 )
 from podium.store import Store
 from podium.turn_manager import (
-    InvalidPromptBlock,
-    ProviderMissing,
-    PublishEnqueued,
     ServerShuttingDown,
-    SessionNotFound,
-    StagingFileMissing,
 )
-from podium.uploads import UploadNameConflict
 
 logger = logging.getLogger("podium.api.turns")
 
@@ -90,73 +80,11 @@ async def append_turn(request: web.Request) -> web.Response:
     body = await parse_json_body(request)
     if body is None:
         return bad_request("request body is not a valid JSON object")
-    params, err = extract_turn_params(body, require_all=False)
-    if err is not None:
-        return err
-
-    store = request.app[KEY_STORE]
-    turn_manager = request.app[KEY_TURN_MANAGER]
-    # No such session -> 404 (taking precedence over the default resolution; the final consistency is still backstopped by the publish-lock validation, D13)
-    session = await store.get_session(session_id)
-    if session is None:
-        return not_found(f"session not found: {session_id}")
-    # Default fallback: the provider / workdir defaults take the session defaults (an explicit value only overrides this turn,
-    # the default values are fixed and not refreshed — D6, not rewritten after the session row is created)
-    provider = params["provider"] or session.get("default_provider")
-    # model (Issue #21): same default fallback reading as provider — an explicit value only overrides this turn;
-    # an orchestration turn ignores it (the step configuration carries the model choice; the publish argument is not consumed)
-    model = params["model"] or session.get("default_model")
     try:
-        # The publish-lock validation confirms the session exists (SessionNotFound) — mutually exclusive with DELETE (D13)
-        if params["conductor_template"]:
-            # Orchestration publish: only the template reference is checked (404); the template body
-            # is not validated here — write time is the only validation point (Issue #201)
-            template_row = await store.get_template(params["conductor_template"])
-            if template_row is None:
-                return not_found(f"template not found: {params['conductor_template']}")
-        workdir, err = resolve_workdir(params["workdir"], session.get("default_workdir"))
-        if err is not None:
-            return err
-        # The unified publish entry (design §4.3): run directly when idle; enqueue when busy (or the queue is non-empty).
-        # The provider / workdir default fallback is completed upfront in this layer (the authoritative path);
-        # the resolution inside publish_or_enqueue is only a defensive fallback. Templates are not validated
-        # on the publish path — write time is the only validation point (Issue #201).
-        result = await turn_manager.publish_or_enqueue(
-            session_id=session_id,
-            provider=provider,
-            workdir=workdir,
-            prompt_blocks=params["blocks"],
-            agent=params["agent"],
-            thought_level=params["thought_level"],
-            model=model if not params["conductor_template"] else None,
-            template_row=template_row if params["conductor_template"] else None,
-            default_provider=provider,
-            auto_choose_enabled=params["auto_choose_enabled"],
-        )
-    except (
-        InvalidPromptBlock,
-        ProviderMissing,
-        StagingFileMissing,
-    ) as exc:
-        return bad_request(str(exc))
-    except TemplateRefMissing as exc:
-        # A sub-template reference cannot be resolved while accepting the task
-        # (reference existence handling — the stored parent keeps its name)
-        return error_response(400, "template_ref_missing", str(exc))
-    except ResumeUnavailable as exc:
-        return error_response(409, "resume_unavailable", str(exc))
-    except ServerShuttingDown as exc:
-        # The shutdown marker is set: no new turn is accepted (the uniform 503 shape, design §5.2)
-        return error_response(503, "server_shutting_down", str(exc))
-    except UploadNameConflict as exc:
-        # The duplicate-name deduplication within the session directory keeps failing (an anomalous directory, not a problem of the request itself)
-        return error_response(500, "internal", str(exc))
-    except SessionNotFound:
-        return not_found(f"session not found: {session_id}")
-    # The dual-shape response (§4.9): direct execution -> the pending shape (compatible with existing clients); enqueued -> the queued shape
-    if isinstance(result, PublishEnqueued):
-        return web.json_response({"status": "queued", "queue_id": result.queue_id}, status=202)
-    return web.json_response({"turn_id": result.ctx.turn_id, "status": "pending"}, status=202)
+        result = await publish_session_turn(request.app, session_id, body)
+    except PublishFailure as exc:
+        return error_response(exc.status, exc.code, exc.message)
+    return web.json_response(result, status=202)
 
 
 async def list_turns(request: web.Request) -> web.Response:

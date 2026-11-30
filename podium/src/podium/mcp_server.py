@@ -15,6 +15,7 @@ from podium.api.ownership import owned_turn
 from podium.appkeys import KEY_CONFIG, KEY_STORE
 from podium.auth import is_loopback
 from podium.conductor.human_request import WAIT_KIND_DECLARED
+from podium.publishing import PublishFailure, create_published_session, publish_session_turn
 from podium.serializers import message_to_api, turn_to_api, waiting_request_to_api
 
 MCP_PATH = "/mcp"
@@ -100,6 +101,7 @@ PUBLISH_PROPERTIES: dict[str, Any] = {
     "thought_level": _string(),
     "auto_choose_enabled": {"type": "boolean", "default": False},
 }
+PUBLISH_ARGUMENT_NAMES = set(PUBLISH_PROPERTIES)
 
 PUBLISH_CONTENT_CONSTRAINT: dict[str, Any] = {
     "oneOf": [
@@ -619,9 +621,41 @@ async def _list_messages(request: web.Request, arguments: dict[str, Any]) -> dic
     return _tool_success({"items": [message_to_api(row) for row in rows], "total": total})
 
 
+def _publish_error(error: PublishFailure) -> dict[str, Any]:
+    code = "invalid_arguments" if error.code == "bad_request" else error.code
+    return _tool_error(error.status, code, error.message)
+
+
+async def _create_session(request: web.Request, arguments: dict[str, Any]) -> dict[str, Any]:
+    error = _validate_argument_names(arguments, allowed=PUBLISH_ARGUMENT_NAMES)
+    if error is not None:
+        return error
+    try:
+        result = await create_published_session(request.app, arguments)
+    except PublishFailure as exc:
+        return _publish_error(exc)
+    return _tool_success(result)
+
+
+async def _publish_turn(request: web.Request, arguments: dict[str, Any]) -> dict[str, Any]:
+    error = _validate_argument_names(
+        arguments,
+        allowed={"session_id", *PUBLISH_ARGUMENT_NAMES},
+        required_strings=("session_id",),
+    )
+    if error is not None:
+        return error
+    body = {name: value for name, value in arguments.items() if name != "session_id"}
+    try:
+        result = await publish_session_turn(request.app, arguments["session_id"], body)
+    except PublishFailure as exc:
+        return _publish_error(exc)
+    return _tool_success(result)
+
+
 # This explicit table is the complete public MCP tool set. REST routes never add entries.
 TOOL_HANDLERS: dict[str, ToolHandler] = {
-    "create_session": _not_implemented,
+    "create_session": _create_session,
     "delete_template": _not_implemented,
     "get_session": _get_session,
     "get_template": _not_implemented,
@@ -630,7 +664,7 @@ TOOL_HANDLERS: dict[str, ToolHandler] = {
     "list_sessions": _list_sessions,
     "list_templates": _not_implemented,
     "list_turns": _list_turns,
-    "publish_turn": _not_implemented,
+    "publish_turn": _publish_turn,
     "save_template": _not_implemented,
     "submit_human_input": _not_implemented,
 }
