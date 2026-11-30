@@ -18,6 +18,7 @@ struct NewSessionView: View {
     @State private var showingWorkdirPicker = false
     @State private var showingFilePicker = false
     @State private var showingAttachments = false
+    @State private var showingPhotoPicker = false
     @State private var photoSelection: [PhotosPickerItem] = []
     @State private var createdSessionID: String?
     @State private var editorFocused = false
@@ -119,6 +120,11 @@ struct NewSessionView: View {
                 }
             }
         }
+        .photosPicker(
+            isPresented: $showingPhotoPicker,
+            selection: $photoSelection,
+            matching: .any(of: [.images, .videos])
+        )
         .onChange(of: photoSelection) { items in
             for item in items {
                 composer.importAttachment(from: item)
@@ -522,7 +528,9 @@ struct NewSessionView: View {
                 } label: {
                     Label("Files", systemImage: "folder")
                 }
-                PhotosPicker(selection: $photoSelection, matching: .any(of: [.images, .videos])) {
+                Button {
+                    showingPhotoPicker = true
+                } label: {
                     Label("Photos & Videos", systemImage: "photo")
                 }
             } label: {

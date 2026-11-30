@@ -1061,6 +1061,7 @@ struct ComposerAttachmentList: View {
     var showsHeader = true
 
     @State private var showingFilePicker = false
+    @State private var showingPhotoPicker = false
     @State private var photoSelection: [PhotosPickerItem] = []
 
     @Environment(\.skinPalette) private var palette
@@ -1124,7 +1125,9 @@ struct ComposerAttachmentList: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("Choose files")
 
-                PhotosPicker(selection: $photoSelection, matching: .any(of: [.images, .videos])) {
+                Button {
+                    showingPhotoPicker = true
+                } label: {
                     HStack(spacing: 6) {
                         DesignIcon("DesignSymbolPhoto", size: 15)
                         Text("Photos & Videos")
@@ -1154,6 +1157,11 @@ struct ComposerAttachmentList: View {
                 }
             }
         }
+        .photosPicker(
+            isPresented: $showingPhotoPicker,
+            selection: $photoSelection,
+            matching: .any(of: [.images, .videos])
+        )
         .onChange(of: photoSelection) { items in
             for item in items {
                 model.importAttachment(from: item)
