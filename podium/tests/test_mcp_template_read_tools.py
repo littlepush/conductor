@@ -370,6 +370,7 @@ async def test_mcp_template_write_argument_errors(podium_config) -> None:
             },
         ),
         ("save_template", {"body": VALID_BODY, "request_id": " "}),
+        ("save_template", {"body": {**VALID_BODY, "timeout_seconds": float("nan")}}),
         ("delete_template", {"name": "alpha"}),
         ("delete_template", {"name": "alpha", "revision": "short"}),
         (

@@ -723,14 +723,17 @@ async def _save_template(request: web.Request, arguments: dict[str, Any]) -> dic
     request_id, error = _template_request_id(arguments)
     if error is not None:
         return error
-    fingerprint = template_content_fingerprint(
-        {
-            "tool": "save_template",
-            "body": body,
-            "original_name": original_name,
-            "revision": revision,
-        }
-    )
+    try:
+        fingerprint = template_content_fingerprint(
+            {
+                "tool": "save_template",
+                "body": body,
+                "original_name": original_name,
+                "revision": revision,
+            }
+        )
+    except ValueError:
+        return _argument_error("body must not contain non-finite numbers")
     store = request.app[KEY_STORE]
     try:
         result = await store.save_template_atomic(
