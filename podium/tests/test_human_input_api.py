@@ -443,6 +443,14 @@ async def test_human_input_validation_matrix(podium_config, tmp_path) -> None:
         )
         turn_id = body["turn_id"]
         url = f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/human-input"
+        status, resp = await http_json(
+            "POST",
+            f"{pod.base_url}/api/sessions/{session_free}/turns/{turn_id}/human-input",
+            data="{",
+            headers={"Content-Type": "application/json"},
+        )
+        assert status == 404
+        assert resp["error"]["code"] == "not_found"
         # Another turn without a waiting human confirmation -> 409
         status, resp = await http_json(
             "POST",

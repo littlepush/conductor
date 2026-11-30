@@ -301,6 +301,9 @@ async def submit_human_input(request: web.Request) -> web.Response:
     """
     session_id = request.match_info["session_id"]
     turn_id = request.match_info["turn_id"]
+    row = await owned_turn(request.app[KEY_STORE], session_id, turn_id)
+    if row is None:
+        return not_found(f"turn not found or does not belong to this session: {turn_id}")
     body = await parse_json_body(request)
     if body is None:
         return bad_request("request body must be a JSON object")
