@@ -1797,19 +1797,20 @@ A save result contains `name`, `committed: true`, `replayed`, `current`, nullabl
 
 ### 23.7 Template tool invocation examples
 
-The edit and delete examples use the revision returned by a preceding `get_template` call.
+The edit example uses the revision returned by request 21. A successful edit changes the revision, so request 23 reads the template again and the delete example uses that new revision. The two revision strings below are distinct placeholders for those two reads.
 
 ```jsonl
 {"jsonrpc":"2.0","id":20,"method":"tools/call","params":{"name":"list_templates","arguments":{"limit":20,"offset":0}}}
 {"jsonrpc":"2.0","id":21,"method":"tools/call","params":{"name":"get_template","arguments":{"name":"review"}}}
 {"jsonrpc":"2.0","id":22,"method":"tools/call","params":{"name":"save_template","arguments":{"body":{"name":"review","entry":"check","steps":{"check":{"provider":"codex","config":"Review the proposed changes."}}},"original_name":"review","revision":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","request_id":"save-review-2"}}}
-{"jsonrpc":"2.0","id":23,"method":"tools/call","params":{"name":"delete_template","arguments":{"name":"review","revision":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","request_id":"delete-review-1"}}}
+{"jsonrpc":"2.0","id":23,"method":"tools/call","params":{"name":"get_template","arguments":{"name":"review"}}}
+{"jsonrpc":"2.0","id":24,"method":"tools/call","params":{"name":"delete_template","arguments":{"name":"review","revision":"fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210","request_id":"delete-review-1"}}}
 ```
 
 For creation, omit `original_name` and `revision`:
 
 ```json
-{"jsonrpc":"2.0","id":24,"method":"tools/call","params":{"name":"save_template","arguments":{"body":{"name":"review","entry":"check","steps":{"check":{"provider":"codex","config":"Review the proposed changes."}}}}}}
+{"jsonrpc":"2.0","id":25,"method":"tools/call","params":{"name":"save_template","arguments":{"body":{"name":"review","entry":"check","steps":{"check":{"provider":"codex","config":"Review the proposed changes."}}}}}}
 ```
 
 ### 23.8 Business errors

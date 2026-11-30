@@ -225,3 +225,195 @@ async def test_revision_delete_removes_matching_template(podium_config) -> None:
 
         assert result["deleted"] == "alpha"
         assert await pod.store.get_template("alpha") is None
+
+
+@pytest.mark.asyncio
+async def test_mcp_template_create_edit_reread_and_delete(podium_config) -> None:
+    async with running_podium(podium_config) as pod:
+        create_arguments = {
+            "body": VALID_BODY,
+            "request_id": "mcp-create-alpha",
+        }
+        created = await call_mcp_tool(pod, "save_template", create_arguments)
+
+        assert created["isError"] is False
+        create_result = created["structuredContent"]
+        assert set(create_result) == {
+            "name",
+            "committed",
+            "replayed",
+            "current",
+            "revision",
+            "affected_parents",
+            "warnings",
+            "issues",
+        }
+        assert create_result == {
+            "name": "alpha",
+            "committed": True,
+            "replayed": False,
+            "current": True,
+            "revision": template_content_fingerprint({"body": VALID_BODY, "canvas": None}),
+            "affected_parents": [],
+            "warnings": [],
+            "issues": [],
+        }
+
+        replayed = await call_mcp_tool(pod, "save_template", create_arguments)
+        assert replayed["isError"] is False
+        assert replayed["structuredContent"]["replayed"] is True
+        assert replayed["structuredContent"]["revision"] == create_result["revision"]
+
+        edited_body = {**VALID_BODY, "timeout_seconds": 30}
+        edited = await call_mcp_tool(
+            pod,
+            "save_template",
+            {
+                "body": edited_body,
+                "original_name": "alpha",
+                "revision": create_result["revision"],
+                "request_id": "mcp-edit-alpha",
+            },
+        )
+        assert edited["isError"] is False
+        edit_result = edited["structuredContent"]
+        assert edit_result["revision"] == template_content_fingerprint(
+            {"body": edited_body, "canvas": None}
+        )
+        assert edit_result["revision"] != create_result["revision"]
+
+        stale_delete = await call_mcp_tool(
+            pod,
+            "delete_template",
+            {
+                "name": "alpha",
+                "revision": create_result["revision"],
+                "request_id": "mcp-stale-delete-alpha",
+            },
+        )
+        assert stale_delete["isError"] is True
+        assert stale_delete["structuredContent"]["status"] == 409
+        assert stale_delete["structuredContent"]["error"]["code"] == "template_changed"
+
+        reopened = await call_mcp_tool(pod, "get_template", {"name": "alpha"})
+        current_revision = reopened["structuredContent"]["revision"]
+        deleted = await call_mcp_tool(
+            pod,
+            "delete_template",
+            {
+                "name": "alpha",
+                "revision": current_revision,
+                "request_id": "mcp-delete-alpha",
+            },
+        )
+        assert deleted["isError"] is False
+        assert deleted["structuredContent"] == {
+            "deleted": "alpha",
+            "replayed": False,
+            "committed": True,
+        }
+
+        delete_replay = await call_mcp_tool(
+            pod,
+            "delete_template",
+            {
+                "name": "alpha",
+                "revision": current_revision,
+                "request_id": "mcp-delete-alpha",
+            },
+        )
+        assert delete_replay["isError"] is False
+        assert delete_replay["structuredContent"]["replayed"] is True
+
+
+@pytest.mark.asyncio
+async def test_mcp_template_edit_preserves_canvas(podium_config) -> None:
+    async with running_podium(podium_config) as pod:
+        status, _ = await _save_template(pod, VALID_BODY, canvas=VALID_CANVAS)
+        assert status == 201
+        opened = (await call_mcp_tool(pod, "get_template", {"name": "alpha"}))["structuredContent"]
+        edited_body = {**VALID_BODY, "timeout_seconds": 45}
+
+        saved = await call_mcp_tool(
+            pod,
+            "save_template",
+            {
+                "body": edited_body,
+                "original_name": "alpha",
+                "revision": opened["revision"],
+            },
+        )
+
+        assert saved["isError"] is False
+        assert saved["structuredContent"]["revision"] == template_content_fingerprint(
+            {"body": edited_body, "canvas": VALID_CANVAS}
+        )
+        stored = await pod.store.get_template_with_canvas("alpha")
+        assert stored is not None
+        assert json.loads(stored["canvas_json"]) == VALID_CANVAS
+
+
+@pytest.mark.asyncio
+async def test_mcp_template_write_argument_errors(podium_config) -> None:
+    invalid_revision = "A" * 64
+    cases = [
+        ("save_template", {}),
+        ("save_template", {"body": []}),
+        ("save_template", {"body": VALID_BODY, "original_name": "alpha"}),
+        ("save_template", {"body": VALID_BODY, "revision": "0" * 64}),
+        (
+            "save_template",
+            {
+                "body": VALID_BODY,
+                "original_name": "alpha",
+                "revision": invalid_revision,
+            },
+        ),
+        ("save_template", {"body": VALID_BODY, "request_id": " "}),
+        ("delete_template", {"name": "alpha"}),
+        ("delete_template", {"name": "alpha", "revision": "short"}),
+        (
+            "delete_template",
+            {"name": "alpha", "revision": "0" * 64, "request_id": None},
+        ),
+    ]
+    async with running_podium(podium_config) as pod:
+        for name, arguments in cases:
+            result = await call_mcp_tool(pod, name, arguments)
+            assert result["isError"] is True
+            assert result["structuredContent"]["status"] == 400
+            assert result["structuredContent"]["error"]["code"] == "invalid_arguments"
+
+
+@pytest.mark.asyncio
+async def test_mcp_template_write_errors_keep_codes_and_details(podium_config) -> None:
+    async with running_podium(podium_config) as pod:
+        invalid = await call_mcp_tool(
+            pod,
+            "save_template",
+            {"body": {"name": "alpha", "entry": "missing", "steps": {}}},
+        )
+        assert invalid["isError"] is True
+        assert invalid["structuredContent"]["status"] == 400
+        invalid_error = invalid["structuredContent"]["error"]
+        assert invalid_error["code"] == "template_invalid"
+        assert invalid_error["details"]["errors"]
+        assert invalid_error["details"]["issues"]
+
+        created = await call_mcp_tool(
+            pod,
+            "save_template",
+            {"body": VALID_BODY, "request_id": "mcp-request-conflict"},
+        )
+        assert created["isError"] is False
+        conflict = await call_mcp_tool(
+            pod,
+            "save_template",
+            {
+                "body": {**VALID_BODY, "timeout_seconds": 60},
+                "request_id": "mcp-request-conflict",
+            },
+        )
+        assert conflict["isError"] is True
+        assert conflict["structuredContent"]["status"] == 409
+        assert conflict["structuredContent"]["error"]["code"] == "request_id_conflict"

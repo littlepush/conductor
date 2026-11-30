@@ -7,18 +7,21 @@ import json
 from collections.abc import Awaitable, Callable
 from typing import Any
 from urllib.parse import urlsplit
+from uuid import uuid4
 
 from aiohttp import web
 
 from podium import __version__
 from podium.api.ownership import owned_turn
+from podium.api.templates import _agent_ids_for_body
 from podium.api.turns import submit_human_input_value
 from podium.appkeys import KEY_CONFIG, KEY_STORE
 from podium.auth import is_loopback
 from podium.conductor.human_request import WAIT_KIND_DECLARED
+from podium.ids import now_ts
 from podium.publishing import PublishFailure, create_published_session, publish_session_turn
 from podium.serializers import message_to_api, turn_to_api, waiting_request_to_api
-from podium.store import template_content_fingerprint
+from podium.store import TemplateWriteError, template_content_fingerprint
 
 MCP_PATH = "/mcp"
 MCP_PROTOCOL_VERSION = "2025-11-25"
@@ -357,19 +360,6 @@ TOOL_DEFINITIONS: tuple[dict[str, Any], ...] = (
 )
 
 
-async def _not_implemented(_request: web.Request, _arguments: dict[str, Any]) -> dict[str, Any]:
-    return {
-        "isError": True,
-        "structuredContent": {
-            "status": 501,
-            "error": {
-                "code": "tool_not_implemented",
-                "message": "This Podium MCP tool is not implemented yet.",
-            },
-        },
-    }
-
-
 def _tool_success(value: dict[str, Any]) -> dict[str, Any]:
     return {"isError": False, "structuredContent": value}
 
@@ -680,6 +670,139 @@ async def _get_template(request: web.Request, arguments: dict[str, Any]) -> dict
     )
 
 
+def _valid_template_revision(value: Any) -> bool:
+    return (
+        isinstance(value, str)
+        and len(value) == 64
+        and all(character in "0123456789abcdef" for character in value)
+    )
+
+
+def _template_write_error(error: TemplateWriteError) -> dict[str, Any]:
+    status = 404 if error.code == "template_not_found" else 400
+    if error.code in {
+        "template_changed",
+        "template_exists",
+        "template_in_use",
+        "request_id_conflict",
+    }:
+        status = 409
+    return _tool_error(status, error.code, error.message, details=error.details)
+
+
+def _template_request_id(arguments: dict[str, Any]) -> tuple[str, dict[str, Any] | None]:
+    if "request_id" not in arguments:
+        return str(uuid4()), None
+    request_id = arguments.get("request_id")
+    if not isinstance(request_id, str) or not request_id.strip():
+        return "", _argument_error("request_id must be a non-empty string")
+    return request_id, None
+
+
+async def _save_template(request: web.Request, arguments: dict[str, Any]) -> dict[str, Any]:
+    error = _validate_argument_names(
+        arguments,
+        allowed={"body", "original_name", "revision", "request_id"},
+    )
+    if error is not None:
+        return error
+    body = arguments.get("body")
+    if not isinstance(body, dict):
+        return _argument_error("body must be an object")
+    has_original_name = "original_name" in arguments
+    has_revision = "revision" in arguments
+    if has_original_name != has_revision:
+        return _argument_error("original_name and revision must be provided together")
+    original_name = arguments.get("original_name")
+    revision = arguments.get("revision")
+    if has_original_name:
+        if not isinstance(original_name, str) or not original_name.strip():
+            return _argument_error("original_name must be a non-empty string")
+        if not _valid_template_revision(revision):
+            return _argument_error("revision must be 64 lowercase hexadecimal characters")
+    request_id, error = _template_request_id(arguments)
+    if error is not None:
+        return error
+    fingerprint = template_content_fingerprint(
+        {
+            "tool": "save_template",
+            "body": body,
+            "original_name": original_name,
+            "revision": revision,
+        }
+    )
+    store = request.app[KEY_STORE]
+    try:
+        result = await store.save_template_atomic(
+            original_name=original_name,
+            original=None,
+            body=body,
+            canvas=None,
+            request_id=request_id,
+            request_fingerprint=fingerprint,
+            updated_at=now_ts(),
+            agent_ids_by_provider=await _agent_ids_for_body(store, body),
+            expected_revision=revision,
+            preserve_canvas=has_original_name,
+        )
+    except TemplateWriteError as exc:
+        return _template_write_error(exc)
+    current = result.get("current") is True
+    response = {
+        "name": result["name"],
+        "committed": True,
+        "replayed": bool(result.get("replayed")),
+        "current": current,
+        "revision": (
+            template_content_fingerprint({"body": result["body"], "canvas": result["canvas"]})
+            if current
+            else None
+        ),
+        "affected_parents": result.get("affected_parents", []),
+        "warnings": result.get("warnings", []),
+        "issues": result.get("issues", []),
+    }
+    return _tool_success(response)
+
+
+async def _delete_template(request: web.Request, arguments: dict[str, Any]) -> dict[str, Any]:
+    error = _validate_argument_names(
+        arguments,
+        allowed={"name", "revision", "request_id"},
+        required_strings=("name", "revision"),
+    )
+    if error is not None:
+        return error
+    revision = arguments["revision"]
+    if not _valid_template_revision(revision):
+        return _argument_error("revision must be 64 lowercase hexadecimal characters")
+    request_id, error = _template_request_id(arguments)
+    if error is not None:
+        return error
+    name = arguments["name"]
+    fingerprint = template_content_fingerprint(
+        {"tool": "delete_template", "name": name, "revision": revision}
+    )
+    try:
+        result = await request.app[KEY_STORE].delete_template_atomic(
+            name=name,
+            original=None,
+            request_id=request_id,
+            request_fingerprint=fingerprint,
+            updated_at=now_ts(),
+            expected_revision=revision,
+        )
+    except TemplateWriteError as exc:
+        return _template_write_error(exc)
+    return _tool_success(
+        {
+            "deleted": result["deleted"],
+            "replayed": bool(result.get("replayed")),
+            "committed": True,
+        }
+    )
+
+
 def _publish_error(error: PublishFailure) -> dict[str, Any]:
     code = "invalid_arguments" if error.code == "bad_request" else error.code
     return _tool_error(error.status, code, error.message)
@@ -872,7 +995,7 @@ async def _submit_human_input(request: web.Request, arguments: dict[str, Any]) -
 # This explicit table is the complete public MCP tool set. REST routes never add entries.
 TOOL_HANDLERS: dict[str, ToolHandler] = {
     "create_session": _create_session,
-    "delete_template": _not_implemented,
+    "delete_template": _delete_template,
     "get_session": _get_session,
     "get_template": _get_template,
     "get_turn": _get_turn,
@@ -881,7 +1004,7 @@ TOOL_HANDLERS: dict[str, ToolHandler] = {
     "list_templates": _list_templates,
     "list_turns": _list_turns,
     "publish_turn": _publish_turn,
-    "save_template": _not_implemented,
+    "save_template": _save_template,
     "submit_human_input": _submit_human_input,
 }
 
