@@ -126,6 +126,56 @@ async def test_create_session_failure_removes_empty_session(
 
 
 @pytest.mark.asyncio
+async def test_create_session_rejects_values_outside_its_schema(
+    podium_config: Any, tmp_path: Path
+) -> None:
+    """Explicit nulls and malformed prompt blocks do not create sessions or turns."""
+    base = {"provider": "fake", "workdir": str(tmp_path), "text": "task"}
+    invalid_arguments = [
+        {**base, "provider": None},
+        {**base, "workdir": None},
+        {**base, "conductor_template": None},
+        {**base, "agent": None},
+        {**base, "model": None},
+        {**base, "thought_level": None},
+        {**base, "auto_choose_enabled": None},
+        {"provider": "fake", "workdir": str(tmp_path), "prompt": [{"type": "text"}]},
+        {
+            "provider": "fake",
+            "workdir": str(tmp_path),
+            "prompt": [{"type": "resource_link"}],
+        },
+        {
+            "provider": "fake",
+            "workdir": str(tmp_path),
+            "prompt": [{"type": "text", "text": "task", "extra": True}],
+        },
+        {
+            "provider": "fake",
+            "workdir": str(tmp_path),
+            "prompt": [
+                {
+                    "type": "resource_link",
+                    "uri": "https://example.invalid/input.txt",
+                    "extra": True,
+                }
+            ],
+        },
+    ]
+
+    async with running_podium(fake_config(podium_config)) as pod, aiohttp.ClientSession() as client:
+        for arguments in invalid_arguments:
+            result = await call_tool(client, pod.base_url, "create_session", arguments)
+            assert result["isError"] is True
+            assert result["structuredContent"]["status"] == 400
+            assert result["structuredContent"]["error"]["code"] == "invalid_arguments"
+
+        rows, total = await pod.store.list_sessions(20, 0)
+        assert rows == []
+        assert total == 0
+
+
+@pytest.mark.asyncio
 async def test_publish_turn_uses_session_defaults_when_idle(
     podium_config: Any, tmp_path: Path
 ) -> None:
@@ -185,6 +235,19 @@ async def test_publish_turn_queues_once_and_broadcasts_when_busy(
         session_id = created["structuredContent"]["session_id"]
         subscriber = Subscriber(maxsize=20, on_overflow=lambda: None)
         pod.bus.subscribe(subscriber=subscriber, session_id=session_id, sub_id="mcp-queue")
+
+        invalid = await call_tool(
+            client,
+            pod.base_url,
+            "publish_turn",
+            {
+                "session_id": session_id,
+                "prompt": [{"type": "resource_link", "uri": None}],
+            },
+        )
+        assert invalid["isError"] is True
+        assert invalid["structuredContent"]["error"]["code"] == "invalid_arguments"
+        assert await pod.store.count_queued_tasks(session_id) == 0
 
         queued = await call_tool(
             client,

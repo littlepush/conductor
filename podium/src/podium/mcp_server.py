@@ -102,6 +102,15 @@ PUBLISH_PROPERTIES: dict[str, Any] = {
     "auto_choose_enabled": {"type": "boolean", "default": False},
 }
 PUBLISH_ARGUMENT_NAMES = set(PUBLISH_PROPERTIES)
+PUBLISH_STRING_ARGUMENTS = {
+    "text",
+    "workdir",
+    "provider",
+    "conductor_template",
+    "agent",
+    "model",
+    "thought_level",
+}
 
 PUBLISH_CONTENT_CONSTRAINT: dict[str, Any] = {
     "oneOf": [
@@ -626,8 +635,72 @@ def _publish_error(error: PublishFailure) -> dict[str, Any]:
     return _tool_error(error.status, code, error.message)
 
 
+def _validate_prompt_block(block: Any, index: int) -> dict[str, Any] | None:
+    if not isinstance(block, dict):
+        return _argument_error(f"prompt[{index}] must be an object")
+    block_type = block.get("type")
+    if block_type == "text":
+        unknown = sorted(set(block) - {"type", "text"})
+        if unknown:
+            return _argument_error(f"Unknown prompt[{index}] argument: {unknown[0]}")
+        if not isinstance(block.get("text"), str):
+            return _argument_error(f"prompt[{index}].text must be a string")
+        return None
+    if block_type == "resource_link":
+        unknown = sorted(set(block) - {"type", "uri", "name"})
+        if unknown:
+            return _argument_error(f"Unknown prompt[{index}] argument: {unknown[0]}")
+        uri = block.get("uri")
+        if not isinstance(uri, str) or not uri:
+            return _argument_error(f"prompt[{index}].uri must be a non-empty string")
+        if "name" in block:
+            name = block["name"]
+            if not isinstance(name, str) or not name:
+                return _argument_error(f"prompt[{index}].name must be a non-empty string")
+        return None
+    return _argument_error(f"prompt[{index}].type must be text or resource_link")
+
+
+def _validate_publish_arguments(
+    arguments: dict[str, Any], *, require_creation_fields: bool
+) -> dict[str, Any] | None:
+    for name in PUBLISH_STRING_ARGUMENTS:
+        if name not in arguments:
+            continue
+        value = arguments[name]
+        if not isinstance(value, str) or not value.strip():
+            return _argument_error(f"{name} must be a non-empty string")
+    if "auto_choose_enabled" in arguments and not isinstance(
+        arguments["auto_choose_enabled"], bool
+    ):
+        return _argument_error("auto_choose_enabled must be a boolean")
+
+    has_text = "text" in arguments
+    has_prompt = "prompt" in arguments
+    if has_text == has_prompt:
+        return _argument_error("provide exactly one of text or prompt")
+    if has_prompt:
+        prompt = arguments["prompt"]
+        if not isinstance(prompt, list) or not prompt:
+            return _argument_error("prompt must be a non-empty array")
+        for index, block in enumerate(prompt):
+            error = _validate_prompt_block(block, index)
+            if error is not None:
+                return error
+
+    if require_creation_fields:
+        if "workdir" not in arguments:
+            return _argument_error("workdir is required")
+        if "provider" not in arguments and "conductor_template" not in arguments:
+            return _argument_error("provider or conductor_template is required")
+    return None
+
+
 async def _create_session(request: web.Request, arguments: dict[str, Any]) -> dict[str, Any]:
     error = _validate_argument_names(arguments, allowed=PUBLISH_ARGUMENT_NAMES)
+    if error is not None:
+        return error
+    error = _validate_publish_arguments(arguments, require_creation_fields=True)
     if error is not None:
         return error
     try:
@@ -646,6 +719,9 @@ async def _publish_turn(request: web.Request, arguments: dict[str, Any]) -> dict
     if error is not None:
         return error
     body = {name: value for name, value in arguments.items() if name != "session_id"}
+    error = _validate_publish_arguments(body, require_creation_fields=False)
+    if error is not None:
+        return error
     try:
         result = await publish_session_turn(request.app, arguments["session_id"], body)
     except PublishFailure as exc:
