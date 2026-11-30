@@ -34,6 +34,35 @@ To serve an explicit asset directory:
 uv run podium serve --webroot /path/to/web-dist
 ```
 
+## Connect an MCP client
+
+Podium serves a fixed set of session and template tools through Streamable HTTP at `/mcp`. A local client can use this connection entry, with the port changed to the effective listening port printed at startup:
+
+```json
+{
+  "mcpServers": {
+    "podium": {
+      "type": "http",
+      "url": "http://127.0.0.1:4099/mcp"
+    }
+  }
+}
+```
+
+If Podium authentication is enabled, configure the client to send the same Basic or Bearer authorization header used for the REST API. Do not put the credential in a repository file.
+
+After the client initializes the connection, it discovers all 12 tools through `tools/list`. For a direct JSON-RPC call, send both accepted response media types and the negotiated protocol version:
+
+```bash
+curl -sS -X POST http://127.0.0.1:4099/mcp \
+  -H 'Content-Type: application/json' \
+  -H 'Accept: application/json, text/event-stream' \
+  -H 'MCP-Protocol-Version: 2025-11-25' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_sessions","arguments":{"limit":5}}}'
+```
+
+See [the API manual](docs/api.md#23-inbound-streamable-http-mcp) for initialization, authentication, all tool fields, results, errors, and examples for every tool.
+
 ## Responsibilities
 
 Podium owns:

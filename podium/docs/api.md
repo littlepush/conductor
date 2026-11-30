@@ -1658,3 +1658,174 @@ podium account login [--device-name NAME]   # Initiate authorization, open the b
     podium account status                       # Print the status of 22.1
     podium account logout                       # 22.4
 All three commands apply to a **running** podium (`--host`/`--port` or `PODIUM_HOST`/`PODIUM_PORT`; wildcard listening addresses are dialed via the loopback), and will report an error and exit if the podium is not running.
+
+## 23. Inbound Streamable HTTP MCP
+
+Podium exposes a fixed MCP tool catalog for agents that need to work with sessions and orchestration templates. The endpoint is `POST /mcp` on the same listener as the REST API. For example, a local Podium instance listening on port 4099 uses `http://127.0.0.1:4099/mcp`.
+
+The catalog contains exactly the 12 tools documented in sections 23.4 and 23.6. REST endpoints for health checks, configuration, statistics, files, and service administration are not MCP tools. Adding another REST endpoint does not add a tool.
+
+### 23.1 Transport, authentication, and initialization
+
+- The protocol version is `2025-11-25`, using Streamable HTTP with one JSON-RPC message per request and one JSON object per response.
+- Every request uses `Content-Type: application/json` and an `Accept` header that includes both `application/json` and `text/event-stream`.
+- Requests after initialization include `MCP-Protocol-Version: 2025-11-25`. A missing version header falls back to `2025-03-26`, which this server rejects with HTTP 400 and a list of supported versions.
+- `GET`, `HEAD`, and `DELETE` return HTTP 405 with `Allow: POST`. Query parameters are not accepted on `/mcp`.
+- The endpoint uses the same Basic or Bearer credentials as the public Podium API. When no credentials are configured, only a loopback peer may connect.
+- An absent `Origin` header is accepted. When present, the origin must exactly match the configured concrete CORS origin or a local origin derived from the listener address and port. Wildcard, `null`, untrusted, and `Host`-derived origins are rejected.
+
+Initialization request:
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"example-agent","version":"1.0"}}}
+```
+
+The result contains the selected `protocolVersion`, `serverInfo` with `name: "podium"` and the package version, and `capabilities: {"tools": {}}`. Send `notifications/initialized` without an `id` after initialization; Podium returns HTTP 202 with an empty body. `ping` returns an empty result object.
+
+### 23.2 Tool discovery, calls, and results
+
+`tools/list` returns all 12 tools in name order without a `nextCursor`. Each item has an English `description`, a JSON Schema 2020-12 `inputSchema`, and annotations. The seven read tools set `readOnlyHint: true`; the five write tools set it to `false`; only `delete_template` sets `destructiveHint: true`.
+
+A tool call has this form:
+
+```json
+{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"list_sessions","arguments":{"limit":5}}}
+```
+
+`arguments` defaults to `{}`. A successful tool result has `isError: false` and places its documented object in `structuredContent`. `content` contains one text item with the same object encoded as compact JSON for clients that read only text content. A business or argument error still returns a successful JSON-RPC response, but the tool result has this form:
+
+```json
+{
+  "isError": true,
+  "structuredContent": {
+    "status": 400,
+    "error": {"code": "invalid_arguments", "message": "limit must be an integer"}
+  }
+}
+```
+
+Unknown methods use JSON-RPC error `-32601`. Unknown tool names and invalid `tools/call` parameters use `-32602`. Malformed JSON uses `-32700`, and an invalid JSON-RPC request uses `-32600`.
+
+### 23.3 Shared arguments and result fields
+
+All tool arguments are top-level fields in `arguments`; unknown fields are rejected. IDs and names are non-empty strings. List tools accept `limit`, an integer from 1 through 100 with default 20, and `offset`, a non-negative integer with default 0. A list result is `{"items": [...], "total": N}`, where `total` is the complete count after filtering.
+
+The session publish fields are:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `text` | non-empty string | Plain-text task input. Exactly one of `text` or `prompt` is required. |
+| `prompt` | non-empty array | Ordered content blocks. A text block is `{"type":"text","text":"..."}`. A resource link is `{"type":"resource_link","uri":"...","name":"..."}` with optional `name`. |
+| `workdir` | non-empty string | Existing working directory. Required by `create_session`; optional for `publish_turn`. |
+| `provider` | non-empty string | Provider for a normal session or turn. |
+| `conductor_template` | non-empty string | Orchestration template name. `create_session` requires this field or `provider`. |
+| `agent`, `model`, `thought_level` | non-empty string | Optional provider settings. |
+| `auto_choose_enabled` | boolean | Whether supported automatic choice behavior is enabled. Defaults to `false`. |
+
+Session and turn reads use these result objects:
+
+| Object | Fields |
+| --- | --- |
+| Session summary | String fields `session_id`, `title`, `created_at`, and `updated_at`; nullable strings `last_turn_status`, `last_turn_created_at`, and `active_turn_id`; boolean `waiting_human`. |
+| Session detail | All summary fields plus nullable strings `default_provider`, `default_model`, `default_workdir`, and `first_template_name`, and non-negative integer `queued_count`. |
+| Turn summary | String fields `session_id`, `turn_id`, `status`, `created_at`, and `mode`; nullable strings `provider`, `template_name`, `prompt_summary`, `started_at`, and `finished_at`. Lists are newest first. |
+| Turn detail | All summary fields plus `workdir`, `steps_total`, `auto_choose_enabled`, nullable execution settings, final response, error fields, stop information, duration, `wait_kind`, and `waiting_request`. |
+| Message | Integer `id`; string identity, origin, role, text, and start fields; nullable attribution and end fields; boolean `synthetic_message_id`; and the original ordered `content` block array. |
+
+Turn status values are `pending`, `running`, `completed`, `failed`, `cancelled`, and `incomplete`. A waiting turn can remain `running`. `wait_kind` is `declared`, `agent_question`, or `null`.
+
+### 23.4 Session tools
+
+| Tool | Description | Arguments | Successful result |
+| --- | --- | --- | --- |
+| `list_sessions` | Lists sessions in the existing session order and optionally filters by a title or session ID substring. | Optional `q`, `limit`, `offset`. Blank `q` means no filter. | Paged session summaries. |
+| `get_session` | Reads one session, including its active turn and queued task count. | Required `session_id`. | Session detail. |
+| `create_session` | Creates a session and immediately publishes its first task. This changes state. | Publish fields; `workdir` and either `provider` or `conductor_template` are required. | `session_id`, `turn_id`, and `status: "pending"`. |
+| `publish_turn` | Publishes another task to an existing session. When the session is busy, it queues one request instead of creating a turn immediately. | Required `session_id` and publish content; other publish fields are optional. | Either `turn_id` with `status: "pending"`, or `queue_id` with `status: "queued"`. A queued result has no `turn_id`. |
+| `list_turns` | Lists one session's turns newest first with optional filters. | Required `session_id`; optional `provider`, `mode` (`single` or `orchestrated`), `limit`, `offset`. | Paged turn summaries. |
+| `get_turn` | Reads a turn's result, errors, and current user question. Present the question and options before submitting the user's actual answer. | Required `session_id` and `turn_id`. | Turn detail. A turn that does not belong to the session returns 404. |
+| `list_messages` | Lists messages for a session or, when `turn_id` is present, one owned turn. | Required `session_id`; optional `turn_id`, `limit`, `offset`. | Paged messages in the stored message order. |
+| `submit_human_input` | Submits the user's actual answer to the current question and may resume work. Read the current question with `get_turn` immediately before calling it. | Required `session_id`, `turn_id`, and exactly one answer form described below. | `job_id` and job `status`, which is `running`, `completed`, or `waiting_input`. |
+
+`waiting_request` contains `request_id`, `kind`, `title`, `description`, and `options`. It can also contain `phase`, `inputs`, or `questions`. Preserve question order and option strings when presenting them to the user.
+
+Use the matching answer form:
+
+| Current request | Tool arguments in addition to the two IDs |
+| --- | --- |
+| Declared `verdict` wait | `verdict` with the exact option selected by the user. |
+| Declared `input` wait | `text` with the user's non-empty answer. |
+| One agent question | `choice` with an exact option, optionally with `text`; an ordinary question also accepts `text` alone. |
+| Two or more agent questions | `answers`, with one object per question in the same order. Each object has `choice`, `text`, or both. A multi-select choice is a string array. |
+| User explicitly declines an ordinary agent question | `decline: true` by itself. Permission requests must use one of their actual option strings instead. |
+
+When a declared two-stage request returns `waiting_input`, call `get_turn` again, show the second question, and submit its text answer. A wait that already ended returns `409 not_waiting`; do not resubmit the old answer.
+
+### 23.5 Session tool invocation examples
+
+Each line below is one complete JSON-RPC request. IDs and paths are illustrative.
+
+```jsonl
+{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"list_sessions","arguments":{"q":"review","limit":5,"offset":0}}}
+{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"get_session","arguments":{"session_id":"cs_example"}}}
+{"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"create_session","arguments":{"provider":"codex","workdir":"/project","text":"Review this change."}}}
+{"jsonrpc":"2.0","id":13,"method":"tools/call","params":{"name":"publish_turn","arguments":{"session_id":"cs_example","text":"Check the updated tests."}}}
+{"jsonrpc":"2.0","id":14,"method":"tools/call","params":{"name":"list_turns","arguments":{"session_id":"cs_example","mode":"single","limit":20}}}
+{"jsonrpc":"2.0","id":15,"method":"tools/call","params":{"name":"get_turn","arguments":{"session_id":"cs_example","turn_id":"tn_example"}}}
+{"jsonrpc":"2.0","id":16,"method":"tools/call","params":{"name":"list_messages","arguments":{"session_id":"cs_example","turn_id":"tn_example","limit":20}}}
+{"jsonrpc":"2.0","id":17,"method":"tools/call","params":{"name":"submit_human_input","arguments":{"session_id":"cs_example","turn_id":"tn_example","choice":"Approve"}}}
+```
+
+### 23.6 Template tools
+
+| Tool | Description | Arguments | Successful result |
+| --- | --- | --- | --- |
+| `list_templates` | Lists template names and timestamps for selection. | Optional `limit`, `offset`. | Items with `name`, `created_at`, and `updated_at`, plus `total`. |
+| `get_template` | Reads a complete template and its revision. Use that revision when saving or deleting the template. | Required `name`. | `name`, complete `body`, 64-character lowercase hexadecimal `revision`, `created_at`, and `updated_at`. |
+| `save_template` | Creates or edits a complete template. This changes state. | Required `body`; an edit also requires `original_name` and `revision` together; optional `request_id`. | Save result described below. |
+| `delete_template` | Permanently deletes the specified template revision. Deletion fails when another template refers to it. | Required `name` and `revision`; optional `request_id`. | `deleted`, `replayed`, and `committed: true`. |
+
+A template `body` requires non-empty `name` and `entry` strings and a non-empty `steps` object keyed by step ID. Optional top-level fields are `final_response`, `timeout_seconds`, `max_parallel`, `on_abnormal_exit`, `max_resume_depth`, `formatter`, and `inputs`. Step fields and routing rules follow [the template specification](templates.md). Podium applies the complete template validator when saving.
+
+Create by passing `body` without `original_name` or `revision`. Edit by reading the current template with `get_template`, modifying the returned complete `body`, and passing both the returned `name` as `original_name` and the returned `revision`. A rename puts the new name in `body.name` while `original_name` remains the old name.
+
+The revision is the SHA-256 fingerprint of the stored body and canvas snapshot. Podium compares it inside the same write transaction. A changed body or canvas produces `409 template_changed`; re-read before preparing another edit. MCP edits preserve the stored canvas, and new templates use a null canvas.
+
+`request_id` is optional. Supply the same non-empty value when retrying the same write after an uncertain connection result. Reusing it with different arguments returns `409 request_id_conflict`.
+
+A save result contains `name`, `committed: true`, `replayed`, `current`, nullable `revision`, `affected_parents`, `warnings`, and structured validation `issues`. A replay with `current: false` describes an older result that is no longer current. Re-read before using its name or revision.
+
+### 23.7 Template tool invocation examples
+
+The edit and delete examples use the revision returned by a preceding `get_template` call.
+
+```jsonl
+{"jsonrpc":"2.0","id":20,"method":"tools/call","params":{"name":"list_templates","arguments":{"limit":20,"offset":0}}}
+{"jsonrpc":"2.0","id":21,"method":"tools/call","params":{"name":"get_template","arguments":{"name":"review"}}}
+{"jsonrpc":"2.0","id":22,"method":"tools/call","params":{"name":"save_template","arguments":{"body":{"name":"review","entry":"check","steps":{"check":{"provider":"codex","config":"Review the proposed changes."}}},"original_name":"review","revision":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","request_id":"save-review-2"}}}
+{"jsonrpc":"2.0","id":23,"method":"tools/call","params":{"name":"delete_template","arguments":{"name":"review","revision":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","request_id":"delete-review-1"}}}
+```
+
+For creation, omit `original_name` and `revision`:
+
+```json
+{"jsonrpc":"2.0","id":24,"method":"tools/call","params":{"name":"save_template","arguments":{"body":{"name":"review","entry":"check","steps":{"check":{"provider":"codex","config":"Review the proposed changes."}}}}}}
+```
+
+### 23.8 Business errors
+
+Known tool failures preserve the HTTP-style status, error code, message, and any structured details inside the tool result.
+
+| Status and code | Meaning |
+| --- | --- |
+| `400 invalid_arguments` | Tool fields have the wrong names, types, combinations, or values. |
+| `400 template_invalid` | The template validator rejected the body. Details retain validation errors and issues. |
+| `404 not_found` | A requested session, turn, or read-only template resource does not exist or is not owned by the supplied parent. |
+| `404 template_not_found` | A template selected for a write no longer exists. |
+| `409 not_waiting` | The turn is no longer waiting for an answer. |
+| `409 template_exists` | A create or rename would use an existing template name. |
+| `409 template_changed` | The supplied revision does not match the current body and canvas. |
+| `409 template_in_use` | Another template refers to the template selected for deletion. Details list each reference with `template`, `step_id`, and `path`. |
+| `409 request_id_conflict` | The same write request ID was previously used with different arguments. |
+
+Unexpected failures return a general message without a stack trace. HTTP authentication and transport failures occur before JSON-RPC dispatch and use the normal API error object.

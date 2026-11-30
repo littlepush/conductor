@@ -11,7 +11,7 @@ Read this guide only when your task really needs a multi-step orchestration temp
 
 Scope boundaries:
 
-- Deleting templates is out of scope here. If a task truly requires deletion, consult `podium/docs/api.md` section 11.3 of the Conductor repository. Do not infer a delete request from the create or update examples below.
+- Delete a template only when the user or current task explicitly requires it. Never infer a delete request from the create or update examples below. The REST deletion contract remains in `podium/docs/api.md` section 11.3; the MCP revision workflow is documented below.
 - The full template protocol (all step types, routing conditions, output formats) is specified in `podium/docs/templates.md`; the HTTP details are in `podium/docs/api.md` section 11. This guide gives one minimal runnable shape and the common fields. For anything beyond it, rely on those documents, not on guesses from these examples.
 
 Ground rules:
@@ -25,6 +25,48 @@ Ground rules:
 Take the base URL from the `Server URL` line of the `Extra Execution Environment Info` block injected into your prompt. Do not copy a port from an example into real calls; the printed value is the actual address of this deployment. In the examples below, `$BASE` stands for that value.
 
 Every 4xx/5xx response has the shape `{"error": {"code": "...", "message": "..."}}`. `401` with code `unauthorized` means this deployment requires API credentials that you were not given: stop retrying and tell the user. Do not ask for, guess, or construct tokens.
+
+## MCP template tools
+
+When your agent is connected to `$BASE/mcp`, prefer these tools over constructing template REST URLs:
+
+| Tool | Purpose |
+| --- | --- |
+| `list_templates` | List template names and timestamps. |
+| `get_template` | Read a complete template body and its current revision. |
+| `save_template` | Create a template, or edit the revision returned by `get_template`. |
+| `delete_template` | Permanently delete the revision returned by `get_template`; deletion fails while another template refers to it. |
+
+The examples below show `tools/call.params`; an MCP client supplies the JSON-RPC wrapper. Start by listing and reading rather than assuming a template's current content:
+
+```jsonl
+{"name":"list_templates","arguments":{"limit":50,"offset":0}}
+{"name":"get_template","arguments":{"name":"example-plan"}}
+```
+
+`get_template` returns `name`, complete `body`, `created_at`, `updated_at`, and `revision`. The revision is a 64-character lowercase hexadecimal fingerprint of the stored body and canvas. Keep it with the body you read.
+
+Create a template by passing a complete body without `original_name` or `revision`:
+
+```json
+{"name":"save_template","arguments":{"body":{"name":"example-plan","entry":"prepare","steps":{"prepare":{"provider":"<provider>","config":"Prepare the requested result.","routing":[{"when":true,"to":"end"}]}}},"request_id":"create-example-plan-1"}}
+```
+
+To edit, first call `get_template`, modify its complete `body`, then pass the name and revision from that same read. The example revision is a placeholder; always use the returned value:
+
+```json
+{"name":"save_template","arguments":{"body":{"name":"example-plan","entry":"prepare","steps":{"prepare":{"provider":"<provider>","config":"Prepare and verify the requested result.","routing":[{"when":true,"to":"end"}]}}},"original_name":"example-plan","revision":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","request_id":"edit-example-plan-1"}}
+```
+
+To rename, put the new name in `body.name` while `original_name` remains the name returned by the read. MCP preserves the current canvas during an edit. A `409 template_changed` error means the body or canvas changed after your read; read again, compare the complete content, and prepare a new edit. Do not reuse the old revision.
+
+To delete a template when deletion is explicitly authorized, call `get_template` immediately before deletion and pass its current revision:
+
+```json
+{"name":"delete_template","arguments":{"name":"example-plan","revision":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","request_id":"delete-example-plan-1"}}
+```
+
+`409 template_in_use` means another template refers to it; do not remove or rewrite the referring template unless the task separately authorizes that change. An optional `request_id` permits a safe retry of the same save or delete call. Reusing a request ID with different arguments returns `409 request_id_conflict`.
 
 ## Find existing templates
 

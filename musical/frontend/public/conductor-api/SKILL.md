@@ -18,6 +18,53 @@ Two ground rules:
 
 Take the base URL from the `Server URL` line of the `Extra Execution Environment Info` block injected into your prompt. Do not copy a port from an example into real calls; the printed value is the actual address of this deployment. In the examples below, `$BASE` stands for that value.
 
+## MCP session tools
+
+When your agent is connected to `$BASE/mcp`, prefer these session tools over constructing REST URLs. The MCP server lists exactly these eight session tools:
+
+| Tool | Purpose |
+| --- | --- |
+| `list_sessions` | Find sessions, optionally by title or session ID substring. |
+| `get_session` | Read one session, its active turn, and its queued task count. |
+| `create_session` | Create a session and immediately publish its first task. |
+| `publish_turn` | Add a task to a session; a busy session queues it. |
+| `list_turns` | List one session's turns, newest first, with optional provider and mode filters. |
+| `get_turn` | Read a turn's status, result, errors, and current human question. |
+| `list_messages` | Read all session messages or the messages for one owned turn. |
+| `submit_human_input` | Submit the user's actual answer to the current human question. |
+
+The examples below show `tools/call.params`; an MCP client supplies the JSON-RPC wrapper. Use the IDs returned by Podium rather than the placeholders.
+
+Query sessions, turns, and messages:
+
+```jsonl
+{"name":"list_sessions","arguments":{"q":"review","limit":20,"offset":0}}
+{"name":"get_session","arguments":{"session_id":"cs_example"}}
+{"name":"list_turns","arguments":{"session_id":"cs_example","limit":20,"offset":0}}
+{"name":"get_turn","arguments":{"session_id":"cs_example","turn_id":"tn_example"}}
+{"name":"list_messages","arguments":{"session_id":"cs_example","turn_id":"tn_example","limit":50,"offset":0}}
+```
+
+Create a session or publish another task:
+
+```jsonl
+{"name":"create_session","arguments":{"provider":"<your provider>","workdir":"<existing project directory>","text":"<subtask instruction>"}}
+{"name":"publish_turn","arguments":{"session_id":"cs_example","text":"<additional input>"}}
+```
+
+`create_session` returns `session_id`, `turn_id`, and `status: "pending"`. `publish_turn` returns a pending `turn_id` when the session is idle, or `status: "queued"` with `queue_id` and no `turn_id` when it is busy.
+
+Before answering a human request, call `get_turn` again and show the current `waiting_request` to the user. Submit only the user's real answer. Examples for the supported answer forms are:
+
+```jsonl
+{"name":"submit_human_input","arguments":{"session_id":"cs_example","turn_id":"tn_example","verdict":"<exact declared option>"}}
+{"name":"submit_human_input","arguments":{"session_id":"cs_example","turn_id":"tn_example","text":"<user text>"}}
+{"name":"submit_human_input","arguments":{"session_id":"cs_example","turn_id":"tn_example","choice":"<exact agent-question option>"}}
+{"name":"submit_human_input","arguments":{"session_id":"cs_example","turn_id":"tn_example","answers":[{"choice":"<first answer>"},{"text":"<second answer>"}]}}
+```
+
+Use `verdict` only for a declared template choice. Use `choice`, optional `text`, or ordered `answers` for agent questions. When a declared response returns `waiting_input`, call `get_turn` again, present the second question, and submit its text. A `409 not_waiting` error means the wait ended; do not repeat the old answer.
+
 ## Create a session for a subtask
 
 `POST $BASE/api/sessions` with `Content-Type: application/json`.
