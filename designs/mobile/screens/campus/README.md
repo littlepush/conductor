@@ -73,7 +73,7 @@ Ignore the font size, word weight, line height, safe zones, or occlusion issues 
 
 ### 03 · iPhone
 
-The Sessions / Opened and Sessions / Empty boards place Sessions in the navigation bar. Settings and New session share the same system toolbar style as the two actions on the session detail page. Server selection is in Settings > Servers. The Settings boards use system navigation and keep account sign-in on a page with a back button.
+The Sessions / Opened and Sessions / Empty boards place Sessions in the navigation bar. Server selection is in Settings > Servers. The Settings boards use system navigation and keep account sign-in on a page with a back button.
 
 | Artboard | PNG size | Artboard ID |
 | --- | ---: | --- |
