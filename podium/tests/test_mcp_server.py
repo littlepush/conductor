@@ -9,7 +9,7 @@ import pytest
 from aiohttp import web
 from aiohttp.test_utils import make_mocked_request
 
-from conftest import running_podium
+from conftest import call_mcp_tool, running_podium
 from podium.appkeys import KEY_CONFIG
 from podium.auth import access_control
 from podium.mcp_server import (
@@ -321,3 +321,27 @@ async def test_request_and_notification_ids_are_validated(podium_config, message
         payload = await response.json()
     assert payload["id"] is None
     assert payload["error"]["code"] == -32600
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "answer",
+    [
+        {},
+        {"choice": "yes", "verdict": "approve"},
+        {"decline": False},
+        {"answers": []},
+        {"answers": [{"choice": []}]},
+        {"answers": [{"choice": "yes", "unknown": "value"}]},
+    ],
+)
+async def test_submit_human_input_rejects_invalid_answer_shapes(podium_config, answer) -> None:
+    async with running_podium(podium_config) as pod:
+        result = await call_mcp_tool(
+            pod,
+            "submit_human_input",
+            {"session_id": "cs_missing", "turn_id": "tn_missing", **answer},
+        )
+    assert result["isError"] is True
+    assert result["structuredContent"]["status"] == 400
+    assert result["structuredContent"]["error"]["code"] == "invalid_arguments"

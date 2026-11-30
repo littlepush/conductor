@@ -12,6 +12,7 @@ from aiohttp import web
 
 from podium import __version__
 from podium.api.ownership import owned_turn
+from podium.api.turns import submit_human_input_value
 from podium.appkeys import KEY_CONFIG, KEY_STORE
 from podium.auth import is_loopback
 from podium.conductor.human_request import WAIT_KIND_DECLARED
@@ -729,6 +730,96 @@ async def _publish_turn(request: web.Request, arguments: dict[str, Any]) -> dict
     return _tool_success(result)
 
 
+def _validate_answer_item(item: Any, index: int) -> dict[str, Any] | None:
+    if not isinstance(item, dict):
+        return _argument_error(f"answers[{index}] must be an object")
+    unknown = sorted(set(item) - {"choice", "text"})
+    if unknown:
+        return _argument_error(f"Unknown answers[{index}] argument: {unknown[0]}")
+    if not item or not set(item) & {"choice", "text"}:
+        return _argument_error(f"answers[{index}] requires choice or text")
+    if "choice" in item:
+        choice = item["choice"]
+        if isinstance(choice, str):
+            if not choice.strip():
+                return _argument_error(f"answers[{index}].choice must be non-empty")
+        elif isinstance(choice, list):
+            if not choice or any(
+                not isinstance(value, str) or not value.strip() for value in choice
+            ):
+                return _argument_error(f"answers[{index}].choice must contain non-empty strings")
+        else:
+            return _argument_error(
+                f"answers[{index}].choice must be a string or an array of strings"
+            )
+    if "text" in item:
+        text = item["text"]
+        if not isinstance(text, str) or not text.strip():
+            return _argument_error(f"answers[{index}].text must be a non-empty string")
+    return None
+
+
+def _validate_answer_arguments(arguments: dict[str, Any]) -> dict[str, Any] | None:
+    answer_names = {"verdict", "text", "choice", "answers", "decline"}
+    present = set(arguments) & answer_names
+    allowed_forms = [
+        {"verdict"},
+        {"text"},
+        {"choice"},
+        {"choice", "text"},
+        {"answers"},
+        {"decline"},
+    ]
+    if present not in allowed_forms:
+        return _argument_error(
+            "provide exactly one answer form: verdict, text, choice with optional text, "
+            "answers, or decline"
+        )
+    for name in ("verdict", "text", "choice"):
+        if name in arguments:
+            value = arguments[name]
+            if not isinstance(value, str) or not value.strip():
+                return _argument_error(f"{name} must be a non-empty string")
+    if "decline" in arguments and arguments["decline"] is not True:
+        return _argument_error("decline must be true")
+    if "answers" in arguments:
+        answers = arguments["answers"]
+        if not isinstance(answers, list) or not answers:
+            return _argument_error("answers must be a non-empty array")
+        for index, item in enumerate(answers):
+            error = _validate_answer_item(item, index)
+            if error is not None:
+                return error
+    return None
+
+
+async def _submit_human_input(request: web.Request, arguments: dict[str, Any]) -> dict[str, Any]:
+    error = _validate_argument_names(
+        arguments,
+        allowed=set(ANSWER_PROPERTIES),
+        required_strings=("session_id", "turn_id"),
+    )
+    if error is not None:
+        return error
+    error = _validate_answer_arguments(arguments)
+    if error is not None:
+        return error
+    body = {
+        name: value for name, value in arguments.items() if name not in {"session_id", "turn_id"}
+    }
+    result = await submit_human_input_value(
+        request.app,
+        arguments["session_id"],
+        arguments["turn_id"],
+        body,
+    )
+    if result.status < 400:
+        return _tool_success(result.payload)
+    error_body = result.payload["error"]
+    code = "invalid_arguments" if result.status == 400 else error_body["code"]
+    return _tool_error(result.status, code, error_body["message"])
+
+
 # This explicit table is the complete public MCP tool set. REST routes never add entries.
 TOOL_HANDLERS: dict[str, ToolHandler] = {
     "create_session": _create_session,
@@ -742,7 +833,7 @@ TOOL_HANDLERS: dict[str, ToolHandler] = {
     "list_turns": _list_turns,
     "publish_turn": _publish_turn,
     "save_template": _not_implemented,
-    "submit_human_input": _not_implemented,
+    "submit_human_input": _submit_human_input,
 }
 
 

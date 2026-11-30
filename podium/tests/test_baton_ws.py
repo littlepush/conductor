@@ -22,7 +22,7 @@ from dataclasses import replace
 import aiohttp
 import pytest
 
-from conftest import make_event, make_session, running_podium
+from conftest import call_mcp_tool, make_event, make_session, running_podium
 from podium.deep_json import dumps_deep
 from podium.ids import now_ts
 
@@ -679,6 +679,177 @@ async def test_multi_question_answers_as_per_question_objects(podium_config) -> 
             await close_ws(ws_session)
         job_row = await pod.store.get_job(ctx.job_id)
         assert job_row["status"] == "running"
+
+
+@pytest.mark.asyncio
+async def test_mcp_agent_question_answer_forms(podium_config) -> None:
+    """MCP submits single, multiple, permission, text, and declined agent answers."""
+    template = {
+        "name": "t",
+        "entry": "a",
+        "steps": {"a": {"provider": "fake", "config": "c", "on_human_request": "pause"}},
+    }
+    async with running_podium(podium_config) as pod:
+        session_id = await make_session(pod.store)
+        ctx = await open_orchestrated_job_turn(pod, session_id, template)
+        ws_session = await connect_ws(pod, ctx.token)
+        ws = ws_session[0]
+        try:
+            reply = await attach(ws, ctx, instance="baton@test/aaaaaa")
+            assert reply.type == aiohttp.WSMsgType.TEXT
+
+            await send_event(
+                ws,
+                human_request_event(
+                    session_id,
+                    "ev_mcp_single",
+                    request_id="hr_mcp_single",
+                ),
+            )
+            await assert_no_command(ws, 0.5)
+            single = await call_mcp_tool(
+                pod,
+                "submit_human_input",
+                {
+                    "session_id": session_id,
+                    "turn_id": ctx.turn_id,
+                    "choice": "PostgreSQL",
+                },
+            )
+            assert single["isError"] is False
+            assert single["structuredContent"]["status"] == "running"
+            command = await receive_command(ws, "human_request_resolve")
+            assert command["request_id"] == "hr_mcp_single"
+            assert command["choice"] == "PostgreSQL"
+
+            await send_event(
+                ws,
+                human_request_event(
+                    session_id,
+                    "ev_mcp_multiple",
+                    request_id="hr_mcp_multiple",
+                    questions=[
+                        {
+                            "header": "services",
+                            "question": "Which services?",
+                            "options": ["API", "Worker"],
+                            "multiSelect": True,
+                        },
+                        {
+                            "header": "region",
+                            "question": "Which region?",
+                            "options": ["East", "West"],
+                        },
+                    ],
+                ),
+            )
+            await assert_no_command(ws, 0.5)
+            multiple = await call_mcp_tool(
+                pod,
+                "submit_human_input",
+                {
+                    "session_id": session_id,
+                    "turn_id": ctx.turn_id,
+                    "answers": [
+                        {"choice": ["API", "Worker"]},
+                        {"choice": "West", "text": "nearest data center"},
+                    ],
+                },
+            )
+            assert multiple["isError"] is False
+            command = await receive_command(ws, "human_request_resolve")
+            assert command["request_id"] == "hr_mcp_multiple"
+            assert command["answers"] == [
+                {"choice": ["API", "Worker"]},
+                {"choice": "West", "text": "nearest data center"},
+            ]
+
+            await send_event(
+                ws,
+                human_request_event(
+                    session_id,
+                    "ev_mcp_permission",
+                    request_id="hr_mcp_permission",
+                    kind="permission",
+                    options=["Allow once", "Deny"],
+                ),
+            )
+            await assert_no_command(ws, 0.5)
+            rejected_decline = await call_mcp_tool(
+                pod,
+                "submit_human_input",
+                {
+                    "session_id": session_id,
+                    "turn_id": ctx.turn_id,
+                    "decline": True,
+                },
+            )
+            assert rejected_decline["isError"] is True
+            assert rejected_decline["structuredContent"]["status"] == 400
+            assert rejected_decline["structuredContent"]["error"]["code"] == "invalid_arguments"
+
+            permission = await call_mcp_tool(
+                pod,
+                "submit_human_input",
+                {
+                    "session_id": session_id,
+                    "turn_id": ctx.turn_id,
+                    "choice": "Deny",
+                },
+            )
+            assert permission["isError"] is False
+            command = await receive_command(ws, "human_request_resolve")
+            assert command["request_id"] == "hr_mcp_permission"
+            assert command["choice"] == "Deny"
+
+            await send_event(
+                ws,
+                human_request_event(
+                    session_id,
+                    "ev_mcp_text",
+                    request_id="hr_mcp_text",
+                ),
+            )
+            await assert_no_command(ws, 0.5)
+            free_text = await call_mcp_tool(
+                pod,
+                "submit_human_input",
+                {
+                    "session_id": session_id,
+                    "turn_id": ctx.turn_id,
+                    "text": "Use the existing database",
+                },
+            )
+            assert free_text["isError"] is False
+            command = await receive_command(ws, "human_request_resolve")
+            assert command["request_id"] == "hr_mcp_text"
+            assert command["choice"] == ""
+            assert command["text"] == "Use the existing database"
+
+            await send_event(
+                ws,
+                human_request_event(
+                    session_id,
+                    "ev_mcp_decline",
+                    request_id="hr_mcp_decline",
+                ),
+            )
+            await assert_no_command(ws, 0.5)
+            declined = await call_mcp_tool(
+                pod,
+                "submit_human_input",
+                {
+                    "session_id": session_id,
+                    "turn_id": ctx.turn_id,
+                    "decline": True,
+                },
+            )
+            assert declined["isError"] is False
+            command = await receive_command(ws, "human_request_resolve")
+            assert command["request_id"] == "hr_mcp_decline"
+            assert command["action"] == "decline"
+        finally:
+            await close_ws(ws_session)
 
 
 @pytest.mark.asyncio

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import logging
+from dataclasses import dataclass
 from typing import Any
 
 from aiohttp import web
@@ -52,6 +53,29 @@ from podium.turn_manager import (
 )
 
 logger = logging.getLogger("podium.api.turns")
+
+
+@dataclass(frozen=True, slots=True)
+class HumanInputResult:
+    """Transport-independent result of submitting one human answer."""
+
+    status: int
+    payload: dict[str, Any]
+
+
+def _human_input_success(payload: dict[str, Any]) -> HumanInputResult:
+    return HumanInputResult(status=202, payload=payload)
+
+
+def _human_input_error(status: int, code: str, message: str) -> HumanInputResult:
+    return HumanInputResult(
+        status=status,
+        payload={"error": {"code": code, "message": message}},
+    )
+
+
+def _human_input_bad_request(message: str) -> HumanInputResult:
+    return _human_input_error(400, "bad_request", message)
 
 
 async def _job_views(
@@ -277,35 +301,50 @@ async def submit_human_input(request: web.Request) -> web.Response:
     """
     session_id = request.match_info["session_id"]
     turn_id = request.match_info["turn_id"]
-    store = request.app[KEY_STORE]
-    turn_manager = request.app[KEY_TURN_MANAGER]
-    row = await owned_turn(store, session_id, turn_id)
-    if row is None:
-        return not_found(f"turn not found or does not belong to this session: {turn_id}")
     body = await parse_json_body(request)
     if body is None:
         return bad_request("request body must be a JSON object")
+    result = await submit_human_input_value(request.app, session_id, turn_id, body)
+    return web.json_response(result.payload, status=result.status)
+
+
+async def submit_human_input_value(
+    app: web.Application,
+    session_id: str,
+    turn_id: str,
+    body: dict[str, Any],
+) -> HumanInputResult:
+    """Submit one human answer without coupling the result to an HTTP response."""
+    store = app[KEY_STORE]
+    turn_manager = app[KEY_TURN_MANAGER]
+    row = await owned_turn(store, session_id, turn_id)
+    if row is None:
+        return _human_input_error(
+            404,
+            "not_found",
+            f"turn not found or does not belong to this session: {turn_id}",
+        )
     choice = body.get("choice")
     text = body.get("text")
     decline = body.get("decline")
     answers = body.get("answers")
     verdict = body.get("verdict")
     if decline is not None and not isinstance(decline, bool):
-        return bad_request("decline must be a boolean")
+        return _human_input_bad_request("decline must be a boolean")
     if decline and _has_content(choice):
-        return bad_request(
+        return _human_input_bad_request(
             "decline must not carry choice: declining means giving no answer; use choice to answer"
         )
     if decline and _has_content(text):
-        return bad_request(
+        return _human_input_bad_request(
             "decline must not carry text: the decline form has no free-text field, notes cannot reach the agent"
         )
     if decline and answers is not None:
-        return bad_request(
+        return _human_input_bad_request(
             "decline must not carry answers: declining means giving no answer; use answers to answer"
         )
     if verdict is not None and (not isinstance(verdict, str) or not verdict.strip()):
-        return bad_request("verdict must be a non-empty string")
+        return _human_input_bad_request("verdict must be a non-empty string")
     has_answers = isinstance(answers, list) and len(answers) > 0
     if (
         not decline
@@ -314,30 +353,47 @@ async def submit_human_input(request: web.Request) -> web.Response:
         and not has_answers
         and not _has_content(verdict)
     ):
-        return bad_request(
+        return _human_input_bad_request(
             "missing answer content: a template-declared human confirmation requires text or verdict; an agent question answer requires choice, answers, or decline"
         )
 
     job = await store.get_waiting_human_job(turn_id)
     if job is None:
-        return error_response(
+        return _human_input_error(
             409, "not_waiting", "this turn has no waiting human confirmation step"
         )
     # The wait kind (wait_kind): old data without this field (NULL) is handled as declared
     wait_kind = job.get("wait_kind") or WAIT_KIND_DECLARED
     if decline and wait_kind != WAIT_KIND_AGENT_QUESTION:
-        return bad_request(
+        return _human_input_bad_request(
             "decline only applies to agent question waits; a template-declared human confirmation has no request to decline"
         )
-    bus = request.app[KEY_BUS]
+    bus = app[KEY_BUS]
     try:
         if wait_kind == WAIT_KIND_AGENT_QUESTION:
-            return await _submit_agent_answer(request, store, turn_manager, bus, job, body)
-        return await _submit_declared_human_input(request, store, turn_manager, bus, row, job, body)
+            return await _submit_agent_answer(
+                session_id,
+                turn_id,
+                store,
+                turn_manager,
+                bus,
+                job,
+                body,
+            )
+        return await _submit_declared_human_input(
+            session_id,
+            turn_id,
+            store,
+            turn_manager,
+            bus,
+            row,
+            job,
+            body,
+        )
     except ServerShuttingDown as exc:
         # Caught at the entry layer: covers both branches (the declared branch resumes
         # the orchestration via resume_orchestrated_turn, which raises the exception)
-        return error_response(503, "server_shutting_down", str(exc))
+        return _human_input_error(503, "server_shutting_down", str(exc))
 
 
 def _has_content(value: object) -> bool:
@@ -432,8 +488,15 @@ async def list_execution_records(request: web.Request) -> web.Response:
 
 
 async def _submit_declared_human_input(
-    request: web.Request, store, turn_manager, bus, row: dict, job: dict, body: dict
-) -> web.Response:
+    session_id: str,
+    turn_id: str,
+    store,
+    turn_manager,
+    bus,
+    row: dict,
+    job: dict,
+    body: dict,
+) -> HumanInputResult:
     """The submit of a declared wait (a template-declared human step): the current path.
 
     Either-or submit body (the protocol alignment of Issue #204, 2026-11-14 —
@@ -465,8 +528,6 @@ async def _submit_declared_human_input(
     materialized human message (the text on this path, the verdict on every
     other path).
     """
-    session_id = request.match_info["session_id"]
-    turn_id = request.match_info["turn_id"]
     text = body.get("text")
     verdict = body.get("verdict")
     verdict = verdict.strip() if isinstance(verdict, str) else None
@@ -486,14 +547,21 @@ async def _submit_declared_human_input(
 
     if phase == WAIT_PHASE_INPUT:
         return await _submit_declared_followup_text(
-            request, store, turn_manager, bus, job, waiting_payload, body
+            session_id,
+            turn_id,
+            store,
+            turn_manager,
+            bus,
+            job,
+            waiting_payload,
+            body,
         )
 
     # Entry validation: verdict is taken directly from the submit parameters, no text extraction
     template_body = loads_deep(row["template_json"]) if row.get("template_json") else {}
     _, step = resolve_runtime_step(template_body, job["step_id"])
     if step is None:
-        return error_response(
+        return _human_input_error(
             409,
             "step_missing",
             f"the waiting human step is missing from the turn template: {job['step_id']}",
@@ -507,21 +575,23 @@ async def _submit_declared_human_input(
             enum_entry = entry
     if enum_entry is not None:
         if isinstance(text, str) and text.strip():
-            return bad_request(
+            return _human_input_bad_request(
                 "this step declares an enum output entry; it accepts verdict only, not text"
             )
         if verdict is None:
-            return bad_request("this step declares an enum output entry; verdict is required")
+            return _human_input_bad_request(
+                "this step declares an enum output entry; verdict is required"
+            )
         enums = [str(v) for v in enum_entry["format"]["values"]]
         if verdict not in enums:
-            return bad_request(f"verdict must be one of: {enums}")
+            return _human_input_bad_request(f"verdict must be one of: {enums}")
     else:
         if verdict is not None:
-            return bad_request(
+            return _human_input_bad_request(
                 "this step does not declare an enum output entry; verdict is not allowed"
             )
         if not isinstance(text, str) or not text.strip():
-            return bad_request("text is required and must not be blank")
+            return _human_input_bad_request("text is required and must not be blank")
 
     now = now_ts()
     if enum_entry is not None:
@@ -576,7 +646,7 @@ async def _submit_declared_human_input(
                 "inputs": list(followup.get("inputs") or []),
             },
         ):
-            return error_response(
+            return _human_input_error(
                 409, "not_waiting", "this human confirmation has already been submitted"
             )
         await store.insert_message(
@@ -599,7 +669,7 @@ async def _submit_declared_human_input(
             job["job_id"],
             redaction_secrets=_job_redaction_secrets(turn_manager),
         )
-        return web.json_response({"job_id": job["job_id"], "status": "waiting_input"}, status=202)
+        return _human_input_success({"job_id": job["job_id"], "status": "waiting_input"})
 
     if not await store.complete_human_job(
         job["job_id"],
@@ -613,7 +683,7 @@ async def _submit_declared_human_input(
             else {"text": text, "source": "user"}
         ),
     ):
-        return error_response(
+        return _human_input_error(
             409, "not_waiting", "this human confirmation has already been submitted"
         )
     await _publish_job_frame(
@@ -651,18 +721,19 @@ async def _submit_declared_human_input(
         # the API answers 503 while the data is saved, and a client retry gets 409 (already
         # submitted). This combination is expected, not a half-written state
         await turn_manager.resume_orchestrated_turn(turn_id, job["job_id"])
-    return web.json_response({"job_id": job["job_id"], "status": "completed"}, status=202)
+    return _human_input_success({"job_id": job["job_id"], "status": "completed"})
 
 
 async def _submit_declared_followup_text(
-    request: web.Request,
+    session_id: str,
+    turn_id: str,
     store,
     turn_manager,
     bus,
     job: dict,
     waiting_payload: dict,
     body: dict,
-) -> web.Response:
+) -> HumanInputResult:
     """The follow-up text submit of a two-phase human step (the second wait, Issue #219).
 
     Text only (a verdict no longer applies — the choice already landed in the
@@ -672,19 +743,17 @@ async def _submit_declared_followup_text(
     message from the choice phase. Completion, wake, and the restart recovery
     path are identical to the single-phase text submit.
     """
-    session_id = request.match_info["session_id"]
-    turn_id = request.match_info["turn_id"]
     text = body.get("text")
     recorded_verdict = waiting_payload.get("verdict")
     if not isinstance(recorded_verdict, str):
         recorded_verdict = None
     if body.get("verdict") is not None:
-        return bad_request(
+        return _human_input_bad_request(
             "this step already recorded a choice and is waiting for the follow-up text;"
             " submit text only"
         )
     if not isinstance(text, str) or not text.strip():
-        return bad_request(
+        return _human_input_bad_request(
             "this step is waiting for the follow-up text; submit text only (the choice has"
             " already been recorded)"
         )
@@ -696,7 +765,7 @@ async def _submit_declared_followup_text(
         # the first phase keeps its own earlier record
         answer={"text": text, "source": "user"},
     ):
-        return error_response(
+        return _human_input_error(
             409, "not_waiting", "this human confirmation has already been submitted"
         )
     await _publish_job_frame(
@@ -722,7 +791,7 @@ async def _submit_declared_followup_text(
     payload = {"text": text, "verdict": recorded_verdict}
     if not turn_manager.resolve_human_input(turn_id, payload, job_id=job["job_id"]):
         await turn_manager.resume_orchestrated_turn(turn_id, job["job_id"])
-    return web.json_response({"job_id": job["job_id"], "status": "completed"}, status=202)
+    return _human_input_success({"job_id": job["job_id"], "status": "completed"})
 
 
 def _compose_agent_answer_text(
@@ -771,8 +840,14 @@ def _compose_agent_answer_text(
 
 
 async def _submit_agent_answer(
-    request: web.Request, store, turn_manager, bus, job: dict, body: dict
-) -> web.Response:
+    session_id: str,
+    turn_id: str,
+    store,
+    turn_manager,
+    bus,
+    job: dict,
+    body: dict,
+) -> HumanInputResult:
     """The submit of an agent_question wait (an agent-requested pause): the passthrough path.
 
     - answer form: an option answer requires a choice that belongs to the
@@ -796,34 +871,35 @@ async def _submit_agent_answer(
       the transition decision — the answer only goes to this agent;
     - the job is no longer waiting (a duplicate submit / already cancelled) -> 409.
     """
-    turn_id = request.match_info["turn_id"]
     decline = body.get("decline") is True
     request_payload = _waiting_request_payload(job)
     questions = _request_questions(request_payload)
     body_answers = body.get("answers")
     if decline:
         if str(request_payload.get("kind") or "") != "question":
-            return bad_request(
+            return _human_input_bad_request(
                 "decline only applies to question-kind requests; reject permission-kind requests with their deny option"
             )
         if body_answers is not None:
-            return bad_request(
+            return _human_input_bad_request(
                 "decline must not carry answers: declining means giving no answer; use answers to answer"
             )
         action, choice, text, answers = ACTION_DECLINE, "", "", None
     elif len(questions) > 1 and (body_answers is not None or body.get("choice") is not None):
         if body_answers is None:
-            return bad_request(
+            return _human_input_bad_request(
                 "this request has multiple questions; answer them one by one (answers array, same order as questions)"
             )
         if not isinstance(body_answers, list):
-            return bad_request("answers must be an array (one {choice, text} object per question)")
+            return _human_input_bad_request(
+                "answers must be an array (one {choice, text} object per question)"
+            )
         if body.get("text") not in (None, ""):
-            return bad_request(
+            return _human_input_bad_request(
                 "multi-question answers do not support an overall text; give notes per question"
             )
         if len(body_answers) != len(questions):
-            return bad_request(
+            return _human_input_bad_request(
                 f"answers count must equal the number of questions: {len(questions)}"
             )
         cleaned_answers: list[dict] = []
@@ -832,11 +908,11 @@ async def _submit_agent_answer(
             if isinstance(item, str):
                 item = {"choice": item}
             if not isinstance(item, dict):
-                return bad_request(f"{where} answer must be a {{choice, text}} object")
+                return _human_input_bad_request(f"{where} answer must be a {{choice, text}} object")
             raw_choice = item.get("choice")
             raw_text = item.get("text")
             if raw_text is not None and not isinstance(raw_text, str):
-                return bad_request(f"{where} text must be a string")
+                return _human_input_bad_request(f"{where} text must be a string")
             answer_text = raw_text.strip() if isinstance(raw_text, str) else ""
             multi = question.get("multiSelect") is True
             choices: list[str] = []
@@ -849,16 +925,20 @@ async def _submit_agent_answer(
                     if isinstance(value, str) and value.strip()
                 ]
             elif raw_choice is not None:
-                return bad_request(f"{where} choice must be a string or an array of strings")
+                return _human_input_bad_request(
+                    f"{where} choice must be a string or an array of strings"
+                )
             if not choices and not answer_text:
-                return bad_request(f"{where} needs at least one of choice or text")
+                return _human_input_bad_request(f"{where} needs at least one of choice or text")
             for one in choices:
                 if not choice_allowed(one, question["options"]):
-                    return bad_request(
+                    return _human_input_bad_request(
                         f"{where} answer must be one of the question options: {question['options']}"
                     )
             if not multi and len(choices) > 1:
-                return bad_request(f"{where} is single-select; choice allows one option only")
+                return _human_input_bad_request(
+                    f"{where} is single-select; choice allows one option only"
+                )
             entry: dict = {}
             if choices:
                 entry["choice"] = choices if multi else choices[0]
@@ -869,7 +949,7 @@ async def _submit_agent_answer(
         answers = cleaned_answers
     else:
         if body_answers is not None:
-            return bad_request(
+            return _human_input_bad_request(
                 "answers only applies to multi-question requests; this request has one question, use choice"
             )
         choice = body.get("choice")
@@ -878,22 +958,26 @@ async def _submit_agent_answer(
             choice = ""
         choice = choice.strip()
         if text is not None and not isinstance(text, str):
-            return bad_request("text must be a string or null")
+            return _human_input_bad_request("text must be a string or null")
         if not choice and not (text or "").strip():
-            return bad_request(
+            return _human_input_bad_request(
                 "give at least one of choice or text: choice for an option answer, text for a free-text answer"
             )
         if not choice:
             if len(questions) > 1:
-                return bad_request(
+                return _human_input_bad_request(
                     "answer multi-question requests one question at a time (answers array, same order as questions)"
                 )
             if str(request_payload.get("kind") or "") != "question":
-                return bad_request("permission requests must be answered with an option (choice)")
+                return _human_input_bad_request(
+                    "permission requests must be answered with an option (choice)"
+                )
         else:
             options = request_payload.get("options") or []
             if not choice_allowed(choice, options):
-                return bad_request(f"choice must be one of the request options: {options}")
+                return _human_input_bad_request(
+                    f"choice must be one of the request options: {options}"
+                )
         action, text = ACTION_ANSWER, text or ""
         answers = None
     request_id = str(request_payload.get("request_id") or "")
@@ -902,13 +986,13 @@ async def _submit_agent_answer(
     # T3 multiple in flight: precise attribution by turn + job (each parallel branch holds its own context)
     ctx = turn_manager.job_context(turn_id, job["job_id"])
     if ctx is None or ctx.job_id != job["job_id"]:
-        return error_response(
+        return _human_input_error(
             409,
             "not_waiting",
             "this turn has no in-flight execution context; the wait has gone stale",
         )
     if ctx.execution_index is None:
-        return error_response(
+        return _human_input_error(
             409,
             "not_waiting",
             "this human request has no active execution identity",
@@ -921,7 +1005,7 @@ async def _submit_agent_answer(
     row_id = await store.answer_waiting_agent_job(
         job["job_id"],
         turn_id=turn_id,
-        session_id=request.match_info["session_id"],
+        session_id=session_id,
         execution_index=ctx.execution_index,
         request_id=request_id,
         message_id=message_id,
@@ -929,11 +1013,11 @@ async def _submit_agent_answer(
         changed_at=now,
     )
     if row_id is None:
-        return error_response(409, "not_waiting", "this human request has already been handled")
+        return _human_input_error(409, "not_waiting", "this human request has already been handled")
     await _publish_job_frame(
         bus,
         store,
-        request.match_info["session_id"],
+        session_id,
         turn_id,
         job["job_id"],
         redaction_secrets=_job_redaction_secrets(turn_manager),
@@ -952,7 +1036,7 @@ async def _submit_agent_answer(
     message_row = await store.get_message(row_id)
     if message_row is not None:
         bus.publish(
-            session_id=request.match_info["session_id"],
+            session_id=session_id,
             turn_id=turn_id,
             frame={
                 "frame": "message",
@@ -975,7 +1059,7 @@ async def _submit_agent_answer(
             "turn %s human answer cannot be delivered yet (no active connection), resending after reconnect",
             turn_id,
         )
-    return web.json_response({"job_id": job["job_id"], "status": "running"}, status=202)
+    return _human_input_success({"job_id": job["job_id"], "status": "running"})
 
 
 def _request_questions(request_payload: dict) -> list[dict]:

@@ -28,6 +28,7 @@ from podium.appkeys import KEY_BUS, KEY_STORE, KEY_TURN_MANAGER
 from podium.config import Config, load_config
 from podium.ids import new_session_id, now_ts
 from podium.logging_setup import AccessLogger
+from podium.mcp_server import MCP_PROTOCOL_VERSION
 from podium.server import create_app
 
 TEST_SUBMIT_GRACE_SECONDS = os.environ.setdefault("PODIUM_SUBMIT_GRACE_SECONDS", "2")
@@ -167,6 +168,35 @@ async def make_session(
         created_at=now_ts(),
     )
     return sid
+
+
+async def call_mcp_tool(
+    pod: Podium,
+    name: str,
+    arguments: dict[str, Any],
+    *,
+    request_id: str | int = 1,
+) -> dict[str, Any]:
+    """Call one Podium MCP tool and return its JSON-RPC result."""
+    headers = {
+        "Accept": "application/json, text/event-stream",
+        "Content-Type": "application/json",
+        "MCP-Protocol-Version": MCP_PROTOCOL_VERSION,
+    }
+    message = {
+        "jsonrpc": "2.0",
+        "id": request_id,
+        "method": "tools/call",
+        "params": {"name": name, "arguments": arguments},
+    }
+    async with (
+        aiohttp.ClientSession() as session,
+        session.post(f"{pod.base_url}/mcp", headers=headers, json=message) as response,
+    ):
+        assert response.status == 200
+        payload = await response.json()
+    assert payload["id"] == request_id
+    return payload["result"]
 
 
 async def wait_turn_terminal(store, turn_id: str, timeout: float = 15.0) -> dict:

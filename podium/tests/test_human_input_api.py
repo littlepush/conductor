@@ -19,7 +19,7 @@ import json
 import aiohttp
 import pytest
 
-from conftest import create_template_for_test, make_session, running_podium
+from conftest import call_mcp_tool, create_template_for_test, make_session, running_podium
 from podium.conductor.engine import Engine
 from podium.deep_json import dumps_deep, loads_deep
 from podium.store import Store
@@ -768,6 +768,66 @@ async def test_two_phase_input_pick_switches_wait_then_text_completes(
             ("confirm", "completed"),
             ("fix", "completed"),
         ]
+
+
+@pytest.mark.asyncio
+async def test_mcp_two_phase_human_input_and_duplicate_submission(podium_config, tmp_path) -> None:
+    """MCP submits both declared wait phases and keeps the original conflict response."""
+    async with running_podium(podium_config) as pod:
+        session_id, turn_id, job = await start_two_phase_turn(pod, tmp_path)
+
+        first = await call_mcp_tool(
+            pod,
+            "submit_human_input",
+            {"session_id": session_id, "turn_id": turn_id, "verdict": "reject"},
+        )
+        assert first["isError"] is False
+        assert first["structuredContent"] == {
+            "job_id": job["job_id"],
+            "status": "waiting_input",
+        }
+
+        turn = await call_mcp_tool(
+            pod,
+            "get_turn",
+            {"session_id": session_id, "turn_id": turn_id},
+        )
+        assert turn["structuredContent"]["waiting_request"]["phase"] == "input"
+
+        second = await call_mcp_tool(
+            pod,
+            "submit_human_input",
+            {
+                "session_id": session_id,
+                "turn_id": turn_id,
+                "text": "add a regression test",
+            },
+        )
+        assert second["isError"] is False
+        assert second["structuredContent"] == {
+            "job_id": job["job_id"],
+            "status": "completed",
+        }
+        row = await wait_turn(pod, turn_id)
+        assert row["status"] == "completed"
+
+        duplicate = await call_mcp_tool(
+            pod,
+            "submit_human_input",
+            {
+                "session_id": session_id,
+                "turn_id": turn_id,
+                "text": "send again",
+            },
+        )
+        assert duplicate["isError"] is True
+        assert duplicate["structuredContent"] == {
+            "status": 409,
+            "error": {
+                "code": "not_waiting",
+                "message": "this turn has no waiting human confirmation step",
+            },
+        }
 
 
 @pytest.mark.asyncio
