@@ -1,6 +1,16 @@
 stages:
   - check
 
+# Internal decision change recorded in issue #5: the internal pipeline now
+# includes the shared read-only candidate combination preflight from one
+# pinned shell commit, like the site pipeline. The retired external trigger
+# template stays retired; the public GitHub Actions and the three product
+# check jobs are unchanged.
+include:
+  - project: pushlab/conductor-shell
+    ref: c422fdd2fee73f4d0f01326b3dfa7c908acebfe1
+    file: /ci/candidate-combination.yml
+
 variables:
   PRODUCT_BUILDER_IMAGE: "$CI_REGISTRY_IMAGE/builder:1"
 
