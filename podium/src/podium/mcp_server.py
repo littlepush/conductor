@@ -518,10 +518,12 @@ async def _list_turns(request: web.Request, arguments: dict[str, Any]) -> dict[s
     if error is not None:
         return error
     provider = arguments.get("provider")
-    if provider is not None and (not isinstance(provider, str) or not provider.strip()):
+    if "provider" in arguments and (not isinstance(provider, str) or not provider.strip()):
         return _argument_error("provider must be a non-empty string")
     mode = arguments.get("mode")
-    if mode is not None and (not isinstance(mode, str) or mode not in {"single", "orchestrated"}):
+    if "mode" in arguments and (
+        not isinstance(mode, str) or mode not in {"single", "orchestrated"}
+    ):
         return _argument_error("mode must be single or orchestrated")
     limit, offset, error = _parse_page(arguments)
     if error is not None:
@@ -595,7 +597,7 @@ async def _list_messages(request: web.Request, arguments: dict[str, Any]) -> dic
     if error is not None:
         return error
     turn_id = arguments.get("turn_id")
-    if turn_id is not None and (not isinstance(turn_id, str) or not turn_id.strip()):
+    if "turn_id" in arguments and (not isinstance(turn_id, str) or not turn_id.strip()):
         return _argument_error("turn_id must be a non-empty string")
     limit, offset, error = _parse_page(arguments)
     if error is not None:
