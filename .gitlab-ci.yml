@@ -15,6 +15,11 @@ workflow:
 check-python:
   extends: .merge-request-check
   stage: check
+  variables:
+    # The documentation inventory test lists files at the public-candidate
+    # baseline commit, which is far back in history. A shallow runner cache
+    # does not contain it, so this job always fetches the full history.
+    GIT_DEPTH: 0
   image: $PRODUCT_BUILDER_IMAGE
   tags:
     - linux
