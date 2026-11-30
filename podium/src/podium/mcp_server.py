@@ -11,8 +11,11 @@ from urllib.parse import urlsplit
 from aiohttp import web
 
 from podium import __version__
-from podium.appkeys import KEY_CONFIG
+from podium.api.ownership import owned_turn
+from podium.appkeys import KEY_CONFIG, KEY_STORE
 from podium.auth import is_loopback
+from podium.conductor.human_request import WAIT_KIND_DECLARED
+from podium.serializers import message_to_api, turn_to_api, waiting_request_to_api
 
 MCP_PATH = "/mcp"
 MCP_PROTOCOL_VERSION = "2025-11-25"
@@ -20,6 +23,9 @@ MCP_FALLBACK_PROTOCOL_VERSION = "2025-03-26"
 JSON_SCHEMA_DIALECT = "https://json-schema.org/draft/2020-12/schema"
 
 ToolHandler = Callable[[web.Request, dict[str, Any]], Awaitable[dict[str, Any]]]
+
+DEFAULT_PAGE_LIMIT = 20
+MAX_PAGE_LIMIT = 100
 
 
 def _string(*, description: str | None = None) -> dict[str, Any]:
@@ -351,17 +357,277 @@ async def _not_implemented(_request: web.Request, _arguments: dict[str, Any]) ->
     }
 
 
+def _tool_success(value: dict[str, Any]) -> dict[str, Any]:
+    return {"isError": False, "structuredContent": value}
+
+
+def _tool_error(
+    status: int,
+    code: str,
+    message: str,
+    *,
+    details: Any | None = None,
+) -> dict[str, Any]:
+    error: dict[str, Any] = {"code": code, "message": message}
+    if details is not None:
+        error["details"] = details
+    return {
+        "isError": True,
+        "structuredContent": {"status": status, "error": error},
+    }
+
+
+def _argument_error(message: str) -> dict[str, Any]:
+    return _tool_error(400, "invalid_arguments", message)
+
+
+def _validate_argument_names(
+    arguments: dict[str, Any],
+    *,
+    allowed: set[str],
+    required_strings: tuple[str, ...] = (),
+) -> dict[str, Any] | None:
+    unknown = sorted(set(arguments) - allowed)
+    if unknown:
+        return _argument_error(f"Unknown argument: {unknown[0]}")
+    for name in required_strings:
+        value = arguments.get(name)
+        if not isinstance(value, str) or not value.strip():
+            return _argument_error(f"{name} must be a non-empty string")
+    return None
+
+
+def _parse_page(arguments: dict[str, Any]) -> tuple[int, int, dict[str, Any] | None]:
+    limit = arguments.get("limit", DEFAULT_PAGE_LIMIT)
+    offset = arguments.get("offset", 0)
+    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= MAX_PAGE_LIMIT:
+        return 0, 0, _argument_error("limit must be an integer from 1 to 100")
+    if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
+        return 0, 0, _argument_error("offset must be a non-negative integer")
+    return limit, offset, None
+
+
+def _session_summary(
+    row: dict[str, Any],
+    *,
+    active_turn: dict[str, Any] | None,
+    last_turn_status: str | None,
+    last_turn_created_at: str | None,
+    waiting_human: bool,
+) -> dict[str, Any]:
+    return {
+        "session_id": row["session_id"],
+        "title": row["title"],
+        "created_at": row["created_at"],
+        "updated_at": row["updated_at"],
+        "last_turn_status": last_turn_status,
+        "last_turn_created_at": last_turn_created_at,
+        "active_turn_id": active_turn["turn_id"] if active_turn is not None else None,
+        "waiting_human": waiting_human,
+    }
+
+
+def _turn_summary(row: dict[str, Any]) -> dict[str, Any]:
+    view = turn_to_api(row)
+    return {
+        "session_id": view["session_id"],
+        "turn_id": view["turn_id"],
+        "status": view["status"],
+        "created_at": view["created_at"],
+        "mode": view["mode"],
+        "provider": view.get("provider"),
+        "template_name": view.get("template_name"),
+        "prompt_summary": view.get("prompt_summary"),
+        "started_at": view.get("started_at"),
+        "finished_at": view.get("finished_at"),
+    }
+
+
+async def _list_sessions(request: web.Request, arguments: dict[str, Any]) -> dict[str, Any]:
+    error = _validate_argument_names(arguments, allowed={"q", "limit", "offset"})
+    if error is not None:
+        return error
+    query = arguments.get("q", "")
+    if not isinstance(query, str):
+        return _argument_error("q must be a string")
+    limit, offset, error = _parse_page(arguments)
+    if error is not None:
+        return error
+    rows, total = await request.app[KEY_STORE].list_sessions(limit, offset, query.strip() or None)
+    items = [
+        _session_summary(
+            row,
+            active_turn=active_turn,
+            last_turn_status=last_turn_status,
+            last_turn_created_at=last_turn_created_at,
+            waiting_human=waiting_human,
+        )
+        for (
+            row,
+            active_turn,
+            last_turn_status,
+            last_turn_created_at,
+            waiting_human,
+            _first_template_name,
+        ) in rows
+    ]
+    return _tool_success({"items": items, "total": total})
+
+
+async def _get_session(request: web.Request, arguments: dict[str, Any]) -> dict[str, Any]:
+    error = _validate_argument_names(
+        arguments,
+        allowed={"session_id"},
+        required_strings=("session_id",),
+    )
+    if error is not None:
+        return error
+    session_id = arguments["session_id"]
+    store = request.app[KEY_STORE]
+    row = await store.get_session(session_id)
+    if row is None:
+        return _tool_error(404, "not_found", f"session not found: {session_id}")
+    active_turn = await store.get_active_turn(session_id)
+    detail = _session_summary(
+        row,
+        active_turn=active_turn,
+        last_turn_status=await store.get_last_turn_status(session_id),
+        last_turn_created_at=await store.get_last_turn_created_at(session_id),
+        waiting_human=(
+            active_turn is not None and await store.turn_is_waiting_human(active_turn["turn_id"])
+        ),
+    )
+    detail.update(
+        {
+            "default_provider": row.get("default_provider"),
+            "default_model": row.get("default_model"),
+            "default_workdir": row.get("default_workdir"),
+            "first_template_name": await store.get_first_template_name(session_id),
+            "queued_count": await store.count_queued_tasks(session_id),
+        }
+    )
+    return _tool_success(detail)
+
+
+async def _list_turns(request: web.Request, arguments: dict[str, Any]) -> dict[str, Any]:
+    error = _validate_argument_names(
+        arguments,
+        allowed={"session_id", "provider", "mode", "limit", "offset"},
+        required_strings=("session_id",),
+    )
+    if error is not None:
+        return error
+    provider = arguments.get("provider")
+    if provider is not None and (not isinstance(provider, str) or not provider.strip()):
+        return _argument_error("provider must be a non-empty string")
+    mode = arguments.get("mode")
+    if mode is not None and (not isinstance(mode, str) or mode not in {"single", "orchestrated"}):
+        return _argument_error("mode must be single or orchestrated")
+    limit, offset, error = _parse_page(arguments)
+    if error is not None:
+        return error
+    session_id = arguments["session_id"]
+    store = request.app[KEY_STORE]
+    if not await store.session_exists(session_id):
+        return _tool_error(404, "not_found", f"session not found: {session_id}")
+    rows, total = await store.list_turns(
+        session_id,
+        limit,
+        offset,
+        provider=provider,
+        mode=mode,
+    )
+    return _tool_success({"items": [_turn_summary(row) for row in rows], "total": total})
+
+
+async def _get_turn(request: web.Request, arguments: dict[str, Any]) -> dict[str, Any]:
+    error = _validate_argument_names(
+        arguments,
+        allowed={"session_id", "turn_id"},
+        required_strings=("session_id", "turn_id"),
+    )
+    if error is not None:
+        return error
+    session_id = arguments["session_id"]
+    turn_id = arguments["turn_id"]
+    store = request.app[KEY_STORE]
+    row = await owned_turn(store, session_id, turn_id)
+    if row is None:
+        return _tool_error(
+            404,
+            "not_found",
+            f"turn not found or does not belong to this session: {turn_id}",
+        )
+    view = turn_to_api(row)
+    detail = _turn_summary(row)
+    detail.update(
+        {
+            "workdir": view["workdir"],
+            "steps_total": view["steps_total"],
+            "auto_choose_enabled": view["auto_choose_enabled"],
+            "agent": view.get("agent"),
+            "model": view.get("model"),
+            "thought_level": view.get("thought_level"),
+            "response": view.get("response"),
+            "error_code": view.get("error_code"),
+            "error_message": view.get("error_message"),
+            "stop_reason": view.get("stop_reason"),
+            "resumed_from": view.get("resumed_from"),
+            "duration_ms": view.get("duration_ms"),
+        }
+    )
+    waiting = await store.get_waiting_human_job(turn_id)
+    detail["wait_kind"] = (
+        (waiting.get("wait_kind") or WAIT_KIND_DECLARED) if waiting is not None else None
+    )
+    detail["waiting_request"] = (
+        waiting_request_to_api(waiting.get("waiting_request_json")) if waiting is not None else None
+    )
+    return _tool_success(detail)
+
+
+async def _list_messages(request: web.Request, arguments: dict[str, Any]) -> dict[str, Any]:
+    error = _validate_argument_names(
+        arguments,
+        allowed={"session_id", "turn_id", "limit", "offset"},
+        required_strings=("session_id",),
+    )
+    if error is not None:
+        return error
+    turn_id = arguments.get("turn_id")
+    if turn_id is not None and (not isinstance(turn_id, str) or not turn_id.strip()):
+        return _argument_error("turn_id must be a non-empty string")
+    limit, offset, error = _parse_page(arguments)
+    if error is not None:
+        return error
+    session_id = arguments["session_id"]
+    store = request.app[KEY_STORE]
+    if turn_id is not None:
+        if await owned_turn(store, session_id, turn_id) is None:
+            return _tool_error(
+                404,
+                "not_found",
+                f"turn not found or does not belong to this session: {turn_id}",
+            )
+        rows, total = await store.list_messages_by_turn(turn_id, limit, offset)
+    else:
+        if not await store.session_exists(session_id):
+            return _tool_error(404, "not_found", f"session not found: {session_id}")
+        rows, total = await store.list_messages_by_session(session_id, limit, offset)
+    return _tool_success({"items": [message_to_api(row) for row in rows], "total": total})
+
+
 # This explicit table is the complete public MCP tool set. REST routes never add entries.
 TOOL_HANDLERS: dict[str, ToolHandler] = {
     "create_session": _not_implemented,
     "delete_template": _not_implemented,
-    "get_session": _not_implemented,
+    "get_session": _get_session,
     "get_template": _not_implemented,
-    "get_turn": _not_implemented,
-    "list_messages": _not_implemented,
-    "list_sessions": _not_implemented,
+    "get_turn": _get_turn,
+    "list_messages": _list_messages,
+    "list_sessions": _list_sessions,
     "list_templates": _not_implemented,
-    "list_turns": _not_implemented,
+    "list_turns": _list_turns,
     "publish_turn": _not_implemented,
     "save_template": _not_implemented,
     "submit_human_input": _not_implemented,
