@@ -133,6 +133,23 @@ def test_cli_parser_has_site_no_browser_and_remote_commands() -> None:
     assert enable.device_name == "Build Host"
 
 
+def test_cli_rejects_non_loopback_host_before_reading_credentials(monkeypatch, capsys) -> None:
+    credentials_read = False
+
+    def read_credentials() -> dict[str, str]:
+        nonlocal credentials_read
+        credentials_read = True
+        return {"Authorization": "Bearer local-secret"}
+
+    monkeypatch.setattr(remote_cli, "_auth_headers", read_credentials)
+    args = SimpleNamespace(host="192.0.2.10", port=4099)
+    with pytest.raises(SystemExit) as excinfo:
+        remote_cli._request("GET", "/api/conductor/account", args)
+    assert excinfo.value.code == 2
+    assert credentials_read is False
+    assert "loopback address" in capsys.readouterr().err
+
+
 def test_login_cli_prints_link_without_opening_browser(monkeypatch, capsys) -> None:
     responses = iter(
         [

@@ -247,6 +247,71 @@ async def test_sign_out_revokes_device_and_pat_then_clears_local_state(
         await runner.cleanup()
 
 
+async def test_sign_out_settings_failure_keeps_credentials_for_retry(
+    podium_config, tmp_path, monkeypatch
+) -> None:
+    fake = FakeConductor()
+    port, runner = await start_fake_conductor(fake)
+    manager = _manager(podium_config, tmp_path / "home")
+    try:
+        _set_fake_origin(manager, port)
+        await _login(manager, fake)
+        manager._settings.remote_enabled = True
+        manager._settings.save()
+        real_save = manager._settings.save
+
+        def fail_save() -> None:
+            raise OSError("injected settings failure")
+
+        monkeypatch.setattr(manager._settings, "save", fail_save)
+        with pytest.raises(RemoteError) as excinfo:
+            await manager.sign_out()
+        assert excinfo.value.code == "storage_error"
+        assert await manager._credentials.get() is not None
+        interrupted = json.loads((manager._settings.settings_path).read_text(encoding="utf-8"))
+        assert interrupted["remote_enabled"] is True
+
+        monkeypatch.setattr(manager._settings, "save", real_save)
+        await manager.sign_out()
+        assert await manager._credentials.get() is None
+        assert manager.status()["account_status"] == "signed_out"
+        assert manager.status()["remote_enabled"] is False
+        completed = json.loads((manager._settings.settings_path).read_text(encoding="utf-8"))
+        assert completed["remote_enabled"] is False
+    finally:
+        await manager.stop()
+        await runner.cleanup()
+
+
+async def test_expired_pat_without_reverse_token_can_clear_local_account(
+    podium_config, tmp_path
+) -> None:
+    home = tmp_path / "home"
+    manager = _manager(podium_config, home)
+    manager._settings.remote_enabled = True
+    manager._settings.conductor_url = "https://conductor.example"
+    manager._record = CredentialRecord(
+        origin="https://conductor.example",
+        account_id=ACCOUNT_ID,
+        account_email="user@example.com",
+        pat_expires_at="2000-01-01T00:00:00.000Z",
+        device_name="Test Podium",
+        pat=PAT,
+        reverse_token=None,
+        registration_key="A" * 43,
+        device_id=DEVICE_ID,
+        service_id=SERVICE_ID,
+    )
+    await manager._credentials.set(manager._record)
+    try:
+        await manager.sign_out()
+        assert await manager._credentials.get() is None
+        assert manager.status()["account_status"] == "signed_out"
+        assert manager.status()["remote_enabled"] is False
+    finally:
+        await manager.stop()
+
+
 class FailingStore(FileCredentialStore):
     """A file store that can fail the next write."""
 

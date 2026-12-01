@@ -11,9 +11,11 @@ management API.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import os
 import sys
+import tempfile
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -82,14 +84,29 @@ class FileCredentialStore:
 
     async def set(self, record: CredentialRecord) -> None:
         """Store the complete record atomically with owner-only permissions."""
+        tmp: Path | None = None
+        descriptor: int | None = None
         try:
             self._path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = self._path.with_name(CREDENTIALS_FILENAME + ".tmp")
-            tmp.write_text(record.to_json() + "\n", encoding="utf-8")
-            os.chmod(tmp, 0o600)
+            descriptor, name = tempfile.mkstemp(
+                prefix=CREDENTIALS_FILENAME + ".",
+                dir=self._path.parent,
+                text=True,
+            )
+            tmp = Path(name)
+            output = os.fdopen(descriptor, "w", encoding="utf-8")
+            descriptor = None
+            with output:
+                output.write(record.to_json() + "\n")
             os.replace(tmp, self._path)
         except OSError as exc:
             raise CredentialStoreError(f"credential file write failed: {exc}") from exc
+        finally:
+            if descriptor is not None:
+                os.close(descriptor)
+            if tmp is not None:
+                with contextlib.suppress(FileNotFoundError):
+                    tmp.unlink()
 
     async def get(self) -> CredentialRecord | None:
         """Return the stored record, or None when no credential file exists."""

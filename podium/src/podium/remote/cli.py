@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import base64
 import contextlib
+import ipaddress
 import json
 import os
 import socket
@@ -91,6 +92,20 @@ def resolve_endpoint(args: argparse.Namespace) -> tuple[str, int]:
     host = getattr(args, "host", None) or os.environ.get("PODIUM_HOST") or "127.0.0.1"
     if host in ("0.0.0.0", "::", "*", ""):
         host = "127.0.0.1"
+    unbracketed = host[1:-1] if host.startswith("[") and host.endswith("]") else host
+    if unbracketed.lower() == "localhost":
+        unbracketed = "127.0.0.1"
+    try:
+        address = ipaddress.ip_address(unbracketed)
+    except ValueError:
+        address = None
+    if address is None or not address.is_loopback:
+        print(
+            f"podium: --host must be a loopback address, not {host!r}",
+            file=sys.stderr,
+        )
+        raise SystemExit(2)
+    host = unbracketed
     port_arg = getattr(args, "port", None)
     if port_arg is not None:
         return host, port_arg
@@ -129,7 +144,8 @@ def _request(
 ) -> tuple[int, dict | None]:
     """One loopback management-API call; returns (status, body-or-None)."""
     host, port = resolve_endpoint(args)
-    url = f"http://{host}:{port}{path}"
+    url_host = f"[{host}]" if ":" in host else host
+    url = f"http://{url_host}:{port}{path}"
     data = json.dumps(payload).encode("utf-8") if payload is not None else None
     request = urllib.request.Request(url, data=data, method=method)
     for name, value in _auth_headers().items():

@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from podium.remote import credentials as credentials_module
 from podium.remote.credentials import (
     CredentialRecord,
     CredentialStoreError,
@@ -48,6 +49,20 @@ async def test_file_store_is_owner_only(tmp_path: Path):
     await store.set(record())
     mode = stat.S_IMODE(os.stat(tmp_path / "remote-credentials.json").st_mode)
     assert mode == 0o600
+
+
+@pytest.mark.asyncio
+async def test_file_store_creates_temporary_file_as_owner_only(tmp_path: Path, monkeypatch):
+    observed_modes = []
+    real_fdopen = credentials_module.os.fdopen
+
+    def checked_fdopen(descriptor, *args, **kwargs):
+        observed_modes.append(stat.S_IMODE(os.fstat(descriptor).st_mode))
+        return real_fdopen(descriptor, *args, **kwargs)
+
+    monkeypatch.setattr(credentials_module.os, "fdopen", checked_fdopen)
+    await FileCredentialStore(tmp_path).set(record())
+    assert observed_modes == [0o600]
 
 
 @pytest.mark.asyncio

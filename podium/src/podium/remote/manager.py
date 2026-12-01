@@ -477,11 +477,12 @@ class RemoteManager:
                     await self._register_reverse_token(record.device_name)
                     record = self._record or record
                 else:
-                    raise RemoteError(
-                        409,
-                        "remote_revocation_required",
-                        "remove this podium from the Site before signing out locally",
+                    _logger.warning(
+                        "no valid device credential remains; clearing local state after "
+                        "the podium registration is removed from the Site"
                     )
+                    await self._clear_local_account()
+                    return
 
             if record.device_id and record.reverse_token:
                 try:
@@ -533,15 +534,19 @@ class RemoteManager:
                     if exc.status != 401:
                         raise
 
-            try:
-                await self._credentials.clear()
-            except CredentialStoreError as exc:
-                raise RemoteError(
-                    500, "storage_error", "local account credentials could not be removed"
-                ) from exc
-            self._record = None
-            self._settings.clear_account()
-            self._save_settings()
+            await self._clear_local_account()
+
+    async def _clear_local_account(self) -> None:
+        """Persist the disabled signed-out state before removing credentials."""
+        self._settings.clear_account()
+        self._save_settings()
+        try:
+            await self._credentials.clear()
+        except CredentialStoreError as exc:
+            raise RemoteError(
+                500, "storage_error", "local account credentials could not be removed"
+            ) from exc
+        self._record = None
 
     async def _rewire_connector(self) -> None:
         if self._settings.remote_enabled and self._registered():

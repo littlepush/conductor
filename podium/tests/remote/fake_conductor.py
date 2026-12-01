@@ -170,7 +170,7 @@ class FakeConductor:
         )
 
     async def _revoke_pat(self, request: web.Request) -> web.Response:
-        if request.headers.get("Authorization", "") != f"Bearer {PAT}":
+        if request.headers.get("Authorization", "") != f"Bearer {PAT}" or self.state["pat_revoked"]:
             return web.json_response(
                 {"error": {"code": "unauthorized", "message": "bad personal access token"}},
                 status=401,
