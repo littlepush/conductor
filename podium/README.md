@@ -34,6 +34,33 @@ To serve an explicit asset directory:
 uv run podium serve --webroot /path/to/web-dist
 ```
 
+## Sign in and enable remote access
+
+On Linux, Podium does not require Stand. Keep `podium serve` running, then use
+a second terminal for the account and remote-access commands:
+
+```bash
+podium account login --site https://conductor.example --no-browser
+# Open the printed link on any device and confirm code AB3DEFGH.
+podium account status
+podium remote enable
+podium account status
+```
+
+The login command prints a Site link and waits for browser approval. The Site
+page supports the password, Google, GitHub, and configured OIDC methods enabled
+by that deployment. Login stores a personal access token but leaves remote
+access disabled. `podium remote enable` then registers this Podium, stores its
+separate reverse-tunnel credential, and connects it to Site. Use
+`podium remote disable` to stop the tunnel without signing out, or
+`podium account logout` to remove this Podium registration, revoke this
+installation's account token, and clear its local account record.
+
+`--site` selects the Site origin; `--host` and `--port` select the already
+running local Podium management endpoint. Use `--no-browser` on a headless
+machine. The login command still waits for approval and exits with a nonzero
+status on rejection, expiry, timeout, or an unreachable service.
+
 ## Connect an MCP client
 
 Podium serves a fixed set of session and template tools through Streamable HTTP at `/mcp`. A local client can use this connection entry, with the port changed to the effective listening port printed at startup:

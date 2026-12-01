@@ -74,6 +74,29 @@ The menu displays:
 - sign-in or sign-out actions when available;
 - Settings and Quit actions.
 
+The Conductor account row and remote-access row report separate state. Account
+state is one of Not signed in, Waiting for approval, Signed in, or Sign in
+again. Remote access is independently Off, Sign-in required, Disconnected, or
+Connected. A Site account token may expire while an already registered reverse
+tunnel remains connected, so Stand does not combine these values into one
+status.
+
+`Sign in…` asks the local Podium to create a five-minute device-code request,
+then opens the returned Site link in the default browser. The Site retains the
+short code while the user signs in with password, Google, GitHub, or configured
+OIDC and approves this Podium. Login alone leaves remote access off. Select
+`Enable Remote Access` afterward to register this Podium and start its outbound
+connection. If the browser cannot be opened, Stand shows the same link and
+expiry and offers a Copy Link action. A missing Site address points the user to
+Settings; local authentication, Podium availability, rate-limit, and Site
+errors are shown without reporting a successful login.
+
+`Sign in again…` replaces an expired account token for the same Site account.
+`Re-enable Remote Access` appears when Site has rejected the reverse-tunnel
+credential; it requests a replacement without discarding the account. Signing
+out removes this Podium registration and account token through Podium before
+the local state is cleared.
+
 The settings window controls local host and port values, authentication, and
 the optional remote connection. Secrets are stored through the platform
 credential store, not in repository files or command output.
@@ -89,8 +112,12 @@ supervision require these checks in addition to `swift test`:
 3. Verify menu and settings layout in light and dark appearances.
 4. Verify that Quit and termination signals leave no managed Podium or Baton
    processes running.
-5. Verify that account sign-in, sign-out, and remote connection state update
-   without exposing credentials.
+5. Verify account and connection behavior separately: sign in through a Site
+   page, confirm that remote access stays off, then enable it and wait for
+   Connected. Repeat with the browser-opening operation forced to fail; copy
+   the displayed link into a browser and confirm that approval still completes.
+   Also verify sign-in again for an expired account and re-enable after a
+   rejected reverse credential, without exposing any credential.
 6. Verify login-item behavior only from a standard application location; a
    development build must not replace an installed application's login item.
 

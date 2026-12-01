@@ -9,23 +9,57 @@ The export method is consistent with other directories: the finalized SVG is ras
 | Artboard | Penpot ID | Export Image |
 | --- | --- | --- |
 | ST1 / Stand menu states | `370e516b-7936-80c2-8008-fc7bacc34356` | [ST1-stand-menu-states.png](screens/ST1-stand-menu-states.png) |
-ST1 A single drawing board shows the five Conductor account statuses side by side in the menu, while the rest of the menu items remain unchanged. The overall menu maintains the native macOS `.menu` appearance (line height, font, and highlighting are rendered by the system; use Inter in the drawing board to approximate the system font, light system appearance). There are eight fixed items that remain unchanged: header row (Conductor version), podium status row, two statistics rows for Turns / Tokens in 7 days, Open Web Console, Operator submenu, Settings..., and Quit Conductor.
-The newly added Conductor group is inserted after the statistics row and before Open Web Console, with five states:
-| Status | Account Status Line (disabled state grayed out) | Clickable Items |
-| --- | --- | --- |
-| 1 · Remote Off, Not Signed In (Default) | `Conductor: Not signed in` | `Sign in...` (open browser for device authorization), `Enable Remote Access` (unchecked) |
-| 2 · Remote Off, Signed In | `Conductor: Signed in` | `Sign out`, `Enable Remote Access` (unchecked) |
-| 3 · Remote On, Not Signed In | `Conductor: Sign-in required` | `Sign in...`, `Enable Remote Access` (checked) |
-| 4 · Remote On, Connected | `Conductor: Connected` | `Sign out`, `Enable Remote Access` (checked) |
-| 5 · Remote On, Disconnected | `Conductor: Disconnected` | `Sign out`, `Enable Remote Access` (checked) |
-The account status row corresponds one-to-one with the `connection_status` of the local interface `GET /api/conductor/account`: `disabled` with no account = Not signed in; `disabled` with an account = Signed in; `login_required` = Sign-in required; `connected` = Connected; `disconnected` = Disconnected. The three-state enumeration (Not signed in / Connected / Disconnected) in the design document §8 is extended to five states accordingly.
-State 2 is the normal state after logging in: after a successful login, remote connection is not automatically enabled (design specification §8). State 3 is the transitional state of 'remote switch turned on, but account authorization not yet completed': the account row indicates that login is required, and the only clickable items are `Sign in...` and the switch itself.
-**Exported Image Description**: The five-state final version in this section has been generated according to the design definition [ST1-stand-menu-states.png](screens/ST1-stand-menu-states.png)
-(1940×400, five menus side by side). The Penpot artboard (Conductor — iPhone file, 07 · Stand menu page,
-ST1 / Stand menu states) has been rebuilt into five states according to the same standard (synchronized on 2026-11-23, the artboard is aligned 1:1 with the exported image).
-Behavior criteria (consistent with design documentation §6 / §8):
-- Enabling remote connection is a separate switch, which is off by default; logging in successfully does not automatically enable remote connection.
-- `Sign in...` opens the device authorization page `/activate?code=...` on the conductor website (the menu URL only carries `user_code`, see the mockup in designs/web S4.4); podium polls the authorization result locally, while stand displays the status via the local interface.
-- `Sign out` deletes the local device and service records and disconnects outbound connections after confirmation from conductor; if conductor is unreachable, an error is reported and the authorization is retained, allowing retries.
-- Platforms without stand use podium CLI commands `podium account login/status/logout` to provide the same process.
-The account email does not appear in the menu (the details visible when hovering over the row are consistent with the existing row); real-time connection details are not expanded in the menu and are handled through system notifications.
+ST1 is a single board showing the native macOS menu layout. The system renders
+menu line height, font, highlighting, and disabled appearance; the board uses
+Inter only as an approximation. The current implementation keeps the existing
+header, Podium status, seven-day statistics, Open Web Console, Operator,
+Settings, and Quit items. It inserts two disabled status rows plus the available
+account and remote actions between the statistics and Open Web Console.
+
+The two rows map independently to `GET /api/conductor/account`:
+
+| API field | Value | Menu text |
+|---|---|---|
+| `account_status` | `signed_out` | `Conductor account: Not signed in` |
+| `account_status` | `signing_in` | `Conductor account: Waiting for approval` |
+| `account_status` | `signed_in` | `Conductor account: Signed in` |
+| `account_status` | `expired` | `Conductor account: Sign in again` |
+| `connection_status` | `disabled` | `Remote access: Off` |
+| `connection_status` | `login_required` | `Remote access: Sign-in required` |
+| `connection_status` | `disconnected` | `Remote access: Disconnected` |
+| `connection_status` | `connected` | `Remote access: Connected` |
+
+Account and connection state must remain separate. In particular, account-token
+expiry can show `Sign in again` while an existing reverse tunnel still shows
+`Connected`. A successful account login normally shows `Signed in` and `Off`;
+it does not turn on remote access.
+
+Action availability follows these rules:
+
+- `Sign in…` is available for `signed_out`; `Sign in again…` is available for
+  `expired`. Neither action is available while approval is pending.
+- `Sign out` is available for `signed_in`; `Remove account` is available for
+  `expired`.
+- `Enable Remote Access` reflects `remote_enabled` and is unavailable while a
+  login is pending or another Conductor action is running.
+- `Re-enable Remote Access` appears when the switch is on and
+  `connection_status` is `login_required`, allowing the user to replace a
+  rejected reverse credential without discarding the Site account.
+
+`Sign in…` asks Podium for a device code and opens
+`/activate?code=<user_code>`. The Site keeps the code while the user chooses
+password, Google, GitHub, or configured OIDC sign-in and approves this Podium.
+If macOS cannot open the browser, Stand displays the same link and expiry and
+offers Copy Link. The menu continues to read progress from the local Podium
+interface; it never receives the private device code or account token.
+
+`Sign out` asks Podium to remove this installation's device and revoke this
+installation's PAT before clearing local state. If Site is unreachable, Stand
+shows the error and retains the remaining account state for a retry. Platforms
+without Stand use `podium account login/status/logout` and
+`podium remote enable/disable` for the same operations.
+
+The account email and credentials do not appear in the menu. The existing
+[ST1 export](screens/ST1-stand-menu-states.png) records the earlier combined
+five-state presentation; the field mapping and action rules above are the
+authoritative description of the current split status rows.

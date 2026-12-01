@@ -1613,8 +1613,11 @@ Ledgers and delete semantics (complete action table matching §§17–19):
 | A round of pause for all entries | manifest without this kind Target → ledger remains unchanged (not aligned to empty list), then DELETE pauses entries can still be cleaned up by difference |
 skills Name conflict hint: Each proprietary skills directory (kimi `~/.kimi-code/skills/`, zcode `~/.zcode/skills/`) takes priority over the shared directory `~/.agents/skills/` — if a user manually creates a skill with the same name in the proprietary directory, it will override the version distributed in the shared directory; directories outside the listed ones are not synchronized, and this shadowing is caused by the user side.
 ## 22. Conductor account local interface (remote access, work item 288)
-podium can optionally connect to the conductor general agent service (account, remote Web / iOS access). This section is the **podium native-side** management interface: the stand menu and `podium account` CLI use it to drive login / status / logout. The "Remote Access Connector" section of `architecture.md` defines Podium's outbound connection and forwarding behavior. The separate `conductor-site` repository owns the public service protocol at `docs/api.md`; this section remains authoritative for Podium's loopback-only local management API.
-**Security Model**: These four endpoints only accept **native loopback connections** — loopback source checks are performed **before** universal `/api/*` credential authentication (requests from external networks, even if carrying the correct local Basic / API Token, will receive a 403); when local credentials are configured, credential authentication works as usual. The path `/api/conductor/*` is never forwarded back to the local machine by the conductor proxy (the proxy side excludes it, implementing double exclusion with connector path checks). Error responses follow a unified format `{"error": {"code", "message"}}`.
+Podium can optionally connect to Site for remote Web and native-client access. This section is the **Podium local** management interface: the Stand menu and `podium account` / `podium remote` CLI commands use it to manage Site login, registration, and connection state. The "Remote Access Connector" section of `architecture.md` defines Podium's outbound tunnel and forwarding behavior. The separate `conductor-site` repository owns the public service protocol at `docs/api.md`; this section remains authoritative for Podium's loopback-only local management API.
+
+**Security Model**: These four endpoints accept only loopback connections. The loopback check runs before the general `/api/*` credential check, so an external request receives 403 even if it carries the correct local Basic or API-token credential. Configured local credentials still apply to loopback requests. The Site proxy and the Podium connector both reject `/api/conductor/*`, so these endpoints cannot be called through the remote service proxy. Error responses use `{"error": {"code", "message"}}`.
+
+Site account login and remote access are separate operations. Login obtains a personal access token (PAT). Enabling remote access uses the PAT and a durable registration key to obtain a reverse token for `/connect/v1`. A successful login does not enable the remote connection.
 **Local paths accessible via the proxy** (Conductor only allows the targets listed in the table under the `/p/{service_id}` prefix; connectors perform a second check on local paths using the same rules; paths containing backslashes, empty segments `//`, or `.` / `..` segments are all rejected):
 | Local Path | Allowed Methods | Description |
 |---|---|---|
@@ -1631,33 +1634,96 @@ Any other paths are not within the scope of the proxy; the proxy does not provid
   "conductor_url": null,
   "account_email": null,
   "service_id": null,
+  "account_status": "signed_out",
   "connection_status": "disabled"
 }
 ```
 
-`connection_status` values: `disabled` (remote connection not enabled; existing authorizations are retained) / `login_required` (enabled but no account authorization yet) / `connected` (outbound tunnel is ready, can receive proxy requests) / `disconnected` (authorized but tunnel not connected; Podium will automatically attempt reconnection with random jitter at 1/2/4/8/16/30 seconds intervals; disconnection does not affect local use).
+`account_status` has four values:
+
+| Value | Meaning |
+|---|---|
+| `signed_out` | No stored Site account. |
+| `signing_in` | One device-code login is waiting for browser approval. |
+| `signed_in` | The stored PAT has not expired. |
+| `expired` | Account metadata remains, but the PAT is missing, expired, or rejected. The user may sign in again to the same Site and account, or sign out to remove the record. |
+
+`connection_status` has four independent values:
+
+| Value | Meaning |
+|---|---|
+| `disabled` | Remote access is off. Account and registration credentials are retained. |
+| `login_required` | Remote access is on, but there is no usable reverse-token registration. Sign in or explicitly enable remote access again as indicated by `account_status`. |
+| `connected` | The outbound tunnel completed its handshake and can accept proxy requests. |
+| `disconnected` | A registration exists, but the tunnel is not ready. Normal network failures retry with random jitter after 1, 2, 4, 8, 16, and then 30 seconds. |
+
+`account_email` and `service_id` are nullable. A PAT can expire while an existing reverse tunnel remains connected, so callers must display the account and connection states separately.
 ### 22.2 Remote Configuration
-`PUT /api/conductor/remote`, body `{"remote_enabled": bool, "conductor_url": string|null}` → **200** (body is the same as 22.1).
-`conductor_url` must be an HTTPS address without a path, query, fragment, or user information (a single trailing `/` will be removed); it is required when `remote_enabled=true`. Disabling it will disconnect the tunnel but keep the authorization; enabling it will connect immediately if authorization already exists. If the address differs from the one stored with existing authorization, the local authorization and device token will be cleared (account ownership is based on the conductor database, and switching instances requires re-login). Configuration is persisted in `<home>/remote.json` (excluding the token); the device token is saved in the macOS Keychain (for other platforms in `<home>/remote-credentials.json`, 0600).
+`PUT /api/conductor/remote`, body
+`{"remote_enabled": bool, "conductor_url": string|null, "device_name": string|null}`
+→ **200** with the same object as §22.1. `device_name` is optional; when present, its trimmed length must be 1–80 characters.
+
+`conductor_url` must be an HTTPS origin without user information, a path, a query, or a fragment; a single trailing slash is removed. It may be null only when disabling an unconfigured instance. Changing Site while a login is pending or an account record exists returns 409 and requires sign-out first.
+
+Setting `remote_enabled=false` stops the tunnel but retains the Site account and registration. Setting it to `true` requires a stored account. When no registration exists, Podium requires a valid PAT, uses the saved or supplied device name to request a reverse token, saves that complete registration, and only then enables the switch. A saved registration connects without using the PAT. Registration failure does not report remote access as enabled.
+
+Failures include 400 for invalid fields, 401 for a rejected account credential, 404 when the registered resource is unavailable, 409 when login is required or the Site cannot be changed, 429 from Site registration limits, 503 when Site is unreachable, and 500 when local state cannot be saved. Local API authentication can independently return 401.
 ### 22.3 Initiate Login (Browser Device Authorization)
-`POST /api/conductor/account/login`, body `{"device_name": string}` (1–80 characters) → **201**:
+`POST /api/conductor/account/login`, body
+`{"device_name": string, "site_url": string|null}` → **201**:
 ```json
 {
-  "verification_url": "https://<conductor>/activate?code=AB12CD34",
-  "user_code": "AB12CD34",
+  "verification_url": "https://<site>/activate?code=AB3DEFGH",
+  "user_code": "AB3DEFGH",
   "expires_at": "2026-11-23T10:00:00.000Z"
 }
 ```
 
-podium saves the authorization request in memory and polls according to the `interval_seconds` returned by the conductor; after the user opens the `verification_url` in a browser where they are logged into the conductor and confirms, the authorization approval payload (device id, service id, device token, account email) is automatically written into the persistent settings, and the tunnel is immediately connected when remote connection is enabled. Failures: 400 (conductor_url not set or device_name invalid), 409 (account already authorized — must log out first; or an ongoing authorization request exists), 503 (conductor not reachable). The device code expires in 5 minutes; after expiration, simply initiate again.
+`device_name` is required and its trimmed length must be 1–80 characters. `site_url` is optional and follows the same HTTPS-origin rules as `conductor_url`; when absent, Podium uses the stored Site address. The response intentionally omits the private device code and the polling interval.
+
+Podium keeps the private device code only in memory and polls Site until the five-minute request expires. The verification page preserves the code while the user signs in with password, Google, GitHub, or configured OIDC, then asks the user to approve this Podium. Approval returns one PAT and account identity; it does not create a device or service. Podium reports `signed_in` only after the complete credential record has been stored. Remote access remains disabled unless it was already enabled, and service registration happens only through §22.2.
+
+Only one login can be pending for a Podium home. Another request or an already valid account returns 409. A missing or invalid Site address or device name returns 400; Site rate limiting is returned as 429; an unreachable Site returns 503. A failed or expired login releases the pending request so the caller can start another one. Re-login may replace the PAT only for the same Site and account. Approval by a different account is rejected and the newly issued PAT is revoked.
 ### 22.4 Log Out
-`DELETE /api/conductor/account` → **204**. The podium first calls conductor's `DELETE /api/conductor/devices/{device_id}` (with device token) to delete the device and corresponding services. After confirmation, it clears the local authorization (by setting the token field) and disconnects the tunnel. If conductor returns 401/404 (device no longer exists), it also clears the local status; if conductor is unreachable → **503** `service_offline`, **retain authorization** for later retry. If not logged in → **409**.
+`DELETE /api/conductor/account` → **204**. Podium serially stops the tunnel, deletes this installation's device with its reverse token when registered, revokes this installation's PAT when present, disables remote access, and clears the local account record. It does not revoke another installation's PAT or device.
+
+If Site reports that the device or PAT no longer exists, sign-out continues. If Site is unreachable, Podium returns 503 `service_offline` and retains the remaining state for another attempt. If a registration result may have been lost, a valid PAT and the saved registration key are used to recover the same device before deletion. If no usable credential remains, Podium clears local state and the user must remove any remaining registration from the Site service list. A pending login is cancelled first; if no stored account exists, the request returns 409.
 ### 22.5 CLI
 
-podium account login [--device-name NAME]   # Initiate authorization, open the browser and wait for approval
-    podium account status                       # Print the status of 22.1
-    podium account logout                       # 22.4
-All three commands apply to a **running** podium (`--host`/`--port` or `PODIUM_HOST`/`PODIUM_PORT`; wildcard listening addresses are dialed via the loopback), and will report an error and exit if the podium is not running.
+```text
+podium account login [--site URL] [--device-name NAME] [--no-browser]
+                       [--host HOST] [--port PORT]
+podium account status [--host HOST] [--port PORT]
+podium account logout [--host HOST] [--port PORT]
+podium remote enable [--device-name NAME] [--host HOST] [--port PORT]
+podium remote disable [--host HOST] [--port PORT]
+```
+
+All commands call a **running** Podium. `--host` and `--port`, or
+`PODIUM_HOST` and `PODIUM_PORT`, select the local management listener; they do
+not select Site. A wildcard listener is dialed through loopback, and a
+non-loopback `--host` is rejected. `account login --site` selects Site.
+
+The login command always prints the verification link, short code, and expiry,
+then waits for approval. It tries to open the local browser unless
+`--no-browser` is present. Browser opening does not change polling. Successful
+login prints the account email; network errors, expiry, timeout, and approval
+failure return a nonzero exit status. `remote enable` and `remote disable`
+update only the remote switch and print the resulting connection state.
+
+### 22.6 Persistence and credential boundaries
+
+`<home>/remote.json` contains only the remote switch and non-secret metadata:
+`conductor_url`, `account_id`, `account_email`, `pat_expires_at`,
+`device_name`, `device_id`, and `service_id`. Podium writes it atomically with
+mode 0600.
+
+The complete credential record also contains the PAT, reverse token, and
+registration key. macOS stores the record in a home-specific login Keychain
+item. Other platforms store it in `<home>/remote-credentials.json` with mode
+0600 and atomic replacement. The local management API never returns these
+three values. On startup, the credential record repairs matching non-secret
+metadata in `remote.json` before a saved remote connection starts.
 
 ## 23. Inbound Streamable HTTP MCP
 
