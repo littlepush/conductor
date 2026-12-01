@@ -93,5 +93,10 @@ release-version-check:
 # there, and the shell delivery later re-runs the full combination on the
 # recorded pins. Local keywords merge over the included job definition.
 candidate-combination:
+  variables:
+    # This delivery changes the connector handshake together with the site,
+    # so the combination runs on the shell branch that records both candidate
+    # commits. Restore the main baseline after the pins land.
+    CANDIDATE_SHELL_REF: feat/stand-podium-site-login
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME !~ /^chore\/release-/'
