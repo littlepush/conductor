@@ -260,6 +260,14 @@ final class StandAppState: ObservableObject {
     }
 
 
+    var canReenableConductorRemoteAccess: Bool {
+        guard let account = conductorAccount else { return false }
+        return canChangeConductorRemoteAccess
+            && account.remoteEnabled
+            && account.connectionStatus == .loginRequired
+    }
+
+
 
     func signInToConductor() {
         guard canSignInToConductor, let account = conductorAccount else { return }

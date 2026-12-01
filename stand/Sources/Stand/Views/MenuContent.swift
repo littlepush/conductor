@@ -131,6 +131,11 @@ struct MenuContent: View {
                 appState.signOutFromConductor()
             }
         }
+        if appState.canReenableConductorRemoteAccess {
+            Button("Re-enable Remote Access") {
+                appState.setConductorRemoteAccessEnabled(true)
+            }
+        }
         Toggle("Enable Remote Access", isOn: Binding(
             get: { appState.conductorAccount?.remoteEnabled ?? false },
             set: { appState.setConductorRemoteAccessEnabled($0) }

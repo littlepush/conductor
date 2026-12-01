@@ -217,6 +217,30 @@ final class ConductorAccountClientTests: XCTestCase {
         XCTAssertEqual(seenPath, "/api/conductor/remote")
     }
 
+    func testLoginRequiredRemoteAccessCanBeEnabledAgainWhileSwitchStaysOn() throws {
+        let accountJSON = #"{"remote_enabled":true,"conductor_url":"https://c.example","account_email":"user@example.com","service_id":"svc-1","account_status":"signed_in","connection_status":"login_required"}"#
+        let remoteUpdated = expectation(description: "remote access enabled again")
+        var sentEnabled: Bool?
+        let actionClient = PodiumClient(send: { method, url, _, body in
+            XCTAssertEqual(method, "PUT")
+            XCTAssertEqual(url.path, "/api/conductor/remote")
+            if let body,
+               let payload = try? JSONSerialization.jsonObject(with: body) as? [String: Any] {
+                sentEnabled = payload["remote_enabled"] as? Bool
+            }
+            remoteUpdated.fulfill()
+            return (200, Data(#"{"remote_enabled":true,"conductor_url":"https://c.example","account_email":"user@example.com","service_id":"svc-1","account_status":"signed_in","connection_status":"disconnected"}"#.utf8))
+        })
+        let state = try makeAppState(accountJSON: accountJSON, accountClient: actionClient)
+        waitForAccount(in: state)
+        XCTAssertTrue(state.canReenableConductorRemoteAccess)
+
+        state.setConductorRemoteAccessEnabled(true)
+
+        wait(for: [remoteUpdated], timeout: 2)
+        XCTAssertEqual(sentEnabled, true)
+    }
+
     private func message(for status: Int) -> String {
         switch status {
         case 409:
