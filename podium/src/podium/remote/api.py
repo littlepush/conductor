@@ -67,7 +67,7 @@ async def put_remote(request: web.Request) -> web.Response:
     manager: RemoteManager = request.app[KEY_REMOTE]
     try:
         status = await manager.apply_remote_settings(
-            body.get("remote_enabled"), body.get("conductor_url")
+            body.get("remote_enabled"), body.get("conductor_url"), body.get("device_name")
         )
     except RemoteError as exc:
         return web.json_response(
@@ -83,7 +83,7 @@ async def post_login(request: web.Request) -> web.Response:
         return bad_request("request body must be a JSON object")
     manager: RemoteManager = request.app[KEY_REMOTE]
     try:
-        payload = await manager.begin_login(body.get("device_name"))
+        payload = await manager.begin_login(body.get("device_name"), body.get("site_url"))
     except RemoteError as exc:
         return web.json_response(
             {"error": {"code": exc.code, "message": exc.message}}, status=exc.status

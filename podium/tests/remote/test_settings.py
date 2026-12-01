@@ -56,23 +56,26 @@ class TestRemoteSettingsPersistence:
         settings.load()
         assert settings.remote_enabled is False
         assert settings.conductor_url is None
-        assert settings.authorized is False
         assert settings.account_email is None
 
     def test_save_and_load_roundtrip(self, tmp_path: Path):
         settings = RemoteSettings(tmp_path)
         settings.remote_enabled = True
         settings.conductor_url = "https://conductor.example"
+        settings.account_id = "user-1"
+        settings.account_email = "user@example.com"
+        settings.pat_expires_at = "2030-01-01T00:00:00.000Z"
+        settings.device_name = "Test Podium"
         settings.device_id = "dev-1"
         settings.service_id = "svc-1"
-        settings.account_email = "user@example.com"
         settings.save()
 
         reloaded = RemoteSettings(tmp_path)
         reloaded.load()
         assert reloaded.remote_enabled is True
         assert reloaded.conductor_url == "https://conductor.example"
-        assert reloaded.authorized is True
+        assert reloaded.account_id == "user-1"
+        assert reloaded.device_name == "Test Podium"
         assert reloaded.service_id == "svc-1"
         assert reloaded.account_email == "user@example.com"
         # The settings file never carries the token (design doc §5).
@@ -95,14 +98,17 @@ class TestRemoteSettingsPersistence:
         with pytest.raises(ValueError):
             settings.load()
 
-    def test_clear_authorization_drops_identity_but_keeps_settings(self, tmp_path: Path):
+    def test_clear_account_drops_identity_and_disables_remote(self, tmp_path: Path):
         settings = RemoteSettings(tmp_path)
         settings.remote_enabled = True
         settings.conductor_url = "https://conductor.example"
+        settings.account_id = "user-1"
+        settings.pat_expires_at = "2030-01-01T00:00:00.000Z"
+        settings.device_name = "Test Podium"
         settings.device_id = "dev-1"
         settings.service_id = "svc-1"
         settings.account_email = "user@example.com"
-        settings.clear_authorization()
-        assert settings.authorized is False
-        assert settings.remote_enabled is True
+        settings.clear_account()
+        assert settings.account_id is None
+        assert settings.remote_enabled is False
         assert settings.conductor_url == "https://conductor.example"

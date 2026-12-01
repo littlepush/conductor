@@ -1,20 +1,29 @@
-"""RemoteManager behavior: login polling, approval adoption, sign-out, wiring.
-
-The manager runs against the fake conductor; the podium port in the config
-points at a real in-process podium so a successful login also brings the
-tunnel up (design doc §6, §7.1).
-"""
+"""RemoteManager account, registration, persistence, and revocation tests."""
 
 import asyncio
 import json
 from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from podium.remote.credentials import FileCredentialStore
+from podium.remote.credentials import (
+    CredentialRecord,
+    CredentialStoreError,
+    FileCredentialStore,
+)
 from podium.remote.manager import RemoteError, RemoteManager
 
-from .fake_conductor import FakeConductor, start_fake_conductor
+from .fake_conductor import (
+    ACCOUNT_ID,
+    DEVICE_ID,
+    PAT,
+    PAT_EXPIRES_AT,
+    REVERSE_TOKEN,
+    SERVICE_ID,
+    FakeConductor,
+    start_fake_conductor,
+)
 
 pytestmark = pytest.mark.asyncio
 
@@ -28,16 +37,27 @@ async def _wait_for(predicate, timeout: float = 5.0) -> None:
     raise AssertionError("condition not met in time")
 
 
-def make_manager(podium_config, home, conductor_url: str, fake: FakeConductor) -> RemoteManager:
-    """A manager wired to the fake conductor with a file credential store."""
+def _manager(podium_config, home) -> RemoteManager:
     config = replace(podium_config, home=home)
     return RemoteManager(config, home=home, credential_store=FileCredentialStore(home))
 
 
-async def test_disabled_by_default_means_no_tasks(podium_config, tmp_path) -> None:
-    manager = RemoteManager(
-        podium_config, home=tmp_path, credential_store=FileCredentialStore(tmp_path)
-    )
+def _set_fake_origin(manager: RemoteManager, port: int) -> str:
+    origin = f"http://127.0.0.1:{port}"
+    manager._settings.conductor_url = origin
+    return origin
+
+
+async def _login(manager: RemoteManager, fake: FakeConductor) -> None:
+    await manager.begin_login("Test Podium")
+    fake.approve(fake.issued_code)
+    await _wait_for(lambda: manager.status()["account_status"] == "signed_in")
+
+
+async def test_disabled_by_default_has_separate_account_and_connection_states(
+    podium_config, tmp_path
+) -> None:
+    manager = _manager(podium_config, tmp_path)
     await manager.start()
     try:
         assert manager.status() == {
@@ -45,82 +65,245 @@ async def test_disabled_by_default_means_no_tasks(podium_config, tmp_path) -> No
             "conductor_url": None,
             "account_email": None,
             "service_id": None,
+            "account_status": "signed_out",
             "connection_status": "disabled",
         }
-        assert manager.pending_login() is None
     finally:
         await manager.stop()
 
 
-async def test_put_requires_url_when_enabling(podium_config, tmp_path) -> None:
-    manager = RemoteManager(
-        podium_config, home=tmp_path, credential_store=FileCredentialStore(tmp_path)
-    )
+async def test_login_persists_only_pat_until_remote_is_enabled(podium_config, tmp_path) -> None:
+    fake = FakeConductor()
+    port, runner = await start_fake_conductor(fake)
+    manager = _manager(podium_config, tmp_path / "home")
     try:
-        with pytest.raises(RemoteError) as excinfo:
-            await manager.apply_remote_settings(True, None)
-        assert excinfo.value.status == 400
-        with pytest.raises(RemoteError):
-            await manager.apply_remote_settings("yes", "https://conductor.example")
+        _set_fake_origin(manager, port)
+        login = await manager.begin_login("Test Podium")
+        assert login["verification_url"].startswith("https://conductor.fake/activate")
+        assert manager.status()["account_status"] == "signing_in"
+        fake.approve(fake.issued_code)
+        await _wait_for(lambda: manager.status()["account_status"] == "signed_in")
+
+        record = await manager._credentials.get()
+        assert record is not None
+        assert record.pat == PAT
+        assert record.account_id == ACCOUNT_ID
+        assert record.reverse_token is None
+        assert record.service_id is None
+        assert fake.state["registrations"] == []
+        assert manager.status()["connection_status"] == "disabled"
     finally:
         await manager.stop()
+        await runner.cleanup()
 
 
-async def test_changing_conductor_url_clears_authorization(podium_config, tmp_path) -> None:
-    """Accounts live per conductor instance; a new URL invalidates the identity (§5)."""
-    home = tmp_path / "home"
-    manager = RemoteManager(podium_config, home=home, credential_store=FileCredentialStore(home))
-    try:
-        await manager.apply_remote_settings(False, "https://old.example")
-        manager._settings.device_id = "dev-1"
-        manager._settings.service_id = "svc-1"
-        manager._settings.account_email = "user@example.com"
-        await manager._credentials.set_token("dt-old")
-        manager._settings.save()
-
-        status = await manager.apply_remote_settings(False, "https://new.example")
-        assert status["account_email"] is None
-        assert status["service_id"] is None
-        assert await manager._credentials.get_token() is None
-    finally:
-        await manager.stop()
-
-
-async def test_login_flow_adopts_approval_and_connects(
+async def test_enable_registers_reverse_token_and_connects(
     podium_config, tmp_path, monkeypatch
 ) -> None:
-    """begin_login -> approve at the conductor -> poll adopts the payload -> tunnel up (§6)."""
+    monkeypatch.setattr("podium.remote.connector.RECONNECT_DELAYS_SECONDS", (0.05,))
+    fake = FakeConductor()
+    port, runner = await start_fake_conductor(fake)
+    manager = _manager(podium_config, tmp_path / "home")
+    try:
+        _set_fake_origin(manager, port)
+        await _login(manager, fake)
+        status = await manager.apply_remote_settings(True, None)
+        assert status["remote_enabled"] is True
+        assert status["service_id"] == SERVICE_ID
+        await _wait_for(lambda: manager.status()["connection_status"] == "connected")
+
+        record = await manager._credentials.get()
+        assert record is not None
+        assert record.reverse_token == REVERSE_TOKEN
+        assert record.device_id == DEVICE_ID
+        assert record.registration_key
+        assert fake.state["registrations"][0]["registration_key"] == record.registration_key
+        assert fake.state["registrations"][0]["device_name"] == "Test Podium"
+    finally:
+        await manager.stop()
+        await runner.cleanup()
+
+
+async def test_registration_retry_reuses_key_and_service_id(podium_config, tmp_path) -> None:
+    fake = FakeConductor()
+    port, runner = await start_fake_conductor(fake)
+    manager = _manager(podium_config, tmp_path / "home")
+    try:
+        _set_fake_origin(manager, port)
+        await _login(manager, fake)
+        await manager._register_reverse_token("Test Podium")
+        first = await manager._credentials.get()
+        assert first is not None
+        manager._record = replace(first, reverse_token=None, device_id=None, service_id=None)
+        await manager._credentials.set(manager._record)
+
+        await manager._register_reverse_token("Test Podium")
+        second = await manager._credentials.get()
+        assert second is not None
+        assert second.registration_key == first.registration_key
+        assert second.service_id == SERVICE_ID
+        assert len(fake.state["registrations"]) == 2
+    finally:
+        await manager.stop()
+        await runner.cleanup()
+
+
+async def test_restart_repairs_metadata_from_credentials_and_reconnects(
+    podium_config, tmp_path, monkeypatch
+) -> None:
     monkeypatch.setattr("podium.remote.connector.RECONNECT_DELAYS_SECONDS", (0.05,))
     fake = FakeConductor()
     port, runner = await start_fake_conductor(fake)
     home = tmp_path / "home"
-    manager = RemoteManager(
-        replace(podium_config, home=home),
-        home=home,
-        credential_store=FileCredentialStore(home),
+    origin = f"http://127.0.0.1:{port}"
+    store = FileCredentialStore(home)
+    await store.set(
+        CredentialRecord(
+            origin=origin,
+            account_id=ACCOUNT_ID,
+            account_email="user@example.com",
+            pat_expires_at=PAT_EXPIRES_AT,
+            device_name="Recovered Podium",
+            pat=PAT,
+            reverse_token=REVERSE_TOKEN,
+            registration_key="A" * 43,
+            device_id=DEVICE_ID,
+            service_id=SERVICE_ID,
+        )
     )
+    home.mkdir(parents=True, exist_ok=True)
+    (home / "remote.json").write_text(
+        json.dumps({"remote_enabled": True, "conductor_url": "https://wrong.example"}),
+        encoding="utf-8",
+    )
+    manager = _manager(podium_config, home)
     try:
-        # The fake conductor speaks plain HTTP on the loopback; the HTTPS-only
-        # PUT validation stays, so the URL is assigned directly here.
-        manager._settings.remote_enabled = True
-        manager._settings.conductor_url = f"http://127.0.0.1:{port}"
-        assert manager.status()["connection_status"] == "login_required"
-
-        login = await manager.begin_login("Test Mac")
-        assert login["verification_url"].startswith("https://conductor.fake/activate")
-        assert manager.pending_login()["user_code"] == login["user_code"]
-        assert fake.state["created_device_names"] == ["Test Mac"]
-
-        fake.approve(fake.issued_code)
-        await _wait_for(lambda: manager.status()["account_email"] == "user@example.com")
-        # The approval payload persisted (settings + token), the tunnel connected.
-        assert manager.status()["service_id"] == "svc-fake-conductor"
-        assert await FileCredentialStore(home).get_token() == "dt-fake-token"
-        persisted = json.loads((home / "remote.json").read_text(encoding="utf-8"))
-        assert persisted["device_id"] == "dev-fake-1"
+        await manager.start()
         await _wait_for(lambda: manager.status()["connection_status"] == "connected")
-        assert len(fake.state["hellos"]) >= 1
-        assert manager.pending_login() is None
+        saved = json.loads((home / "remote.json").read_text(encoding="utf-8"))
+        assert saved["conductor_url"] == origin
+        assert saved["account_id"] == ACCOUNT_ID
+        assert saved["service_id"] == SERVICE_ID
+    finally:
+        await manager.stop()
+        await runner.cleanup()
+
+
+async def test_reverse_token_401_keeps_account_and_requires_explicit_enable(
+    podium_config, tmp_path, monkeypatch
+) -> None:
+    monkeypatch.setattr("podium.remote.connector.RECONNECT_DELAYS_SECONDS", (0.05,))
+    fake = FakeConductor(reverse_token="different-token")
+    port, runner = await start_fake_conductor(fake)
+    home = tmp_path / "home"
+    manager = _manager(podium_config, home)
+    origin = _set_fake_origin(manager, port)
+    manager._settings.remote_enabled = True
+    manager._record = CredentialRecord(
+        origin=origin,
+        account_id=ACCOUNT_ID,
+        account_email="user@example.com",
+        pat_expires_at=PAT_EXPIRES_AT,
+        device_name="Test Podium",
+        pat=PAT,
+        reverse_token=REVERSE_TOKEN,
+        registration_key="A" * 43,
+        device_id=DEVICE_ID,
+        service_id=SERVICE_ID,
+    )
+    await manager._credentials.set(manager._record)
+    try:
+        await manager._start_connector_if_registered()
+        await _wait_for(lambda: manager.status()["connection_status"] == "login_required")
+        record = await manager._credentials.get()
+        assert record is not None
+        assert record.reverse_token is None
+        assert record.account_id == ACCOUNT_ID
+        assert manager.status()["account_status"] == "signed_in"
+        assert manager.status()["remote_enabled"] is True
+    finally:
+        await manager.stop()
+        await runner.cleanup()
+
+
+async def test_sign_out_revokes_device_and_pat_then_clears_local_state(
+    podium_config, tmp_path
+) -> None:
+    fake = FakeConductor()
+    port, runner = await start_fake_conductor(fake)
+    manager = _manager(podium_config, tmp_path / "home")
+    try:
+        _set_fake_origin(manager, port)
+        await _login(manager, fake)
+        await manager.apply_remote_settings(True, None)
+        await manager.sign_out()
+        assert fake.state["device_deleted"] is True
+        assert fake.state["pat_revoked"] is True
+        assert await manager._credentials.get() is None
+        assert manager.status()["account_status"] == "signed_out"
+        assert manager.status()["remote_enabled"] is False
+    finally:
+        await manager.stop()
+        await runner.cleanup()
+
+
+class FailingStore(FileCredentialStore):
+    """A file store that can fail the next write."""
+
+    fail_next = False
+
+    async def set(self, record: CredentialRecord) -> None:
+        if self.fail_next:
+            self.fail_next = False
+            raise CredentialStoreError("injected write failure")
+        await super().set(record)
+
+
+async def test_pat_write_failure_revokes_new_pat_and_stays_signed_out(
+    podium_config, tmp_path
+) -> None:
+    fake = FakeConductor()
+    port, runner = await start_fake_conductor(fake)
+    home = tmp_path / "home"
+    store = FailingStore(home)
+    manager = RemoteManager(replace(podium_config, home=home), home=home, credential_store=store)
+    try:
+        _set_fake_origin(manager, port)
+        await manager.begin_login("Test Podium")
+        store.fail_next = True
+        fake.approve(fake.issued_code)
+        await _wait_for(lambda: manager.pending_login() is None)
+        assert fake.state["pat_revoked"] is True
+        assert manager.status()["account_status"] == "signed_out"
+        assert await store.get() is None
+    finally:
+        await manager.stop()
+        await runner.cleanup()
+
+
+async def test_settings_write_failure_does_not_enable_connection(
+    podium_config, tmp_path, monkeypatch
+) -> None:
+    fake = FakeConductor()
+    port, runner = await start_fake_conductor(fake)
+    manager = _manager(podium_config, tmp_path / "home")
+    try:
+        _set_fake_origin(manager, port)
+        await _login(manager, fake)
+        real_save = manager._settings.save
+
+        def fail_save() -> None:
+            raise OSError("injected settings failure")
+
+        monkeypatch.setattr(manager._settings, "save", fail_save)
+        with pytest.raises(RemoteError) as excinfo:
+            await manager.apply_remote_settings(True, None)
+        assert excinfo.value.status == 500
+        assert manager.status()["remote_enabled"] is False
+        assert manager.status()["service_id"] == SERVICE_ID
+        monkeypatch.setattr(manager._settings, "save", real_save)
+        await manager.apply_remote_settings(True, None)
+        assert manager.status()["remote_enabled"] is True
     finally:
         await manager.stop()
         await runner.cleanup()
@@ -129,17 +312,9 @@ async def test_login_flow_adopts_approval_and_connects(
 async def test_second_login_while_pending_conflicts(podium_config, tmp_path) -> None:
     fake = FakeConductor()
     port, runner = await start_fake_conductor(fake)
-    home = tmp_path / "home"
-    manager = RemoteManager(
-        replace(podium_config, home=home),
-        home=home,
-        credential_store=FileCredentialStore(home),
-    )
+    manager = _manager(podium_config, tmp_path / "home")
     try:
-        # The fake conductor speaks plain HTTP on the loopback; the HTTPS-only
-        # PUT validation stays, so the URL is assigned directly here.
-        manager._settings.remote_enabled = True
-        manager._settings.conductor_url = f"http://127.0.0.1:{port}"
+        _set_fake_origin(manager, port)
         await manager.begin_login("First")
         with pytest.raises(RemoteError) as excinfo:
             await manager.begin_login("Second")
@@ -149,206 +324,33 @@ async def test_second_login_while_pending_conflicts(podium_config, tmp_path) -> 
         await runner.cleanup()
 
 
-async def test_sign_out_deletes_device_and_clears_local_state(
-    podium_config, tmp_path, monkeypatch
-) -> None:
-    """§6: the conductor confirms the deletion, then podium forgets everything local."""
-    monkeypatch.setattr("podium.remote.connector.RECONNECT_DELAYS_SECONDS", (0.05,))
-    fake = FakeConductor()
-    port, runner = await start_fake_conductor(fake)
-    home = tmp_path / "home"
-    manager = RemoteManager(
-        replace(podium_config, home=home),
-        home=home,
-        credential_store=FileCredentialStore(home),
-    )
-    try:
-        # The fake conductor speaks plain HTTP on the loopback; the HTTPS-only
-        # PUT validation stays, so the URL is assigned directly here.
-        manager._settings.remote_enabled = True
-        manager._settings.conductor_url = f"http://127.0.0.1:{port}"
-        await manager.begin_login("Test Mac")
-        fake.approve(fake.issued_code)
-        await _wait_for(lambda: manager.status()["account_email"] == "user@example.com")
-
-        await manager.sign_out()
-        assert fake.state["device_deleted"] is True
-        status = manager.status()
-        assert status["account_email"] is None
-        assert status["service_id"] is None
-        assert status["connection_status"] == "login_required"  # still enabled
-        assert await FileCredentialStore(home).get_token() is None
-        assert manager._connector is None
-    finally:
-        await manager.stop()
-        await runner.cleanup()
-
-
-async def test_sign_out_404_clears_stale_authorization(podium_config, tmp_path) -> None:
-    """A conductor that no longer knows the device still ends the local state (§6)."""
-    fake = FakeConductor()
-    port, runner = await start_fake_conductor(fake)
-    home = tmp_path / "home"
-    manager = RemoteManager(
-        replace(podium_config, home=home),
-        home=home,
-        credential_store=FileCredentialStore(home),
-    )
-    try:
-        # The fake conductor speaks plain HTTP on the loopback; the HTTPS-only
-        # PUT validation stays, so the URL is assigned directly here.
-        manager._settings.remote_enabled = True
-        manager._settings.conductor_url = f"http://127.0.0.1:{port}"
-        manager._settings.device_id = "unknown-device"
-        manager._settings.service_id = "svc-old"
-        manager._settings.account_email = "user@example.com"
-        await manager._credentials.set_token("dt-stale")  # a deletion must be attempted
-
-        await manager.sign_out()
-        assert fake.state["delete_attempts"] == 1
-        assert manager.status()["account_email"] is None
-    finally:
-        await manager.stop()
-        await runner.cleanup()
-
-
-async def test_revoked_token_clears_authorization_via_tunnel_401(
-    podium_config, tmp_path, monkeypatch
-) -> None:
-    """§6: a deleted device gets 401 on the next connect; podium clears the stale authorization."""
-    monkeypatch.setattr("podium.remote.connector.RECONNECT_DELAYS_SECONDS", (0.05,))
-    fake = FakeConductor()
-    port, runner = await start_fake_conductor(fake)
-    home = tmp_path / "home"
-    manager = RemoteManager(
-        replace(podium_config, home=home),
-        home=home,
-        credential_store=FileCredentialStore(home),
-    )
-    try:
-        # The fake conductor speaks plain HTTP on the loopback; the HTTPS-only
-        # PUT validation stays, so the URL is assigned directly here.
-        manager._settings.remote_enabled = True
-        manager._settings.conductor_url = f"http://127.0.0.1:{port}"
-        # Store an authorization the conductor does not know (token mismatch).
-        manager._settings.device_id = "dev-revoked"
-        manager._settings.service_id = "svc-revoked"
-        manager._settings.account_email = "user@example.com"
-        await manager._credentials.set_token("dt-revoked")
-        manager._settings.save()
-        await manager._start_connector_if_authorized()
-
-        await _wait_for(lambda: manager.status()["account_email"] is None)
-        assert manager.status()["connection_status"] == "login_required"
-        assert await FileCredentialStore(home).get_token() is None
-    finally:
-        await manager.stop()
-        await runner.cleanup()
-
-
-async def test_expired_pending_login_clears(podium_config, tmp_path) -> None:
-    """A 404 poll answer (expired code) ends the pending login (§6)."""
-    fake = FakeConductor()
-    port, runner = await start_fake_conductor(fake)
-    home = tmp_path / "home"
-    manager = RemoteManager(
-        replace(podium_config, home=home),
-        home=home,
-        credential_store=FileCredentialStore(home),
-    )
-    try:
-        # The fake conductor speaks plain HTTP on the loopback; the HTTPS-only
-        # PUT validation stays, so the URL is assigned directly here.
-        manager._settings.remote_enabled = True
-        manager._settings.conductor_url = f"http://127.0.0.1:{port}"
-        await manager.begin_login("Test Mac")
-        # Expire the code behind the manager's back.
-        fake.state["codes"].clear()
-        await _wait_for(lambda: manager.pending_login() is None)
-        assert manager.status()["account_email"] is None
-    finally:
-        await manager.stop()
-        await runner.cleanup()
-
-
-async def test_expired_code_stops_polling_and_allows_new_login(podium_config, tmp_path) -> None:
-    """An expired `expires_at` ends the poll without contacting the conductor;
-    the pending state clears so a new login starts right away (review fix)."""
-    from datetime import UTC, datetime, timedelta
-
+async def test_expired_code_stops_before_poll_and_allows_new_login(podium_config, tmp_path) -> None:
     past = (datetime.now(UTC) - timedelta(minutes=1)).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
     fake = FakeConductor(code_expires_at=past)
     port, runner = await start_fake_conductor(fake)
-    home = tmp_path / "home"
-    manager = RemoteManager(
-        replace(podium_config, home=home),
-        home=home,
-        credential_store=FileCredentialStore(home),
-    )
+    manager = _manager(podium_config, tmp_path / "home")
     try:
-        manager._settings.remote_enabled = True
-        manager._settings.conductor_url = f"http://127.0.0.1:{port}"
-        await manager.begin_login("Test Mac")
+        _set_fake_origin(manager, port)
+        await manager.begin_login("Test Podium")
         await _wait_for(lambda: manager.pending_login() is None)
-        # The wall-clock deadline stopped the poll before the first round.
         assert fake.state["poll_attempts"] == 0
-        # No long-lived pending state: a new login is accepted immediately.
-        fake.code_expires_at = "2030-01-01T00:00:00.000Z"
-        await manager.begin_login("Test Mac again")
+        fake.code_expires_at = PAT_EXPIRES_AT
+        await manager.begin_login("Test Podium again")
         assert manager.pending_login() is not None
     finally:
         await manager.stop()
         await runner.cleanup()
 
 
-async def test_expiry_during_sleep_does_not_poll(podium_config, tmp_path) -> None:
-    """A code that expires while the poller sleeps produces no further poll
-    round (review round 2: the expiry is re-checked after waking)."""
-    from datetime import UTC, datetime, timedelta
-
-    soon = (datetime.now(UTC) + timedelta(seconds=0.15)).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
-    # The interval (1 s) is longer than the remaining window: the sleep is
-    # capped at the deadline and the loop must stop without polling.
-    fake = FakeConductor(poll_interval=1.0, code_expires_at=soon)
-    port, runner = await start_fake_conductor(fake)
-    home = tmp_path / "home"
-    manager = RemoteManager(
-        replace(podium_config, home=home),
-        home=home,
-        credential_store=FileCredentialStore(home),
-    )
-    try:
-        manager._settings.remote_enabled = True
-        manager._settings.conductor_url = f"http://127.0.0.1:{port}"
-        await manager.begin_login("Test Mac")
-        await _wait_for(lambda: manager.pending_login() is None)
-        assert fake.state["poll_attempts"] == 0
-    finally:
-        await manager.stop()
-        await runner.cleanup()
-
-
-async def test_inflight_poll_is_cut_at_expiry(podium_config, tmp_path) -> None:
-    """A poll request that hangs past the expiry is aborted at the deadline;
-    the pending login clears instead of blocking new logins (review round 2)."""
-    from datetime import UTC, datetime, timedelta
-
+async def test_inflight_poll_is_cut_off_at_expiry(podium_config, tmp_path) -> None:
     soon = (datetime.now(UTC) + timedelta(seconds=0.2)).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
-    # The conductor answers after 1 s; the client window closes at 0.2 s, so
-    # the in-flight request is cut there and no second round may start.
     fake = FakeConductor(poll_interval=0.05, code_expires_at=soon, poll_delay=1.0)
     port, runner = await start_fake_conductor(fake)
-    home = tmp_path / "home"
-    manager = RemoteManager(
-        replace(podium_config, home=home),
-        home=home,
-        credential_store=FileCredentialStore(home),
-    )
+    manager = _manager(podium_config, tmp_path / "home")
     try:
-        manager._settings.remote_enabled = True
-        manager._settings.conductor_url = f"http://127.0.0.1:{port}"
-        await manager.begin_login("Test Mac")
-        await _wait_for(lambda: manager.pending_login() is None, timeout=5)
+        _set_fake_origin(manager, port)
+        await manager.begin_login("Test Podium")
+        await _wait_for(lambda: manager.pending_login() is None)
         assert fake.state["poll_attempts"] == 1
     finally:
         await manager.stop()

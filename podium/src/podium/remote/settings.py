@@ -1,15 +1,14 @@
 """The persisted remote-access settings (design doc §5, §6).
 
 The state lives in `<home>/remote.json` inside the existing restricted data
-directory. The file deliberately never contains the device token: the token
-goes through `podium.remote.credentials` (Keychain on macOS, a 0600 file
-elsewhere). Everything else the design lists — `remote_enabled`,
-`conductor_url`, `device_id`, `service_id` plus the `account_email` the UI
-shows — is not a secret and is kept here.
+directory. Secrets are stored through ``podium.remote.credentials``. This
+file contains the remote switch and non-secret account and registration
+metadata used by the local status API.
 
 File shape:
-    {"remote_enabled": false, "conductor_url": null, "device_id": null,
-     "service_id": null, "account_email": null}
+    {"remote_enabled": false, "conductor_url": null, "account_id": null,
+     "account_email": null, "pat_expires_at": null, "device_name": null,
+     "device_id": null, "service_id": null}
 
 Usage examples:
     settings = RemoteSettings(Path.home() / ".conductor" / "podium")
@@ -69,19 +68,17 @@ class RemoteSettings:
     home: Path
     remote_enabled: bool = False
     conductor_url: str | None = None
+    account_id: str | None = None
+    account_email: str | None = None
+    pat_expires_at: str | None = None
+    device_name: str | None = None
     device_id: str | None = None
     service_id: str | None = None
-    account_email: str | None = None
 
     @property
     def settings_path(self) -> Path:
         """The JSON file inside the podium data directory."""
         return self.home / SETTINGS_FILENAME
-
-    @property
-    def authorized(self) -> bool:
-        """Whether a device authorization identity is stored (the token lives in credentials)."""
-        return self.device_id is not None
 
     def load(self) -> None:
         """Replace the in-memory values with the persisted ones (defaults when no file)."""
@@ -89,18 +86,24 @@ class RemoteSettings:
         if not path.is_file():
             self.remote_enabled = False
             self.conductor_url = None
+            self.account_id = None
+            self.account_email = None
+            self.pat_expires_at = None
+            self.device_name = None
             self.device_id = None
             self.service_id = None
-            self.account_email = None
             return
         raw = json.loads(path.read_text(encoding="utf-8"))
         if not isinstance(raw, dict):
             raise ValueError(f"{path} is not a JSON object")
         self.remote_enabled = bool(raw.get("remote_enabled", False))
         self.conductor_url = raw.get("conductor_url")
+        self.account_id = raw.get("account_id")
+        self.account_email = raw.get("account_email")
+        self.pat_expires_at = raw.get("pat_expires_at")
+        self.device_name = raw.get("device_name")
         self.device_id = raw.get("device_id")
         self.service_id = raw.get("service_id")
-        self.account_email = raw.get("account_email")
 
     def save(self) -> None:
         """Write the file atomically (tmp file + rename) with owner-only permissions."""
@@ -108,9 +111,12 @@ class RemoteSettings:
         payload = {
             "remote_enabled": self.remote_enabled,
             "conductor_url": self.conductor_url,
+            "account_id": self.account_id,
+            "account_email": self.account_email,
+            "pat_expires_at": self.pat_expires_at,
+            "device_name": self.device_name,
             "device_id": self.device_id,
             "service_id": self.service_id,
-            "account_email": self.account_email,
         }
         target = self.settings_path
         tmp = target.with_name(SETTINGS_FILENAME + ".tmp")
@@ -118,8 +124,32 @@ class RemoteSettings:
         os.chmod(tmp, 0o600)
         os.replace(tmp, target)
 
-    def clear_authorization(self) -> None:
-        """Drop the stored authorization identity (sign-out or a stale-credential 401)."""
+    def clear_account(self) -> None:
+        """Drop all account and registration metadata after sign-out."""
+        self.remote_enabled = False
+        self.account_id = None
+        self.account_email = None
+        self.pat_expires_at = None
+        self.device_name = None
         self.device_id = None
         self.service_id = None
-        self.account_email = None
+
+    def apply_credential_metadata(
+        self,
+        *,
+        origin: str,
+        account_id: str,
+        account_email: str,
+        pat_expires_at: str,
+        device_name: str,
+        device_id: str | None,
+        service_id: str | None,
+    ) -> None:
+        """Copy non-secret fields from the durable credential record."""
+        self.conductor_url = origin
+        self.account_id = account_id
+        self.account_email = account_email
+        self.pat_expires_at = pat_expires_at
+        self.device_name = device_name
+        self.device_id = device_id
+        self.service_id = service_id

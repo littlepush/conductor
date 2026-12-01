@@ -1,31 +1,13 @@
-"""The remote account state machine (design doc §6, §7.1).
-
-`RemoteManager` owns the persisted settings and credentials, the device
-authorization polling, the connector lifecycle and the status snapshot the
-local management API serves. Everything here runs inside the podium server
-process; the local mode (nothing enabled, nothing authorized) never starts a
-task.
-
-States (design doc §6 `connection_status`):
-- `disabled` — remote_enabled is false (the authorization is kept when set);
-- `login_required` — enabled but no authorization stored;
-- `connected` — the tunnel handshake succeeded;
-- `disconnected` — enabled and authorized but no live tunnel.
-
-Usage examples:
-    manager = RemoteManager(config, home=config.home)
-    await manager.start()                       # no-op when disabled
-    status = manager.status()                    # the GET /api/conductor/account body
-    login = await manager.begin_login("My Mac") # POST /api/conductor/account/login
-    await manager.stop()
-"""
+"""Podium account login, remote registration, and tunnel lifecycle."""
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
 import logging
+import secrets
 import time
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import quote
@@ -34,21 +16,21 @@ import aiohttp
 
 from podium.config import Config
 from podium.remote.connector import RemoteConnector
-from podium.remote.credentials import CredentialStoreError, create_credential_store
+from podium.remote.credentials import (
+    CredentialRecord,
+    CredentialStoreError,
+    create_credential_store,
+)
 from podium.remote.settings import RemoteSettings, normalize_conductor_url
 
 _logger = logging.getLogger("podium.remote")
 
-# One HTTP client serves the conductor control-plane calls (device-code
-# create / poll / delete); the tunnel keeps its own session.
 CONDUCTOR_TIMEOUT_SECONDS = 15.0
-# Fallback validity window when expires_at cannot be parsed (the conductor
-# issues five-minute device codes, §6).
 DEFAULT_LOGIN_WINDOW_SECONDS = 300.0
 
 
 class RemoteError(Exception):
-    """A management operation failed; `status`/`code` carry the uniform error answer (§4)."""
+    """A local management operation failed with an HTTP error response."""
 
     def __init__(self, status: int, code: str, message: str) -> None:
         super().__init__(message)
@@ -58,17 +40,21 @@ class RemoteError(Exception):
 
 
 class LoginPending:
-    """An in-flight device authorization (device code kept in memory only, §6)."""
+    """One device-code request whose secret code remains in memory only."""
 
     def __init__(
         self,
         *,
+        origin: str,
+        device_name: str,
         device_code: str,
         user_code: str,
         verification_url: str,
         expires_at: str,
         interval_seconds: float,
     ) -> None:
+        self.origin = origin
+        self.device_name = device_name
         self.device_code = device_code
         self.user_code = user_code
         self.verification_url = verification_url
@@ -78,7 +64,7 @@ class LoginPending:
 
 
 def parse_expires_at(timestamp: str) -> float | None:
-    """Epoch seconds for the conductor's fixed UTC format (§5); None when malformed."""
+    """Convert the Site UTC timestamp to epoch seconds."""
     try:
         moment = datetime.strptime(timestamp, "%Y-%m-%dT%H:%M:%S.%fZ")
     except (TypeError, ValueError):
@@ -86,8 +72,15 @@ def parse_expires_at(timestamp: str) -> float | None:
     return moment.replace(tzinfo=UTC).timestamp()
 
 
+def _valid_device_name(value: object) -> str:
+    """Return a normalized device name or raise a management error."""
+    if not isinstance(value, str) or not 1 <= len(value.strip()) <= 80:
+        raise RemoteError(400, "bad_request", "device_name must be 1 to 80 characters")
+    return value.strip()
+
+
 class RemoteManager:
-    """Settings, credentials, authorization polling and the tunnel lifecycle."""
+    """Own persisted account state, Site requests, and the remote connector."""
 
     def __init__(
         self,
@@ -99,60 +92,86 @@ class RemoteManager:
         self._config = config
         self._home = home if home is not None else config.home
         self._settings = RemoteSettings(self._home)
-        self._credentials = (
-            credential_store
-            if credential_store is not None
-            else create_credential_store(self._home)
-        )
+        self._credentials = credential_store or create_credential_store(self._home)
+        self._record: CredentialRecord | None = None
         self._http: aiohttp.ClientSession | None = None
         self._connector: RemoteConnector | None = None
         self._pending: LoginPending | None = None
         self._tunnel_live = False
-
-    # ---- lifecycle -------------------------------------------------------
+        self._operation_lock = asyncio.Lock()
 
     async def start(self) -> None:
-        """Load the persisted state and start the connector when enabled (§7.1 step 1)."""
+        """Load durable state, repair metadata, and reconnect when enabled."""
         self._settings.load()
-        if not self._settings.remote_enabled:
+        try:
+            self._record = await self._credentials.get()
+        except CredentialStoreError as exc:
+            _logger.error("remote credentials could not be loaded: %s", exc)
             return
-        await self._start_connector_if_authorized()
+        if self._record is not None:
+            self._apply_record_metadata(self._record)
+            try:
+                self._settings.save()
+            except OSError as exc:
+                _logger.warning("remote account metadata could not be repaired: %s", exc)
+        if self._settings.remote_enabled:
+            await self._start_connector_if_registered()
 
     async def stop(self) -> None:
-        """Cancel the login poller and the connector; the persisted state stays."""
+        """Stop background work without changing persisted state."""
         if self._pending is not None and self._pending.task is not None:
             self._pending.task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await self._pending.task
-        if self._connector is not None:
-            await self._connector.stop()
-            self._connector = None
+        await self._stop_connector()
         if self._http is not None:
             await self._http.close()
             self._http = None
 
-    # ---- status ----------------------------------------------------------
+    def _pat_valid(self, record: CredentialRecord | None = None) -> bool:
+        current = record if record is not None else self._record
+        if current is None or not current.pat:
+            return False
+        expires = parse_expires_at(current.pat_expires_at)
+        return expires is not None and expires > time.time()
+
+    def _registered(self, record: CredentialRecord | None = None) -> bool:
+        current = record if record is not None else self._record
+        return bool(current and current.reverse_token and current.device_id and current.service_id)
 
     def status(self) -> dict[str, Any]:
-        """The GET /api/conductor/account body (§6)."""
-        if not self._settings.remote_enabled:
-            connection = "disabled"
-        elif not self._settings.authorized:
-            connection = "login_required"
-        elif self._tunnel_live:
-            connection = "connected"
+        """Return the account and connection status exposed by the local API."""
+        if self._pending is not None:
+            account_status = "signing_in"
+        elif self._record is None:
+            account_status = "signed_out"
+        elif self._pat_valid():
+            account_status = "signed_in"
         else:
-            connection = "disconnected"
+            account_status = "expired"
+
+        if not self._settings.remote_enabled:
+            connection_status = "disabled"
+        elif self._tunnel_live:
+            connection_status = "connected"
+        elif not self._registered():
+            connection_status = "login_required"
+        else:
+            connection_status = "disconnected"
+
         return {
             "remote_enabled": self._settings.remote_enabled,
-            "conductor_url": self._settings.conductor_url,
-            "account_email": self._settings.account_email,
-            "service_id": self._settings.service_id,
-            "connection_status": connection,
+            "conductor_url": (
+                self._record.origin if self._record is not None else self._settings.conductor_url
+            ),
+            "account_email": self._record.account_email if self._record is not None else None,
+            "service_id": self._record.service_id if self._record is not None else None,
+            "account_status": account_status,
+            "connection_status": connection_status,
         }
 
     def pending_login(self) -> dict[str, Any] | None:
-        """The current authorization request, or None (stand opens the URL from here)."""
+        """Return the non-secret fields of the active login request."""
         if self._pending is None:
             return None
         return {
@@ -161,124 +180,90 @@ class RemoteManager:
             "expires_at": self._pending.expires_at,
         }
 
-    # ---- settings (PUT /api/conductor/remote) ----------------------------
+    async def begin_login(self, device_name: object, site_url: object = None) -> dict[str, Any]:
+        """Create a Site device code and start polling for a PAT."""
+        normalized_name = _valid_device_name(device_name)
+        async with self._operation_lock:
+            if self._pending is not None:
+                raise RemoteError(409, "conflict", "an account login is already in progress")
+            if self._pat_valid():
+                raise RemoteError(409, "conflict", "this podium is already signed in")
 
-    async def apply_remote_settings(
-        self, remote_enabled: object, conductor_url: object
-    ) -> dict[str, Any]:
-        """Validate and persist the remote configuration, then rewire the tunnel (§6).
+            origin = self._resolve_origin(site_url)
+            if self._record is not None and origin != self._record.origin:
+                raise RemoteError(
+                    409,
+                    "conflict",
+                    "sign out before changing the Site address",
+                )
+            self._settings.conductor_url = origin
+            self._settings.device_name = normalized_name
+            self._save_settings()
 
-        Disabling keeps the authorization but disconnects; enabling with a
-        stored authorization connects immediately. The conductor_url is
-        required whenever the feature is switched on.
-        """
-        if not isinstance(remote_enabled, bool):
-            raise RemoteError(400, "bad_request", "remote_enabled must be a boolean")
-        url: str | None
-        if conductor_url is None or (isinstance(conductor_url, str) and not conductor_url.strip()):
-            url = None
-        else:
             try:
-                url = normalize_conductor_url(conductor_url)
-            except ValueError as exc:
-                raise RemoteError(400, "bad_request", str(exc)) from exc
-        if remote_enabled and not url:
-            raise RemoteError(
-                400, "bad_request", "conductor_url is required when enabling remote access"
+                body = await self._conductor_request(
+                    "POST",
+                    "/api/conductor/device-codes",
+                    origin=origin,
+                    json={"device_name": normalized_name},
+                )
+            except aiohttp.ClientError as exc:
+                raise RemoteError(
+                    503, "service_offline", "the Site is unreachable; try again later"
+                ) from exc
+            required = ("device_code", "user_code", "verification_url", "expires_at")
+            if any(not isinstance(body.get(name), str) or not body[name] for name in required):
+                raise RemoteError(
+                    502, "invalid_response", "the Site returned an invalid login response"
+                )
+            interval = body.get("interval_seconds", 3)
+            if not isinstance(interval, (int, float)) or interval <= 0:
+                interval = 3
+            pending = LoginPending(
+                origin=origin,
+                device_name=normalized_name,
+                device_code=body["device_code"],
+                user_code=body["user_code"],
+                verification_url=body["verification_url"],
+                expires_at=body["expires_at"],
+                interval_seconds=float(interval),
             )
-        if url and self._settings.authorized and url != self._settings.conductor_url:
-            # A different conductor invalidates the stored identity by design:
-            # accounts live per conductor instance, the old device id would be
-            # meaningless there. The authorization and token are cleared.
-            await self._clear_authorization()
-        self._settings.remote_enabled = remote_enabled
-        self._settings.conductor_url = url
-        self._settings.save()
-        await self._rewire_connector()
-        return self.status()
-
-    # ---- login (POST /api/conductor/account/login) -----------------------
-
-    async def begin_login(self, device_name: object) -> dict[str, Any]:
-        """Create a device authorization at the conductor and start polling (§6)."""
-        if self._settings.authorized:
-            raise RemoteError(
-                409, "conflict", "this podium already has a conductor account; sign out first"
-            )
-        if self._pending is not None:
-            raise RemoteError(409, "conflict", "a device authorization is already in progress")
-        if not self._settings.conductor_url:
-            raise RemoteError(
-                400, "bad_request", "set the conductor URL first (PUT /api/conductor/remote)"
-            )
-        if not isinstance(device_name, str) or not (1 <= len(device_name.strip()) <= 80):
-            raise RemoteError(400, "bad_request", "device_name must be 1 to 80 characters")
-        try:
-            body = await self._conductor_request(
-                "POST",
-                "/api/conductor/device-codes",
-                json={"device_name": device_name.strip()},
-            )
-        except aiohttp.ClientError as exc:
-            raise RemoteError(
-                503, "service_offline", "the conductor is unreachable; try again later"
-            ) from exc
-        pending = LoginPending(
-            device_code=body["device_code"],
-            user_code=body["user_code"],
-            verification_url=body["verification_url"],
-            expires_at=body["expires_at"],
-            interval_seconds=float(body.get("interval_seconds", 3)),
-        )
-        pending.task = asyncio.create_task(self._poll_device_code(pending))
-        self._pending = pending
-        return {
-            "verification_url": pending.verification_url,
-            "user_code": pending.user_code,
-            "expires_at": pending.expires_at,
-        }
+            self._pending = pending
+            pending.task = asyncio.create_task(self._poll_device_code(pending))
+            return self.pending_login() or {}
 
     async def _poll_device_code(self, pending: LoginPending) -> None:
-        """Poll until approved or expired; the first approval payload is consumed (§6).
-
-        The deadline is compared against the wall clock (`expires_at` is an
-        absolute UTC timestamp), and every wait is bounded by it: the sleep
-        never runs past the expiry, the expiry is re-checked after waking (so
-        a code that expires during the sleep does not produce one more poll
-        round), and the in-flight poll request itself is cut off at the
-        deadline — a slow or silent conductor cannot keep the pending login
-        alive past the expiry, which would block new login attempts with 409.
-        """
+        """Poll until the Site returns a PAT or the five-minute request expires."""
         expires_epoch = parse_expires_at(pending.expires_at)
-        if expires_epoch is None:
-            # Malformed timestamp: fall back to the conductor's five-minute
-            # window rather than polling unbounded.
-            deadline_epoch = time.time() + DEFAULT_LOGIN_WINDOW_SECONDS
-        else:
-            deadline_epoch = expires_epoch
+        deadline_epoch = (
+            expires_epoch
+            if expires_epoch is not None
+            else time.time() + DEFAULT_LOGIN_WINDOW_SECONDS
+        )
         try:
             while self._pending is pending:
                 remaining = deadline_epoch - time.time()
                 if remaining <= 0:
-                    break  # expired: no further poll round
+                    break
                 await asyncio.sleep(min(pending.interval_seconds, remaining))
                 remaining = deadline_epoch - time.time()
                 if self._pending is not pending or remaining <= 0:
-                    break  # superseded or expired while waiting
+                    break
                 try:
                     body = await self._conductor_request(
                         "POST",
                         "/api/conductor/device-codes/poll",
+                        origin=pending.origin,
                         json={"device_code": pending.device_code},
                         timeout=min(CONDUCTOR_TIMEOUT_SECONDS, remaining),
                     )
                 except RemoteError as exc:
                     if exc.status == 404:
-                        break  # the code expired or was consumed elsewhere
+                        break
                     _logger.warning("device-code poll failed: %s", exc.message)
                     continue
                 except aiohttp.ClientError as exc:
-                    _logger.warning("device-code poll unreachable: %s", exc)
+                    _logger.warning("device-code poll could not reach the Site: %s", exc)
                     continue
                 if body.get("status") != "approved":
                     continue
@@ -287,108 +272,294 @@ class RemoteManager:
         except asyncio.CancelledError:
             raise
         except CredentialStoreError as exc:
-            # The approval was consumed but the token could not be stored; the
-            # user has to start a new authorization (design doc §6 note).
-            _logger.error("device authorization could not be stored: %s", exc)
+            _logger.error("account credentials could not be stored: %s", exc)
+        except RemoteError as exc:
+            _logger.error("account login could not be completed: %s", exc.message)
         finally:
             if self._pending is pending:
                 self._pending = None
 
     async def _adopt_approval(self, pending: LoginPending, body: dict[str, Any]) -> None:
-        """Persist the approval payload and connect (design doc §6 poll response)."""
-        device_token = body["device_token"]
-        self._settings.device_id = body["device_id"]
-        self._settings.service_id = body["service_id"]
-        self._settings.account_email = body["account_email"]
-        await self._credentials.set_token(device_token)
-        self._settings.save()
-        _logger.info(
-            "podium authorized for %s (service %s)", body["account_email"], body["service_id"]
-        )
-        await self._start_connector_if_authorized()
+        """Persist the PAT before reporting the account as signed in."""
+        token = body.get("token")
+        expires_at = body.get("expires_at")
+        user = body.get("user")
+        if (
+            not isinstance(token, str)
+            or not token
+            or not isinstance(expires_at, str)
+            or not expires_at
+            or not isinstance(user, dict)
+            or not isinstance(user.get("id"), str)
+            or not user["id"]
+            or not isinstance(user.get("email"), str)
+            or not user["email"]
+        ):
+            raise RemoteError(
+                502, "invalid_response", "the Site returned an invalid account response"
+            )
 
-    # ---- logout (DELETE /api/conductor/account) --------------------------
+        async with self._operation_lock:
+            old = self._record
+            if old is not None and (old.origin != pending.origin or old.account_id != user["id"]):
+                await self._best_effort_revoke_pat(pending.origin, token)
+                raise RemoteError(
+                    409,
+                    "account_mismatch",
+                    "sign out before signing in with a different account",
+                )
+            device_name = (
+                old.device_name if old is not None and old.device_id else pending.device_name
+            )
+            record = CredentialRecord(
+                origin=pending.origin,
+                account_id=user["id"],
+                account_email=user["email"],
+                pat_expires_at=expires_at,
+                device_name=device_name,
+                pat=token,
+                reverse_token=old.reverse_token if old is not None else None,
+                registration_key=old.registration_key if old is not None else None,
+                device_id=old.device_id if old is not None else None,
+                service_id=old.service_id if old is not None else None,
+            )
+            try:
+                await self._credentials.set(record)
+            except CredentialStoreError:
+                await self._best_effort_revoke_pat(pending.origin, token)
+                raise
+            self._record = record
+            self._apply_record_metadata(record)
+            try:
+                self._settings.save()
+            except OSError as exc:
+                _logger.warning("account metadata will be repaired at the next start: %s", exc)
+            _logger.info("podium signed in to the Site as %s", record.account_email)
+
+    async def apply_remote_settings(
+        self,
+        remote_enabled: object,
+        conductor_url: object,
+        device_name: object = None,
+    ) -> dict[str, Any]:
+        """Persist the remote switch and register or connect when enabled."""
+        if not isinstance(remote_enabled, bool):
+            raise RemoteError(400, "bad_request", "remote_enabled must be a boolean")
+        normalized_name = None if device_name is None else _valid_device_name(device_name)
+        async with self._operation_lock:
+            no_saved_origin = self._record is None and not self._settings.conductor_url
+            empty_candidate = conductor_url is None or (
+                isinstance(conductor_url, str) and not conductor_url.strip()
+            )
+            origin = (
+                None
+                if not remote_enabled and no_saved_origin and empty_candidate
+                else self._resolve_origin(conductor_url)
+            )
+            if self._pending is not None and origin is not None and origin != self._pending.origin:
+                raise RemoteError(
+                    409, "conflict", "account login is using a different Site address"
+                )
+            if self._record is not None and origin is not None and origin != self._record.origin:
+                raise RemoteError(409, "conflict", "sign out before changing the Site address")
+
+            if not remote_enabled:
+                self._settings.remote_enabled = False
+                self._settings.conductor_url = origin
+                if normalized_name is not None:
+                    self._settings.device_name = normalized_name
+                self._save_settings()
+                await self._stop_connector()
+                return self.status()
+
+            if self._record is None:
+                raise RemoteError(409, "login_required", "sign in before enabling remote access")
+            if not self._registered():
+                if not self._pat_valid():
+                    raise RemoteError(
+                        409, "login_required", "sign in again before enabling remote access"
+                    )
+                await self._register_reverse_token(normalized_name or self._record.device_name)
+
+            previous_enabled = self._settings.remote_enabled
+            self._settings.remote_enabled = True
+            self._settings.conductor_url = origin
+            try:
+                self._settings.save()
+            except OSError as exc:
+                self._settings.remote_enabled = previous_enabled
+                raise RemoteError(
+                    500, "storage_error", "remote settings could not be saved"
+                ) from exc
+            await self._start_connector_if_registered()
+            return self.status()
+
+    async def _register_reverse_token(self, device_name: str) -> None:
+        """Use the PAT and durable registration key to request a reverse token."""
+        record = self._record
+        if record is None or not self._pat_valid(record) or not record.pat:
+            raise RemoteError(409, "login_required", "sign in again before registering this podium")
+        if not record.registration_key:
+            record = replace(record, registration_key=secrets.token_urlsafe(32))
+            try:
+                await self._credentials.set(record)
+            except CredentialStoreError as exc:
+                raise RemoteError(
+                    500, "storage_error", "the registration key could not be saved"
+                ) from exc
+            self._record = record
+        try:
+            body = await self._conductor_request(
+                "POST",
+                "/api/conductor/reverse-tokens",
+                origin=record.origin,
+                json={"device_name": device_name, "registration_key": record.registration_key},
+                bearer_token=record.pat,
+            )
+        except aiohttp.ClientError as exc:
+            raise RemoteError(
+                503, "service_offline", "the Site is unreachable; remote access was not enabled"
+            ) from exc
+        except RemoteError as exc:
+            if exc.status == 401:
+                expired = replace(record, pat=None)
+                try:
+                    await self._credentials.set(expired)
+                except CredentialStoreError as store_exc:
+                    raise RemoteError(
+                        500, "storage_error", "the rejected account credential could not be cleared"
+                    ) from store_exc
+                self._record = expired
+            raise
+        required = ("device_id", "service_id", "reverse_token")
+        if any(not isinstance(body.get(name), str) or not body[name] for name in required):
+            raise RemoteError(
+                502, "invalid_response", "the Site returned an invalid registration response"
+            )
+        registered = replace(
+            record,
+            device_name=device_name,
+            device_id=body["device_id"],
+            service_id=body["service_id"],
+            reverse_token=body["reverse_token"],
+        )
+        try:
+            await self._credentials.set(registered)
+        except CredentialStoreError as exc:
+            raise RemoteError(
+                500, "storage_error", "the reverse credential could not be saved"
+            ) from exc
+        self._record = registered
+        self._apply_record_metadata(registered)
+        try:
+            self._settings.save()
+        except OSError as exc:
+            raise RemoteError(
+                500,
+                "storage_error",
+                "the registration was saved, but remote settings could not be saved",
+            ) from exc
 
     async def sign_out(self) -> None:
-        """Delete the device and service at the conductor, then forget them locally (§6).
+        """Revoke this installation's device and PAT before clearing local state."""
+        async with self._operation_lock:
+            if self._pending is not None:
+                if self._pending.task is not None:
+                    self._pending.task.cancel()
+                self._pending = None
+            if self._record is None:
+                raise RemoteError(409, "conflict", "this podium is not signed in")
+            await self._stop_connector()
 
-        The conductor being unreachable keeps the authorization (503) so the
-        user can retry; a 401/404 means the server already dropped the device
-        and the local state is stale, so it is cleared as well.
-        """
-        if not self._settings.authorized:
-            raise RemoteError(409, "conflict", "this podium has no conductor account to sign out")
-        if self._pending is not None:
-            # A pending authorization is memory-only; cancel it outright.
-            if self._pending.task is not None:
-                self._pending.task.cancel()
-                with contextlib.suppress(asyncio.CancelledError):
-                    await self._pending.task
-            self._pending = None
-        token = await self._credentials.get_token()
-        if token is not None and self._settings.conductor_url:
-            try:
-                await self._conductor_request(
-                    "DELETE",
-                    f"/api/conductor/devices/{quote(self._settings.device_id or '', safe='')}",
-                    bearer_token=token,
+            record = self._record
+            if (record.device_id or record.registration_key) and not record.reverse_token:
+                if self._pat_valid(record):
+                    await self._register_reverse_token(record.device_name)
+                    record = self._record or record
+                else:
+                    raise RemoteError(
+                        409,
+                        "remote_revocation_required",
+                        "remove this podium from the Site before signing out locally",
+                    )
+
+            if record.device_id and record.reverse_token:
+                try:
+                    await self._conductor_request(
+                        "DELETE",
+                        f"/api/conductor/devices/{quote(record.device_id, safe='')}",
+                        origin=record.origin,
+                        bearer_token=record.reverse_token,
+                    )
+                except aiohttp.ClientError as exc:
+                    raise RemoteError(
+                        503,
+                        "service_offline",
+                        "the Site is unreachable; sign-out is still pending",
+                    ) from exc
+                except RemoteError as exc:
+                    if exc.status not in (401, 404):
+                        raise
+                record = replace(
+                    record,
+                    reverse_token=None,
+                    registration_key=None,
+                    device_id=None,
+                    service_id=None,
                 )
-            except aiohttp.ClientError as exc:
-                # §6: an unreachable conductor keeps the local authorization.
+                try:
+                    await self._credentials.set(record)
+                except CredentialStoreError as exc:
+                    raise RemoteError(
+                        500, "storage_error", "pending sign-out state could not be saved"
+                    ) from exc
+                self._record = record
+
+            if record.pat:
+                try:
+                    await self._conductor_request(
+                        "DELETE",
+                        "/api/conductor/app-tokens/current",
+                        origin=record.origin,
+                        bearer_token=record.pat,
+                    )
+                except aiohttp.ClientError as exc:
+                    raise RemoteError(
+                        503,
+                        "service_offline",
+                        "the Site is unreachable; sign-out is still pending",
+                    ) from exc
+                except RemoteError as exc:
+                    if exc.status != 401:
+                        raise
+
+            try:
+                await self._credentials.clear()
+            except CredentialStoreError as exc:
                 raise RemoteError(
-                    503,
-                    "service_offline",
-                    "the conductor is unreachable; the local authorization is kept, try again later",
+                    500, "storage_error", "local account credentials could not be removed"
                 ) from exc
-            except RemoteError as exc:
-                if exc.status not in (401, 404):
-                    raise
-                _logger.info("the conductor no longer knows this device; clearing local state")
-        await self._clear_authorization()
-
-    async def _clear_authorization(self) -> None:
-        """Stop the tunnel and remove the stored identity plus the token."""
-        if self._connector is not None:
-            await self._connector.stop()
-            self._connector = None
-        self._tunnel_live = False
-        self._settings.clear_authorization()
-        self._settings.save()
-        try:
-            await self._credentials.clear()
-        except CredentialStoreError as exc:
-            _logger.warning("the stored device token could not be removed: %s", exc)
-
-    # ---- connector wiring ------------------------------------------------
+            self._record = None
+            self._settings.clear_account()
+            self._save_settings()
 
     async def _rewire_connector(self) -> None:
-        """Start or stop the tunnel so it matches the current settings."""
-        if self._settings.remote_enabled and self._settings.authorized:
-            await self._start_connector_if_authorized()
+        if self._settings.remote_enabled and self._registered():
+            await self._start_connector_if_registered()
         else:
-            if self._connector is not None:
-                await self._connector.stop()
-                self._connector = None
-            self._tunnel_live = False
+            await self._stop_connector()
 
-    async def _start_connector_if_authorized(self) -> None:
-        """Launch the connector when enabled, authorized, and the token is available."""
-        if not self._settings.remote_enabled or not self._settings.authorized:
-            return
-        if not self._settings.conductor_url:
-            _logger.warning("remote access is enabled without a conductor URL; staying offline")
-            return
-        token = await self._credentials.get_token()
-        if not token:
-            _logger.warning(
-                "the device token is missing; sign in again to restore the remote connection"
-            )
+    async def _start_connector_if_registered(self) -> None:
+        """Start the tunnel only with a complete reverse-token registration."""
+        record = self._record
+        if not self._settings.remote_enabled or not self._registered(record):
             return
         if self._connector is not None:
             await self._connector.stop()
         self._connector = RemoteConnector(
-            conductor_url=self._settings.conductor_url,
-            device_token=token,
+            conductor_url=record.origin,
+            reverse_token=record.reverse_token or "",
+            expected_service_id=record.service_id or "",
             config=self._config,
             on_connected=self._on_tunnel_connected,
             on_disconnected=self._on_tunnel_disconnected,
@@ -396,41 +567,91 @@ class RemoteManager:
         )
         self._connector.start()
 
+    async def _stop_connector(self) -> None:
+        if self._connector is not None:
+            await self._connector.stop()
+            self._connector = None
+        self._tunnel_live = False
+
     def _on_tunnel_connected(self, _service_id: str | None) -> None:
-        """The ready handshake succeeded; the tunnel carries requests now."""
         self._tunnel_live = True
 
     def _on_tunnel_disconnected(self) -> None:
-        """The tunnel dropped; the local service is unaffected (§7.1)."""
         self._tunnel_live = False
 
     async def _on_tunnel_stale(self) -> None:
-        """The conductor rejected the token: the authorization no longer exists (§6)."""
-        _logger.info("the conductor rejected this device; clearing the stored authorization")
-        await self._clear_authorization()
+        """Clear only the rejected reverse token and require explicit re-enabling."""
+        self._tunnel_live = False
+        self._connector = None
+        async with self._operation_lock:
+            if self._record is None:
+                return
+            stale = replace(self._record, reverse_token=None)
+            try:
+                await self._credentials.set(stale)
+            except CredentialStoreError as exc:
+                _logger.error("rejected reverse credentials could not be cleared: %s", exc)
+                self._settings.remote_enabled = False
+                with contextlib.suppress(OSError):
+                    self._settings.save()
+                return
+            self._record = stale
+            _logger.info("the Site rejected the reverse token; remote access needs authorization")
 
-    # ---- conductor control-plane client ----------------------------------
+    def _resolve_origin(self, candidate: object) -> str:
+        if candidate is None or (isinstance(candidate, str) and not candidate.strip()):
+            saved = (
+                self._record.origin if self._record is not None else self._settings.conductor_url
+            )
+            if not saved:
+                raise RemoteError(
+                    400,
+                    "bad_request",
+                    "a Site address is required; pass --site or configure it first",
+                )
+            return saved
+        try:
+            return normalize_conductor_url(candidate)
+        except ValueError as exc:
+            raise RemoteError(400, "bad_request", str(exc)) from exc
+
+    def _apply_record_metadata(self, record: CredentialRecord) -> None:
+        self._settings.apply_credential_metadata(
+            origin=record.origin,
+            account_id=record.account_id,
+            account_email=record.account_email,
+            pat_expires_at=record.pat_expires_at,
+            device_name=record.device_name,
+            device_id=record.device_id,
+            service_id=record.service_id,
+        )
+
+    def _save_settings(self) -> None:
+        try:
+            self._settings.save()
+        except OSError as exc:
+            raise RemoteError(500, "storage_error", "remote settings could not be saved") from exc
+
+    async def _best_effort_revoke_pat(self, origin: str, token: str) -> None:
+        with contextlib.suppress(RemoteError, aiohttp.ClientError):
+            await self._conductor_request(
+                "DELETE",
+                "/api/conductor/app-tokens/current",
+                origin=origin,
+                bearer_token=token,
+            )
 
     async def _conductor_request(
         self,
         method: str,
         path: str,
         *,
+        origin: str,
         json: dict[str, Any] | None = None,
         bearer_token: str | None = None,
         timeout: float = CONDUCTOR_TIMEOUT_SECONDS,
     ) -> dict[str, Any]:
-        """One control-plane call; non-2xx answers raise RemoteError (§4 error shape).
-
-        Transport problems raise `aiohttp.ClientError` so the poller can tell
-        "unreachable" (keep polling) from "rejected" (stop); a request that
-        outlives `timeout` seconds raises the 503 RemoteError as well, so a
-        caller bounding the timeout by a deadline (the login poller) never
-        waits past it.
-        """
-        url = self._settings.conductor_url
-        if not url:
-            raise RemoteError(400, "bad_request", "the conductor URL is not configured")
+        """Send one Site request without forwarding credentials to redirects."""
         if self._http is None or self._http.closed:
             self._http = aiohttp.ClientSession()
         headers = {"Accept": "application/json"}
@@ -439,11 +660,16 @@ class RemoteManager:
         try:
             async with self._http.request(
                 method,
-                f"{url.rstrip('/')}{path}",
+                f"{origin.rstrip('/')}{path}",
                 json=json,
                 headers=headers,
                 timeout=aiohttp.ClientTimeout(total=timeout),
+                allow_redirects=False,
             ) as response:
+                if 300 <= response.status < 400:
+                    raise RemoteError(
+                        502, "unexpected_redirect", "the Site redirected an account API request"
+                    )
                 if response.status == 204:
                     return {}
                 try:
@@ -455,10 +681,8 @@ class RemoteManager:
                     raise RemoteError(
                         response.status,
                         error.get("code", "unknown_error"),
-                        error.get("message", f"the conductor answered {response.status}"),
+                        error.get("message", f"the Site answered {response.status}"),
                     )
                 return body if isinstance(body, dict) else {}
         except TimeoutError as exc:
-            raise RemoteError(
-                503, "service_offline", "the conductor did not answer in time"
-            ) from exc
+            raise aiohttp.ServerTimeoutError("the Site request timed out") from exc

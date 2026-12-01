@@ -3,7 +3,7 @@
 One `RemoteConnector` keeps a single WSS connection to the conductor
 `/connect/v1` endpoint alive: after every drop it waits the 1/2/4/8/16/30 s
 backoff plus a random second and reconnects, resetting the sequence after a
-successful `ready` handshake. A `401` during the handshake means the device
+successful `ready` handshake. A `401` during the handshake means the reverse
 token was revoked (for example the account deleted this device from the
 conductor website); the connector then reports `stale_credentials` and stops
 retrying until the authorization is replaced.
@@ -30,7 +30,9 @@ local address: paths are validated (`validate_forwarded_path`) before any
 local request is built.
 
 Usage examples:
-    connector = RemoteConnector(conductor_url=..., device_token=..., config=config)
+    connector = RemoteConnector(
+        conductor_url=..., reverse_token=..., expected_service_id=..., config=config
+    )
     connector.start()          # reconnect loop task, no-op when already running
     await connector.stop()
 """
@@ -85,7 +87,7 @@ RESPONSE_CHUNK_BYTES = 256 * 1024
 
 
 class StaleCredentials(Exception):
-    """The conductor rejected the device token; reconnection must stop."""
+    """The Site rejected the reverse token; reconnection must stop."""
 
 
 class BodyQueue:
@@ -671,14 +673,16 @@ class RemoteConnector:
         self,
         *,
         conductor_url: str,
-        device_token: str,
+        reverse_token: str,
+        expected_service_id: str,
         config: Config,
         on_connected: Any | None = None,
         on_disconnected: Any | None = None,
         on_stale_credentials: Any | None = None,
     ) -> None:
         self._conductor_url = conductor_url.rstrip("/")
-        self._device_token = device_token
+        self._reverse_token = reverse_token
+        self._expected_service_id = expected_service_id
         self._config = config
         self._on_connected = on_connected
         self._on_disconnected = on_disconnected
@@ -723,8 +727,8 @@ class RemoteConnector:
             except StaleCredentials:
                 self.stale_credentials = True
                 if self._on_stale_credentials is not None:
-                    # The callback ends in manager._clear_authorization, whose
-                    # connector.stop() cancels and awaits the reconnect task —
+                    # The manager callback may replace this connector while its
+                    # stop method would otherwise await the reconnect task —
                     # this very task. Detach the task handle and release the
                     # shared HTTP session first, so stop() finds nothing to
                     # wait on and this loop never awaits itself; afterwards
@@ -781,7 +785,7 @@ class RemoteConnector:
             # preserved Content-Encoding header (§7.2, no re-encoding here).
             self._http = aiohttp.ClientSession(auto_decompress=False)
         url = f"{self._conductor_url}/connect/v1"
-        headers = {"Authorization": f"Bearer {self._device_token}"}
+        headers = {"Authorization": f"Bearer {self._reverse_token}"}
         limit = self._config.websocket_max_message_bytes
         try:
             ws = await self._http.ws_connect(
@@ -794,7 +798,7 @@ class RemoteConnector:
             )
         except aiohttp.WSServerHandshakeError as exc:
             if exc.status == 401:
-                raise StaleCredentials("the device token was rejected by the conductor") from exc
+                raise StaleCredentials("the reverse token was rejected by the Site") from exc
             raise
         session = TunnelSession(
             ws=ws,
@@ -803,7 +807,9 @@ class RemoteConnector:
             websocket_max_message_bytes=limit,
         )
         try:
-            await asyncio.wait_for(session.handshake(), timeout=READY_TIMEOUT_SECONDS)
+            service_id = await asyncio.wait_for(session.handshake(), timeout=READY_TIMEOUT_SECONDS)
+            if service_id != self._expected_service_id:
+                raise ProtocolError("the Site returned an unexpected service id")
         except Exception:
             await session.close()
             raise

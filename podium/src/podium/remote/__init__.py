@@ -4,12 +4,12 @@ The package owns everything the "remote access" feature needs on the podium
 side:
 
 - `settings` — the persisted remote configuration (`remote.json`, no tokens);
-- `credentials` — the device token store (macOS Keychain, 0600 file elsewhere);
+- `credentials` — PAT, reverse-token, and registration-key storage;
 - `protocol` — the binary frame codec of the `/connect/v1` tunnel;
 - `connector` — the outbound tunnel session with reconnect and the HTTP /
   WebSocket forwarding toward the local podium server;
-- `manager` — the account state machine: device authorization polling,
-  connection lifecycle, the status snapshot the local management API serves;
+- `manager` — account login, remote registration, logout, connection lifecycle,
+  and the status snapshot served by the local management API;
 - `api` — the loopback-only management endpoints under `/api/conductor/*`.
 
 The feature is strictly optional: with `remote_enabled=false` (the default)

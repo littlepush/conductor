@@ -19,7 +19,7 @@ from podium.remote import connector as connector_module
 from podium.remote.connector import RemoteConnector
 from podium.remote.protocol import CONNECTION_ID
 
-from .fake_conductor import FakeConductor, start_fake_conductor
+from .fake_conductor import SERVICE_ID, FakeConductor, start_fake_conductor
 from .fake_conductor import TunnelSession as FakeTunnelSession
 
 pytestmark = pytest.mark.asyncio
@@ -60,7 +60,8 @@ async def tunnel(podium_config, script: Callable[[FakeTunnelSession], Any] | Non
             config = replace(podium_config, port=pod.port)
             connector = RemoteConnector(
                 conductor_url=f"http://127.0.0.1:{port}",
-                device_token="dt-fake-token",
+                reverse_token="reverse-fake-token",
+                expected_service_id=SERVICE_ID,
                 config=config,
             )
             connector.start()
@@ -256,7 +257,8 @@ async def test_reconnect_after_drop(podium_config, monkeypatch) -> None:
             config = replace(podium_config, port=pod.port)
             connector = RemoteConnector(
                 conductor_url=f"http://127.0.0.1:{port}",
-                device_token="dt-fake-token",
+                reverse_token="reverse-fake-token",
+                expected_service_id=SERVICE_ID,
                 config=config,
             )
             connector.start()
@@ -275,13 +277,14 @@ async def test_reconnect_after_drop(podium_config, monkeypatch) -> None:
 async def test_rejected_token_stops_without_reconnect(podium_config, monkeypatch) -> None:
     """A handshake 401 marks the credentials stale and stops the loop (§6)."""
     monkeypatch.setattr(connector_module, "RECONNECT_DELAYS_SECONDS", (0.05,))
-    fake = FakeConductor(device_token="another-token")
+    fake = FakeConductor(reverse_token="another-token")
     port, runner = await start_fake_conductor(fake)
     try:
         config = replace(podium_config, port=1)
         connector = RemoteConnector(
             conductor_url=f"http://127.0.0.1:{port}",
-            device_token="dt-fake-token",
+            reverse_token="reverse-fake-token",
+            expected_service_id=SERVICE_ID,
             config=config,
         )
         connector.start()
@@ -303,7 +306,8 @@ async def test_announced_websocket_limit_travels_in_hello(podium_config) -> None
             config = replace(podium_config, port=pod.port, websocket_max_message_bytes=None)
             connector = RemoteConnector(
                 conductor_url=f"http://127.0.0.1:{port}",
-                device_token="dt-fake-token",
+                reverse_token="reverse-fake-token",
+                expected_service_id=SERVICE_ID,
                 config=config,
             )
             connector.start()
@@ -325,7 +329,8 @@ async def test_announced_websocket_limit_is_a_number_by_default(podium_config) -
             config = replace(podium_config, port=pod.port)
             connector = RemoteConnector(
                 conductor_url=f"http://127.0.0.1:{port}",
-                device_token="dt-fake-token",
+                reverse_token="reverse-fake-token",
+                expected_service_id=SERVICE_ID,
                 config=config,
             )
             connector.start()

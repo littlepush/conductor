@@ -81,6 +81,7 @@ def build_parser() -> argparse.ArgumentParser:
         "applies to /api/* only; environment variable PODIUM_CORS_ORIGIN)",
     )
     remote_cli.build_account_parser(subparsers)
+    remote_cli.build_remote_parser(subparsers)
     return parser
 
 
@@ -97,6 +98,8 @@ def main(argv: list[str] | None = None) -> int:
         if handler is None:  # pragma: no cover — argparse required=True already rejects this
             build_parser().error(f"unknown account command: {args.account_command}")
         return handler(args)
+    if args.command == "remote":
+        return remote_cli.run_remote_update(args)
     if args.command != "serve":  # pragma: no cover — argparse required=True already rejects this
         build_parser().error(f"unknown command: {args.command}")
     try:

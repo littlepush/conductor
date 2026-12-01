@@ -3,15 +3,14 @@
 The three commands drive the local podium management API over loopback HTTP
 (the same endpoints stand uses), so they work everywhere stand does not:
 
-    podium account login                 # start a device authorization
+    podium account login --site https://conductor.example
     podium account login --device-name "CI runner"
     podium account status                # show the account / connection state
     podium account logout                # remove the device from the conductor
 
 All commands accept --host/--port (mirroring PODIUM_HOST / PODIUM_PORT; a
-wildcard listen address is dialed through the loopback). `login` opens the
-verification URL in a browser and waits until the account is approved or the
-device code expires.
+wildcard listen address is dialed through the loopback). ``login`` prints the
+verification URL before optionally opening it and waits for approval.
 """
 
 from __future__ import annotations
@@ -58,6 +57,32 @@ def build_account_parser(subparsers: argparse._SubParsersAction) -> None:
     login.add_argument(
         "--device-name",
         help="Name shown on the conductor approval page (default: this machine's host name)",
+    )
+    login.add_argument(
+        "--site",
+        help="HTTPS Site origin (uses the saved address when omitted)",
+    )
+    login.add_argument(
+        "--no-browser",
+        action="store_true",
+        help="Print the verification URL without trying to open a local browser",
+    )
+
+
+def build_remote_parser(subparsers: argparse._SubParsersAction) -> None:
+    """Register ``podium remote enable|disable``."""
+    remote = subparsers.add_parser(
+        "remote",
+        help="Enable or disable the Site connection of the local podium",
+    )
+    commands = remote.add_subparsers(dest="remote_command", required=True, metavar="command")
+    for name in ("enable", "disable"):
+        sub = commands.add_parser(name, help=f"{name} remote access")
+        sub.add_argument("--host", help="podium listen address")
+        sub.add_argument("--port", type=int, help="podium listen port")
+    commands.choices["enable"].add_argument(
+        "--device-name",
+        help="Name registered at the Site (uses the login name when omitted)",
     )
 
 
@@ -144,18 +169,22 @@ def run_account_login(args: argparse.Namespace) -> int:
     """`podium account login`: create the authorization, open the browser, wait."""
     device_name = args.device_name or socket.gethostname()
     status, body = _request(
-        "POST", "/api/conductor/account/login", args, payload={"device_name": device_name}
+        "POST",
+        "/api/conductor/account/login",
+        args,
+        payload={"device_name": device_name, "site_url": getattr(args, "site", None)},
     )
     if status != 201 or not isinstance(body, dict):
         print(f"podium account: login failed: {_error_message(body, status)}", file=sys.stderr)
         return 1
     verification_url = body.get("verification_url", "")
-    print("Approve this device in a browser signed in to your conductor account:")
+    print("Open this link to sign in and approve this Podium:")
     print(f"  {verification_url}")
     if body.get("user_code"):
         print(f"Confirmation code: {body['user_code']}")
-    if verification_url:
-        # Best effort only; headless environments keep the printed URL.
+    if body.get("expires_at"):
+        print(f"Expires at: {body['expires_at']}")
+    if verification_url and not getattr(args, "no_browser", False):
         with contextlib.suppress(Exception):
             webbrowser.open(verification_url)
     print("Waiting for the approval ...")
@@ -165,7 +194,8 @@ def run_account_login(args: argparse.Namespace) -> int:
         poll_status, poll_body = _request("GET", "/api/conductor/account", args)
         if poll_status != 200 or not isinstance(poll_body, dict):
             continue
-        if poll_body.get("account_email"):
+        account_status = poll_body.get("account_status")
+        if account_status == "signed_in":
             print(f"Signed in as {poll_body['account_email']}.")
             if poll_body.get("connection_status") == "connected":
                 print("The remote connection to the conductor is live.")
@@ -175,6 +205,12 @@ def run_account_login(args: argparse.Namespace) -> int:
                     "enable remote access to connect (stand settings or PUT /api/conductor/remote)."
                 )
             return 0
+        if account_status in ("signed_out", "expired"):
+            print(
+                "podium account: login did not complete; start a new login or sign out first",
+                file=sys.stderr,
+            )
+            return 1
     print(
         "podium account: the approval did not arrive in time; the request may have expired, "
         "run the command again",
@@ -194,6 +230,7 @@ def run_account_status(args: argparse.Namespace) -> int:
     print(f"Conductor:     {body.get('conductor_url') or '(not set)'}")
     email = body.get("account_email")
     print(f"Account:       {email if email else '(not signed in)'}")
+    print(f"Account state: {body.get('account_status')}")
     if body.get("service_id"):
         print(f"Service id:    {body['service_id']}")
     print(f"Connection:    {body.get('connection_status')}")
@@ -208,3 +245,29 @@ def run_account_logout(args: argparse.Namespace) -> int:
         return 0
     print(f"podium account: logout failed: {_error_message(body, status)}", file=sys.stderr)
     return 1
+
+
+def run_remote_update(args: argparse.Namespace) -> int:
+    """``podium remote enable|disable``: update the local remote switch."""
+    status, current = _request("GET", "/api/conductor/account", args)
+    if status != 200 or not isinstance(current, dict):
+        print(f"podium remote: status failed: {_error_message(current, status)}", file=sys.stderr)
+        return 1
+    enabled = args.remote_command == "enable"
+    payload = {
+        "remote_enabled": enabled,
+        "conductor_url": current.get("conductor_url"),
+    }
+    device_name = getattr(args, "device_name", None)
+    if device_name is not None:
+        payload["device_name"] = device_name
+    status, body = _request("PUT", "/api/conductor/remote", args, payload=payload)
+    if status != 200 or not isinstance(body, dict):
+        print(f"podium remote: update failed: {_error_message(body, status)}", file=sys.stderr)
+        return 1
+    state = "enabled" if enabled else "disabled"
+    print(f"Remote access is {state}.")
+    print(f"Connection: {body.get('connection_status')}")
+    if body.get("service_id"):
+        print(f"Service id: {body['service_id']}")
+    return 0

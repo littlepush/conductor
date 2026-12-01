@@ -3,8 +3,7 @@
 The fake speaks the two podium-facing surfaces the connector and the manager
 consume:
 
-- the device authorization endpoints (`POST /api/conductor/device-codes`,
-  `POST /api/conductor/device-codes/poll`, `DELETE /api/conductor/devices/{id}`);
+- account login, reverse-token registration, and revocation endpoints;
 - the `/connect/v1` tunnel: it checks the bearer token, answers the hello
   with a ready frame and then hands the session to a test-supplied script.
 
@@ -26,7 +25,12 @@ from aiohttp import WSMsgType, web
 
 from podium.remote.protocol import decode_frame, encode_frame
 
-SERVICE_ID = "svc-fake-conductor"
+ACCOUNT_ID = "11111111-1111-4111-8111-111111111111"
+DEVICE_ID = "22222222-2222-4222-8222-222222222222"
+SERVICE_ID = "33333333-3333-4333-8333-333333333333"
+PAT = "pat-fake-token"
+REVERSE_TOKEN = "reverse-fake-token"
+PAT_EXPIRES_AT = "2030-01-01T00:00:00.000Z"
 
 
 class TunnelSession:
@@ -73,14 +77,14 @@ class FakeConductor:
     def __init__(
         self,
         *,
-        device_token: str = "dt-fake-token",
-        device_id: str = "dev-fake-1",
+        reverse_token: str = REVERSE_TOKEN,
+        device_id: str = DEVICE_ID,
         poll_interval: float = 0.05,
         code_expires_at: str = "2030-01-01T00:00:00.000Z",
         poll_delay: float = 0.0,
         on_tunnel: Callable[[TunnelSession], Any] | None = None,
     ) -> None:
-        self.device_token = device_token
+        self.reverse_token = reverse_token
         self.device_id = device_id
         self.poll_interval = poll_interval
         self.code_expires_at = code_expires_at
@@ -96,9 +100,13 @@ class FakeConductor:
             "created_device_names": [],
             "delete_attempts": 0,
             "poll_attempts": 0,
+            "registrations": [],
+            "pat_revoked": False,
         }
         self.app.router.add_post("/api/conductor/device-codes", self._create_code)
         self.app.router.add_post("/api/conductor/device-codes/poll", self._poll)
+        self.app.router.add_post("/api/conductor/reverse-tokens", self._register)
+        self.app.router.add_delete("/api/conductor/app-tokens/current", self._revoke_pat)
         self.app.router.add_delete("/api/conductor/devices/{device_id}", self._delete_device)
         self.app.router.add_get("/connect/v1", self._connect)
 
@@ -137,20 +145,45 @@ class FakeConductor:
             return web.json_response(
                 {
                     "status": "approved",
-                    "account_email": "user@example.com",
-                    "device_id": self.device_id,
-                    "service_id": SERVICE_ID,
-                    "device_token": self.device_token,
+                    "token": PAT,
+                    "expires_at": PAT_EXPIRES_AT,
+                    "user": {"id": ACCOUNT_ID, "email": "user@example.com"},
                 }
             )
         return web.json_response({"status": "pending"})
 
+    async def _register(self, request: web.Request) -> web.Response:
+        if request.headers.get("Authorization", "") != f"Bearer {PAT}":
+            return web.json_response(
+                {"error": {"code": "unauthorized", "message": "bad personal access token"}},
+                status=401,
+            )
+        body = await request.json()
+        self.state["registrations"].append(body)
+        return web.json_response(
+            {
+                "device_id": self.device_id,
+                "service_id": SERVICE_ID,
+                "reverse_token": self.reverse_token,
+            },
+            status=201 if len(self.state["registrations"]) == 1 else 200,
+        )
+
+    async def _revoke_pat(self, request: web.Request) -> web.Response:
+        if request.headers.get("Authorization", "") != f"Bearer {PAT}":
+            return web.json_response(
+                {"error": {"code": "unauthorized", "message": "bad personal access token"}},
+                status=401,
+            )
+        self.state["pat_revoked"] = True
+        return web.Response(status=204)
+
     async def _delete_device(self, request: web.Request) -> web.Response:
         self.state["delete_attempts"] += 1
         auth = request.headers.get("Authorization", "")
-        if auth != f"Bearer {self.device_token}":
+        if auth != f"Bearer {self.reverse_token}":
             return web.json_response(
-                {"error": {"code": "unauthorized", "message": "bad device token"}}, status=401
+                {"error": {"code": "unauthorized", "message": "bad reverse token"}}, status=401
             )
         if request.match_info["device_id"] != self.device_id:
             return web.json_response(
@@ -173,9 +206,9 @@ class FakeConductor:
 
     async def _connect(self, request: web.Request) -> web.StreamResponse:
         auth = request.headers.get("Authorization", "")
-        if auth != f"Bearer {self.device_token}":
+        if auth != f"Bearer {self.reverse_token}":
             return web.json_response(
-                {"error": {"code": "unauthorized", "message": "device token rejected"}},
+                {"error": {"code": "unauthorized", "message": "reverse token rejected"}},
                 status=401,
             )
         ws = web.WebSocketResponse(max_msg_size=0)
