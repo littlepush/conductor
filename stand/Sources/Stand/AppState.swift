@@ -64,6 +64,47 @@ enum OperatorEntry: Equatable {
 }
 
 
+struct ConductorAlert: Equatable {
+    let title: String
+    let message: String
+    let copyText: String?
+
+    static func loginFailure(_ error: PodiumClient.CommandError) -> ConductorAlert {
+        switch error {
+        case .unauthorized:
+            return ConductorAlert(
+                title: "Could not sign in to Conductor",
+                message: "podium rejected the local credential. Check the credentials in Settings.",
+                copyText: nil
+            )
+        case .unreachable:
+            return ConductorAlert(
+                title: "Could not sign in to Conductor",
+                message: "podium is not reachable. Start podium and try again.",
+                copyText: nil
+            )
+        case .denied(let message):
+            let guidance = message.contains("Site address is required")
+                ? "\n\nOpen Settings and enter the Conductor URL before trying again."
+                : ""
+            return ConductorAlert(
+                title: "Could not sign in to Conductor",
+                message: message + guidance,
+                copyText: nil
+            )
+        }
+    }
+
+    static func browserFailure(_ start: LoginStart) -> ConductorAlert {
+        ConductorAlert(
+            title: "Open the Conductor sign-in link",
+            message: "Stand could not open the browser. Copy this link and open it before \(start.expiresAt):\n\n\(start.verificationUrl)",
+            copyText: start.verificationUrl
+        )
+    }
+}
+
+
 final class StandAppState: ObservableObject {
 
     @Published private(set) var status: StandStatus = .stopped
@@ -76,6 +117,8 @@ final class StandAppState: ObservableObject {
 
     @Published private(set) var conductorAccount: ConductorAccountSnapshot?
 
+    @Published private(set) var conductorActionInProgress = false
+
     let settingsStore: SettingsStore
 
 
@@ -83,6 +126,10 @@ final class StandAppState: ObservableObject {
     let supervisor: Supervisor
     let poller: StatusPoller
     let notifier: Notifier
+
+    private let accountClient: PodiumClient
+    private let openURL: (URL) -> Bool
+    private let presentConductorAlert: (ConductorAlert) -> Void
 
 
     private(set) lazy var settingsWindowController = SettingsWindowController(appState: self)
@@ -96,13 +143,19 @@ final class StandAppState: ObservableObject {
         supervisor: Supervisor,
         poller: StatusPoller,
         notifier: Notifier,
-        llmConfigFile: LlmConfigFile = LlmConfigFile(fileURL: StandPaths.llmConfigFile)
+        llmConfigFile: LlmConfigFile = LlmConfigFile(fileURL: StandPaths.llmConfigFile),
+        accountClient: PodiumClient = PodiumClient(),
+        openURL: @escaping (URL) -> Bool = { NSWorkspace.shared.open($0) },
+        presentConductorAlert: @escaping (ConductorAlert) -> Void = StandAppState.showConductorAlert
     ) {
         self.settingsStore = settingsStore
         self.llmConfigFile = llmConfigFile
         self.supervisor = supervisor
         self.poller = poller
         self.notifier = notifier
+        self.accountClient = accountClient
+        self.openURL = openURL
+        self.presentConductorAlert = presentConductorAlert
         supervisor.$state
             .receive(on: DispatchQueue.main)
             .sink { [weak self] state in
@@ -190,34 +243,48 @@ final class StandAppState: ObservableObject {
 
 
     var canSignInToConductor: Bool {
-        conductorAccount?.accountEmail == nil && conductorAccount != nil
+        guard let account = conductorAccount, !conductorActionInProgress else { return false }
+        return account.accountStatus == .signedOut || account.accountStatus == .expired
     }
 
 
     var canSignOutFromConductor: Bool {
-        conductorAccount?.accountEmail != nil
+        guard let account = conductorAccount, !conductorActionInProgress else { return false }
+        return account.accountStatus == .signedIn || account.accountStatus == .expired
+    }
+
+
+    var canChangeConductorRemoteAccess: Bool {
+        guard let account = conductorAccount, !conductorActionInProgress else { return false }
+        return account.accountStatus != .signingIn
     }
 
 
 
     func signInToConductor() {
+        guard canSignInToConductor, let account = conductorAccount else { return }
+        conductorActionInProgress = true
         let settings = supervisor.settingsProvider()
-        DispatchQueue.global().async {
-            let client = PodiumClient()
-            let result = client.startLogin(
+        DispatchQueue.global().async { [weak self] in
+            guard let self else { return }
+            let result = self.accountClient.startLogin(
                 host: DialHost.dial(settings.host),
                 port: settings.port,
                 settings: settings,
-                deviceName: Host.current().localizedName ?? "This Mac"
+                deviceName: Self.deviceName,
+                siteURL: account.conductorUrl
             )
             DispatchQueue.main.async {
+                self.conductorActionInProgress = false
                 switch result {
                 case .success(let start):
-                    if let url = URL(string: start.verificationUrl) {
-                        NSWorkspace.shared.open(url)
+                    self.poller.pollAccountNow()
+                    guard let url = URL(string: start.verificationUrl), self.openURL(url) else {
+                        self.presentConductorAlert(.browserFailure(start))
+                        return
                     }
-                case .failure:
-                    break
+                case .failure(let error):
+                    self.presentConductorAlert(.loginFailure(error))
                 }
             }
         }
@@ -225,14 +292,57 @@ final class StandAppState: ObservableObject {
 
 
     func signOutFromConductor() {
+        guard canSignOutFromConductor else { return }
+        conductorActionInProgress = true
         let settings = supervisor.settingsProvider()
         DispatchQueue.global().async { [weak self] in
-            let client = PodiumClient()
-            let result = client.signOut(host: DialHost.dial(settings.host), port: settings.port, settings: settings)
+            guard let self else { return }
+            let result = self.accountClient.signOut(
+                host: DialHost.dial(settings.host),
+                port: settings.port,
+                settings: settings
+            )
             DispatchQueue.main.async {
-                guard let self else { return }
-                if case .success = result {
+                self.conductorActionInProgress = false
+                switch result {
+                case .success:
+                    self.poller.pollAccountNow()
+                case .failure(let error):
+                    self.presentConductorAlert(Self.commandAlert(
+                        title: "Could not remove the Conductor account",
+                        error: error
+                    ))
+                }
+            }
+        }
+    }
 
+
+    func setConductorRemoteAccessEnabled(_ enabled: Bool) {
+        guard canChangeConductorRemoteAccess, let account = conductorAccount else { return }
+        conductorActionInProgress = true
+        let settings = supervisor.settingsProvider()
+        DispatchQueue.global().async { [weak self] in
+            guard let self else { return }
+            let result = self.accountClient.applyRemoteSettings(
+                host: DialHost.dial(settings.host),
+                port: settings.port,
+                settings: settings,
+                remoteEnabled: enabled,
+                conductorUrl: account.conductorUrl ?? "",
+                deviceName: Self.deviceName
+            )
+            DispatchQueue.main.async {
+                self.conductorActionInProgress = false
+                switch result {
+                case .success(let snapshot):
+                    self.conductorAccount = snapshot
+                    self.poller.pollAccountNow()
+                case .failure(let error):
+                    self.presentConductorAlert(Self.commandAlert(
+                        title: "Could not change remote access",
+                        error: error
+                    ))
                     self.poller.pollAccountNow()
                 }
             }
@@ -247,8 +357,8 @@ final class StandAppState: ObservableObject {
     ) {
         let settings = supervisor.settingsProvider()
         DispatchQueue.global().async { [weak self] in
-            let client = PodiumClient()
-            let result = client.applyRemoteSettings(
+            guard let self else { return }
+            let result = self.accountClient.applyRemoteSettings(
                 host: DialHost.dial(settings.host),
                 port: settings.port,
                 settings: settings,
@@ -257,10 +367,11 @@ final class StandAppState: ObservableObject {
             )
             DispatchQueue.main.async {
                 switch result {
-                case .success:
+                case .success(let snapshot):
+                    self.conductorAccount = snapshot
                     completion(nil)
 
-                    self?.poller.pollAccountNow()
+                    self.poller.pollAccountNow()
                 case .failure(.denied(let message)):
                     completion(message)
                 case .failure(.unauthorized):
@@ -269,6 +380,53 @@ final class StandAppState: ObservableObject {
                     completion("podium is not reachable; start it first")
                 }
             }
+        }
+    }
+
+
+    private static var deviceName: String {
+        Host.current().localizedName ?? "This Mac"
+    }
+
+
+    private static func commandAlert(
+        title: String,
+        error: PodiumClient.CommandError
+    ) -> ConductorAlert {
+        switch error {
+        case .unauthorized:
+            return ConductorAlert(
+                title: title,
+                message: "podium rejected the local credential. Check the credentials in Settings.",
+                copyText: nil
+            )
+        case .unreachable:
+            return ConductorAlert(
+                title: title,
+                message: "podium is not reachable. Start podium and try again.",
+                copyText: nil
+            )
+        case .denied(let message):
+            return ConductorAlert(title: title, message: message, copyText: nil)
+        }
+    }
+
+
+    private static func showConductorAlert(_ notice: ConductorAlert) {
+        let alert = NSAlert()
+        alert.messageText = notice.title
+        alert.informativeText = notice.message
+        alert.alertStyle = .warning
+        if let copyText = notice.copyText {
+            alert.addButton(withTitle: "Copy Link")
+            alert.addButton(withTitle: "Close")
+            if alert.runModal() == .alertFirstButtonReturn {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(copyText, forType: .string)
+            }
+        } else {
+            alert.addButton(withTitle: "OK")
+            alert.runModal()
         }
     }
 

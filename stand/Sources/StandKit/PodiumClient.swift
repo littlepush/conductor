@@ -176,19 +176,38 @@ public struct WaitingHumanTracker: Equatable {
 
 
 
+public enum ConductorAccountStatus: String, Decodable, Equatable {
+    case signedOut = "signed_out"
+    case signingIn = "signing_in"
+    case signedIn = "signed_in"
+    case expired
+}
+
+
+
+public enum ConductorConnectionStatus: String, Decodable, Equatable {
+    case disabled
+    case loginRequired = "login_required"
+    case disconnected
+    case connected
+}
+
+
+
 public struct ConductorAccountSnapshot: Decodable, Equatable {
     public let remoteEnabled: Bool
     public let conductorUrl: String?
     public let accountEmail: String?
     public let serviceId: String?
-    /// disabled / login_required / connected / disconnected
-    public let connectionStatus: String
+    public let accountStatus: ConductorAccountStatus
+    public let connectionStatus: ConductorConnectionStatus
 
     enum CodingKeys: String, CodingKey {
         case remoteEnabled = "remote_enabled"
         case conductorUrl = "conductor_url"
         case accountEmail = "account_email"
         case serviceId = "service_id"
+        case accountStatus = "account_status"
         case connectionStatus = "connection_status"
     }
 }
@@ -199,6 +218,12 @@ public struct LoginStart: Decodable, Equatable {
     public let verificationUrl: String
     public let userCode: String
     public let expiresAt: String
+
+    public init(verificationUrl: String, userCode: String, expiresAt: String) {
+        self.verificationUrl = verificationUrl
+        self.userCode = userCode
+        self.expiresAt = expiresAt
+    }
 
     enum CodingKeys: String, CodingKey {
         case verificationUrl = "verification_url"
@@ -330,12 +355,16 @@ public struct PodiumClient {
         port: Int,
         settings: StandSettings,
         remoteEnabled: Bool,
-        conductorUrl: String
+        conductorUrl: String,
+        deviceName: String? = nil
     ) -> Result<ConductorAccountSnapshot, PodiumClient.CommandError> {
         guard let url = Self.apiURL(host: host, port: port, path: "/api/conductor/remote") else {
             return .failure(.unreachable)
         }
-        let payload: [String: Any] = ["remote_enabled": remoteEnabled, "conductor_url": conductorUrl]
+        var payload: [String: Any] = ["remote_enabled": remoteEnabled, "conductor_url": conductorUrl]
+        if let deviceName {
+            payload["device_name"] = deviceName
+        }
         guard let body = try? JSONSerialization.data(withJSONObject: payload) else {
             return .failure(.unreachable)
         }
@@ -349,12 +378,17 @@ public struct PodiumClient {
         host: String,
         port: Int,
         settings: StandSettings,
-        deviceName: String
+        deviceName: String,
+        siteURL: String? = nil
     ) -> Result<LoginStart, PodiumClient.CommandError> {
         guard let url = Self.apiURL(host: host, port: port, path: "/api/conductor/account/login") else {
             return .failure(.unreachable)
         }
-        guard let body = try? JSONSerialization.data(withJSONObject: ["device_name": deviceName]) else {
+        var payload = ["device_name": deviceName]
+        if let siteURL, !siteURL.isEmpty {
+            payload["site_url"] = siteURL
+        }
+        guard let body = try? JSONSerialization.data(withJSONObject: payload) else {
             return .failure(.unreachable)
         }
         return Self.decodedCommand(from: mutate("POST", url, settings: settings, body: body)) { data in

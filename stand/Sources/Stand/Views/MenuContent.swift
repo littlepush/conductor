@@ -54,11 +54,33 @@ enum MenuLine {
 
 
 
-    static func conductor(_ account: ConductorAccountSnapshot?) -> String {
-        guard let account, account.accountEmail != nil else {
-            return "Conductor: Not signed in"
+    static func conductorAccount(_ account: ConductorAccountSnapshot?) -> String {
+        guard let account else { return "Conductor account: Unavailable" }
+        switch account.accountStatus {
+        case .signedOut:
+            return "Conductor account: Not signed in"
+        case .signingIn:
+            return "Conductor account: Waiting for approval"
+        case .signedIn:
+            return "Conductor account: Signed in"
+        case .expired:
+            return "Conductor account: Sign in again"
         }
-        return account.connectionStatus == "connected" ? "Conductor: Connected" : "Conductor: Disconnected"
+    }
+
+
+    static func conductorConnection(_ account: ConductorAccountSnapshot?) -> String {
+        guard let account else { return "Remote access: Unavailable" }
+        switch account.connectionStatus {
+        case .disabled:
+            return "Remote access: Off"
+        case .loginRequired:
+            return "Remote access: Sign-in required"
+        case .disconnected:
+            return "Remote access: Disconnected"
+        case .connected:
+            return "Remote access: Connected"
+        }
     }
 
 
@@ -91,7 +113,8 @@ struct MenuContent: View {
         statusRow
         Text(MenuLine.turns(appState.stats)).disabled(true)
         Text(MenuLine.tokens(appState.stats)).disabled(true)
-        Text(MenuLine.conductor(appState.conductorAccount)).disabled(true)
+        Text(MenuLine.conductorAccount(appState.conductorAccount)).disabled(true)
+        Text(MenuLine.conductorConnection(appState.conductorAccount)).disabled(true)
         Divider()
         openConsoleItem
         if !appState.operatorEntries.isEmpty {
@@ -99,15 +122,20 @@ struct MenuContent: View {
         }
 
         if appState.canSignInToConductor {
-            Button("Sign in…") {
+            Button(appState.conductorAccount?.accountStatus == .expired ? "Sign in again…" : "Sign in…") {
                 appState.signInToConductor()
             }
         }
         if appState.canSignOutFromConductor {
-            Button("Sign out") {
+            Button(appState.conductorAccount?.accountStatus == .expired ? "Remove account" : "Sign out") {
                 appState.signOutFromConductor()
             }
         }
+        Toggle("Enable Remote Access", isOn: Binding(
+            get: { appState.conductorAccount?.remoteEnabled ?? false },
+            set: { appState.setConductorRemoteAccessEnabled($0) }
+        ))
+        .disabled(!appState.canChangeConductorRemoteAccess)
         Divider()
         Button("Settings…") {
             appState.openSettings()

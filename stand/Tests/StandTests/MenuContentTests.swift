@@ -156,36 +156,57 @@ final class MenuContentTests: XCTestCase {
 
 
 
-    func testConductorLineShowsNotSignedInWhenNoSnapshot() {
-        XCTAssertEqual(MenuLine.conductor(nil), "Conductor: Not signed in")
+    func testConductorLinesShowUnavailableWhenNoSnapshot() {
+        XCTAssertEqual(MenuLine.conductorAccount(nil), "Conductor account: Unavailable")
+        XCTAssertEqual(MenuLine.conductorConnection(nil), "Remote access: Unavailable")
     }
 
     func testConductorLineShowsNotSignedInWhenNoAccount() throws {
-        let account = try makeAccount(email: nil, status: "login_required")
-        XCTAssertEqual(MenuLine.conductor(account), "Conductor: Not signed in")
+        let account = try makeAccount(accountStatus: "signed_out", connectionStatus: "disabled")
+        XCTAssertEqual(MenuLine.conductorAccount(account), "Conductor account: Not signed in")
+        XCTAssertEqual(MenuLine.conductorConnection(account), "Remote access: Off")
     }
 
-    func testConductorLineShowsConnected() throws {
-        let account = try makeAccount(email: "user@example.com", status: "connected")
-        XCTAssertEqual(MenuLine.conductor(account), "Conductor: Connected")
+    func testConductorLinesShowSignedInButRemoteDisabled() throws {
+        let account = try makeAccount(accountStatus: "signed_in", connectionStatus: "disabled")
+        XCTAssertEqual(MenuLine.conductorAccount(account), "Conductor account: Signed in")
+        XCTAssertEqual(MenuLine.conductorConnection(account), "Remote access: Off")
     }
 
-    func testConductorLineShowsDisconnectedWhenTunnelDown() throws {
-        let disconnected = try makeAccount(email: "user@example.com", status: "disconnected")
-        XCTAssertEqual(MenuLine.conductor(disconnected), "Conductor: Disconnected")
+    func testConductorLinesShowWaitingForApproval() throws {
+        let account = try makeAccount(accountStatus: "signing_in", connectionStatus: "disabled")
+        XCTAssertEqual(MenuLine.conductorAccount(account), "Conductor account: Waiting for approval")
+    }
 
-        let disabled = try makeAccount(email: "user@example.com", status: "disabled")
-        XCTAssertEqual(MenuLine.conductor(disabled), "Conductor: Disconnected")
+    func testConductorLinesKeepExpiredAccountSeparateFromLiveTunnel() throws {
+        let account = try makeAccount(accountStatus: "expired", connectionStatus: "connected")
+        XCTAssertEqual(MenuLine.conductorAccount(account), "Conductor account: Sign in again")
+        XCTAssertEqual(MenuLine.conductorConnection(account), "Remote access: Connected")
+    }
+
+    func testConductorConnectionLinesCoverRemoteStates() throws {
+        let required = try makeAccount(accountStatus: "signed_out", connectionStatus: "login_required")
+        XCTAssertEqual(MenuLine.conductorConnection(required), "Remote access: Sign-in required")
+
+        let disconnected = try makeAccount(accountStatus: "signed_in", connectionStatus: "disconnected")
+        XCTAssertEqual(MenuLine.conductorConnection(disconnected), "Remote access: Disconnected")
+
+        let connected = try makeAccount(accountStatus: "signed_in", connectionStatus: "connected")
+        XCTAssertEqual(MenuLine.conductorConnection(connected), "Remote access: Connected")
     }
 
 
-    private func makeAccount(email: String?, status: String) throws -> ConductorAccountSnapshot {
+    private func makeAccount(
+        accountStatus: String,
+        connectionStatus: String
+    ) throws -> ConductorAccountSnapshot {
         let json = """
         {"remote_enabled": true,
          "conductor_url": "https://conductor.example",
-         "account_email": \(email.map { "\"\($0)\"" } ?? "null"),
+         "account_email": "user@example.com",
          "service_id": "svc-1",
-         "connection_status": "\(status)"}
+         "account_status": "\(accountStatus)",
+         "connection_status": "\(connectionStatus)"}
         """
         return try JSONDecoder().decode(ConductorAccountSnapshot.self, from: Data(json.utf8))
     }
