@@ -46,7 +46,7 @@ Bodim/
 │   ├── metadata_service.py   # Provider metadata collection orchestration (single provider collection primitives, assembly reading, collect_full concurrent full collection; Issue #184)
 │   ├── metadata_refresher.py # Background incremental scheduling of metadata (Issue #184): preheating / 1-hour inspection fallback / single-point re-collection on availability flip / manual forced refresh queue, failure backoff (60→120→240→600s), collecting list; workers always running, inspection controlled by config switch
 │   ├── provider_monitor.py   # Regular probe of provider availability (Issue #178): 30s per local probe, broadcast providers_changed frame on flip; each round feeds the latest snapshot to the metadata scheduler (flip single-point re-collection, no row deletion, Issue #184)
-│   ├── llm_title.py          # Session title generation by LLM (2026-11-06): llm.json reloaded every time a session is created, OpenAI compatible /chat/completions client, background task at creation; title_source='llm' only overwrites truncated derived titles, provider titles or user renames received first are ignored (api.md §4.1/§4.3)
+│   ├── llm_title.py          # Session title generation by LLM: stand.json is reloaded for every new session, with llm.json supported for older installations; the OpenAI-compatible /chat/completions client runs in the background, and title_source='llm' only overwrites truncated derived titles (api.md §4.1/§4.3)
 │   ├── extensions.py         # File storage for extension configurations (api.md §19): unpack and verify skills packages / full replacement / read; staging temporary directory lifecycle is cleared on startup
 │   ├── provisioning.py       # Extension configuration synchronization orchestration (api.md §21): fetch layout (metadata config_layout) → compute manifest (AGENTS.md target separation / override mechanism / ledger difference / cleanup instructions) → temporary materials → spawn baton sync → results to database → ledger accounting by (provider, kind); mutex, pending rerun merge
 │   ├── serializers.py        # Row serialization (DB row → API/push frame; shared by internal and api)
@@ -211,7 +211,7 @@ Currently, there are 29 tables in total (28 business tables and the `meta` metad
 > 'sync_runs' Six Tables (api.md §17–§21). Pure brand new tables, no stock data touched.
 > - After 12 (2026-11-06, session title LLM generation) :**No s-Cutting Horse Change**——
 > 'sessions.title_source' is a free-text column, and a new value 'llm' is added (the custom LLM endpoint is in > Headers generated in the background when creating sessions, only overriding 'derived'; api.md §4.1/§4.3),
-> Configured in the '$PODIUM_HOME/llm.json' file (not in the database).
+> Configured by the `llm_*` fields in `$PODIUM_HOME/stand.json` (not in the database). An existing `llm.json` remains a fallback until those fields are saved in the complete configuration.
 > - 13 → 14 (2026-11-07, Issue #65): Delete the 'custom_agents' table (custom agent).
 > feature removed entirely), and cleared the line 'kind='agents'' in 'provision_ledger'.
 > Files distributed to '~/.config/opencode/agents/' are not cleaned up and are handled by the user themselves.
@@ -347,16 +347,16 @@ Podium can connect to Site so a website browser or native client signed in to th
 The code is located in `src/podium/remote/` (see server.py for route assembly, application key `KEY_REMOTE`):
 | Module | Responsibilities |
 | --- | --- |
-| `settings.py` | Persist `<home>/remote.json`: the remote switch plus non-secret Site account and registration metadata; atomic write, 0600 |
+| `settings.py` | Read and update remote fields in the complete `<home>/stand.json` Podium configuration, and persist non-secret Site account and registration metadata in `<home>/remote.json`; atomic writes, 0600 |
 | `credentials.py` | Persist one complete record containing the PAT, reverse token, registration key, and binding metadata. macOS uses a home-specific login Keychain item; other platforms use `<home>/remote-credentials.json` (0600). |
 | `protocol.py` | `/connect/v1` binary frame encoding/decoding (4-byte big-endian header length   JSON header   data payload), request/response header whitelist, proxy path rules (see §11.3) |
 | `connector.py` | Outbound tunnel sessions and reconnect loop; HTTP / WebSocket forwarding to local machine |
 | `manager.py` | Serialize Site login, registration, remote enable/disable, sign-out, credential persistence, tunnel start/stop, and the independent account and connection status values |
 | `api.py` | Local management endpoints `/api/conductor/*` (api.md §22) loopback guard middleware |
 ### 11.2 Connection and Lifecycle
-1. `remote_enabled` defaults to `false`. Device-code login and remote access are separate. Login stores a 30-day PAT and account binding, but it neither creates a service nor starts the tunnel.
-2. Enabling remote access without a registration requires a valid PAT. Podium first persists a random registration key, then exchanges the PAT and that key for stable device and service IDs plus a reverse token. Retrying the same registration key keeps the IDs and replaces the reverse token.
-3. Podium persists the complete registration before setting `remote_enabled=true`. A failed Site request or credential write leaves remote access disabled. Metadata write failure is repaired from the credential record at the next start.
+1. `remote_enabled` defaults to `false`. It is saved with the other Podium configuration fields and does not require an account. Device-code login stores a 30-day PAT and account binding without changing the saved configuration.
+2. When the saved preference is on, login completion and startup evaluate the available credentials. If no registration exists and a valid PAT is available, Podium persists a random registration key, exchanges the PAT and that key for stable device and service IDs plus a reverse token, and starts the connector. Retrying the same registration key keeps the IDs and replaces the reverse token.
+3. A configuration save remains successful when login, registration, or connectivity is not ready. Registration or network failure leaves the saved configuration unchanged. Non-secret account metadata is repaired from the credential record at the next start.
 4. Podium connects to `wss://<site>/connect/v1` with `Authorization: Bearer <reverse_token>`, sends `hello`, and waits for `ready`. Only `ready` changes `connection_status` to `connected`. The account PAT is never sent on this tunnel.
 5. Ping runs every 20 seconds; 60 seconds without valid activity makes the connection offline. A normal disconnection retries after 1/2/4/8/16/30 seconds plus random jitter. A handshake 401 clears only the reverse token and stops automatic connection attempts. The PAT, registration key, account identity, and remote switch remain; the user must explicitly enable remote access again to request a replacement reverse token.
 6. Disabling remote access stops the tunnel while retaining the account and registration. Sign-out stops the tunnel, removes this installation's device with the reverse token, revokes this installation's PAT, and then clears local state. An unreachable Site returns 503 and retains the remaining state so sign-out can be retried.

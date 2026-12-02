@@ -176,6 +176,38 @@ def test_config_priority_matrix(clean_env, monkeypatch, tmp_path):
     assert config.baton_exec == "/opt/cli-baton"
 
 
+def test_persisted_configuration_precedes_defaults_but_not_environment(
+    clean_env, monkeypatch, tmp_path
+):
+    home = tmp_path / "saved-home"
+    home.mkdir()
+    (home / "stand.json").write_text(
+        json.dumps(
+            {
+                "host": "127.0.0.2",
+                "port": 4199,
+                "auth_user": "saved-user",
+                "auth_password": "saved-password",
+                "api_token": "saved-token",
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("PODIUM_HOME", str(home))
+
+    config = load_config()
+    assert config.host == "127.0.0.2"
+    assert config.port == 4199
+    assert config.auth_user == "saved-user"
+    assert config.auth_password == "saved-password"
+    assert config.api_token == "saved-token"
+
+    monkeypatch.setenv("PODIUM_HOST", "127.0.0.3")
+    monkeypatch.setenv("PODIUM_PORT", "4299")
+    assert load_config().host == "127.0.0.3"
+    assert load_config().port == 4299
+
+
 def test_config_home_expands_user(clean_env):
     """--home supports the ~ form and expands it against the HOME environment variable."""
     home = Path(os.environ["HOME"])

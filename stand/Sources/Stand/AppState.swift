@@ -122,7 +122,6 @@ final class StandAppState: ObservableObject {
     let settingsStore: SettingsStore
 
 
-    let llmConfigFile: LlmConfigFile
     let supervisor: Supervisor
     let poller: StatusPoller
     let notifier: Notifier
@@ -143,13 +142,11 @@ final class StandAppState: ObservableObject {
         supervisor: Supervisor,
         poller: StatusPoller,
         notifier: Notifier,
-        llmConfigFile: LlmConfigFile = LlmConfigFile(fileURL: StandPaths.llmConfigFile),
         accountClient: PodiumClient = PodiumClient(),
         openURL: @escaping (URL) -> Bool = { NSWorkspace.shared.open($0) },
         presentConductorAlert: @escaping (ConductorAlert) -> Void = StandAppState.showConductorAlert
     ) {
         self.settingsStore = settingsStore
-        self.llmConfigFile = llmConfigFile
         self.supervisor = supervisor
         self.poller = poller
         self.notifier = notifier
@@ -361,6 +358,7 @@ final class StandAppState: ObservableObject {
     func applyConductorRemoteSettings(
         remoteEnabled: Bool,
         conductorUrl: String,
+        configurationSaved: Bool = false,
         completion: @escaping (String?) -> Void
     ) {
         let settings = supervisor.settingsProvider()
@@ -371,7 +369,8 @@ final class StandAppState: ObservableObject {
                 port: settings.port,
                 settings: settings,
                 remoteEnabled: remoteEnabled,
-                conductorUrl: conductorUrl
+                conductorUrl: conductorUrl,
+                configurationSaved: configurationSaved
             )
             DispatchQueue.main.async {
                 switch result {

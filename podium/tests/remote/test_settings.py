@@ -92,6 +92,30 @@ class TestRemoteSettingsPersistence:
         assert mode == 0o600
         assert not list(tmp_path.glob("*.tmp"))
 
+    def test_failed_configuration_replace_preserves_complete_previous_file(
+        self, tmp_path: Path, monkeypatch
+    ):
+        original = {
+            "host": "127.0.0.1",
+            "port": 4099,
+            "remote_enabled": False,
+            "conductor_url": "https://old.example",
+        }
+        _write(tmp_path / "stand.json", original)
+        settings = RemoteSettings(tmp_path)
+        settings.load()
+        settings.remote_enabled = True
+        settings.conductor_url = "https://new.example"
+
+        def fail_replace(_source, _target) -> None:
+            raise OSError("injected replace failure")
+
+        monkeypatch.setattr("podium.remote.settings.os.replace", fail_replace)
+        with pytest.raises(OSError, match="injected replace failure"):
+            settings.save_configuration()
+
+        assert json.loads((tmp_path / "stand.json").read_text(encoding="utf-8")) == original
+
     def test_malformed_file_raises_instead_of_resetting(self, tmp_path: Path):
         (tmp_path / "remote.json").write_text("not json", encoding="utf-8")
         settings = RemoteSettings(tmp_path)

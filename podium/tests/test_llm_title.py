@@ -113,6 +113,25 @@ def test_load_llm_config_parses_fields(tmp_path) -> None:
     assert path.name == "llm.json"
 
 
+def test_load_llm_config_prefers_complete_podium_configuration(tmp_path) -> None:
+    write_llm_json(tmp_path, model="legacy-model")
+    (tmp_path / "stand.json").write_text(
+        json.dumps(
+            {
+                "llm_base_url": "https://saved.example/v1",
+                "llm_api_key": "saved-key",
+                "llm_model": "saved-model",
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert load_llm_config(tmp_path) == LlmTitleConfig(
+        base_url="https://saved.example/v1",
+        api_key="saved-key",
+        model="saved-model",
+    )
+
+
 def test_load_llm_config_api_key_optional(tmp_path) -> None:
     """Test that load llm config api key optional."""
     write_llm_json(tmp_path, api_key="  ")

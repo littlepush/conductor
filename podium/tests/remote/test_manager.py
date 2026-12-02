@@ -97,6 +97,41 @@ async def test_login_persists_only_pat_until_remote_is_enabled(podium_config, tm
         await runner.cleanup()
 
 
+async def test_login_runs_previously_saved_enabled_configuration(
+    podium_config, tmp_path, monkeypatch
+) -> None:
+    monkeypatch.setattr("podium.remote.connector.RECONNECT_DELAYS_SECONDS", (0.05,))
+    fake = FakeConductor()
+    port, runner = await start_fake_conductor(fake)
+    manager = _manager(podium_config, tmp_path / "home")
+    try:
+        origin = _set_fake_origin(manager, port)
+        manager._settings.remote_enabled = True
+        manager._settings.save()
+        saved_configuration = manager._settings.settings_path.read_bytes()
+        configured = (
+            manager._settings.remote_enabled,
+            manager._settings.conductor_url,
+        )
+
+        await _login(manager, fake)
+        await _wait_for(lambda: manager.status()["connection_status"] == "connected")
+
+        assert len(fake.state["registrations"]) == 1
+        assert (
+            (
+                manager._settings.remote_enabled,
+                manager._settings.conductor_url,
+            )
+            == configured
+            == (True, origin)
+        )
+        assert manager._settings.settings_path.read_bytes() == saved_configuration
+    finally:
+        await manager.stop()
+        await runner.cleanup()
+
+
 async def test_enable_registers_reverse_token_and_connects(
     podium_config, tmp_path, monkeypatch
 ) -> None:
@@ -172,7 +207,7 @@ async def test_restart_repairs_metadata_from_credentials_and_reconnects(
         )
     )
     home.mkdir(parents=True, exist_ok=True)
-    (home / "remote.json").write_text(
+    (home / "stand.json").write_text(
         json.dumps({"remote_enabled": True, "conductor_url": "https://wrong.example"}),
         encoding="utf-8",
     )
@@ -180,10 +215,48 @@ async def test_restart_repairs_metadata_from_credentials_and_reconnects(
     try:
         await manager.start()
         await _wait_for(lambda: manager.status()["connection_status"] == "connected")
-        saved = json.loads((home / "remote.json").read_text(encoding="utf-8"))
-        assert saved["conductor_url"] == origin
-        assert saved["account_id"] == ACCOUNT_ID
-        assert saved["service_id"] == SERVICE_ID
+        saved_config = json.loads((home / "stand.json").read_text(encoding="utf-8"))
+        saved_state = json.loads((home / "remote.json").read_text(encoding="utf-8"))
+        assert saved_config["conductor_url"] == "https://wrong.example"
+        assert saved_state["account_id"] == ACCOUNT_ID
+        assert saved_state["service_id"] == SERVICE_ID
+    finally:
+        await manager.stop()
+        await runner.cleanup()
+
+
+async def test_restart_registers_when_enabled_with_valid_pat(
+    podium_config, tmp_path, monkeypatch
+) -> None:
+    monkeypatch.setattr("podium.remote.connector.RECONNECT_DELAYS_SECONDS", (0.05,))
+    fake = FakeConductor()
+    port, runner = await start_fake_conductor(fake)
+    home = tmp_path / "home"
+    origin = f"http://127.0.0.1:{port}"
+    store = FileCredentialStore(home)
+    await store.set(
+        CredentialRecord(
+            origin=origin,
+            account_id=ACCOUNT_ID,
+            account_email="user@example.com",
+            pat_expires_at=PAT_EXPIRES_AT,
+            device_name="Recovered Podium",
+            pat=PAT,
+            reverse_token=None,
+            registration_key=None,
+            device_id=None,
+            service_id=None,
+        )
+    )
+    manager = _manager(podium_config, home)
+    manager._settings.remote_enabled = True
+    manager._settings.conductor_url = origin
+    manager._settings.save()
+    try:
+        await manager.start()
+        await _wait_for(lambda: manager.status()["connection_status"] == "connected")
+        assert len(fake.state["registrations"]) == 1
+        assert manager.status()["remote_enabled"] is True
     finally:
         await manager.stop()
         await runner.cleanup()
@@ -221,6 +294,16 @@ async def test_reverse_token_401_keeps_account_and_requires_explicit_enable(
         assert record.account_id == ACCOUNT_ID
         assert manager.status()["account_status"] == "signed_in"
         assert manager.status()["remote_enabled"] is True
+
+        await manager.stop()
+        manager = _manager(podium_config, home)
+        await manager.start()
+        await asyncio.sleep(0.1)
+        assert fake.state["registrations"] == []
+
+        await manager.apply_remote_settings(True, None)
+        await _wait_for(lambda: manager.status()["connection_status"] == "connected")
+        assert len(fake.state["registrations"]) == 1
     finally:
         await manager.stop()
         await runner.cleanup()
@@ -258,25 +341,25 @@ async def test_sign_out_settings_failure_keeps_credentials_for_retry(
         await _login(manager, fake)
         manager._settings.remote_enabled = True
         manager._settings.save()
-        real_save = manager._settings.save
+        real_save = manager._settings.save_configuration
 
         def fail_save() -> None:
             raise OSError("injected settings failure")
 
-        monkeypatch.setattr(manager._settings, "save", fail_save)
+        monkeypatch.setattr(manager._settings, "save_configuration", fail_save)
         with pytest.raises(RemoteError) as excinfo:
             await manager.sign_out()
         assert excinfo.value.code == "storage_error"
         assert await manager._credentials.get() is not None
-        interrupted = json.loads((manager._settings.settings_path).read_text(encoding="utf-8"))
+        interrupted = json.loads(manager._settings.settings_path.read_text(encoding="utf-8"))
         assert interrupted["remote_enabled"] is True
 
-        monkeypatch.setattr(manager._settings, "save", real_save)
+        monkeypatch.setattr(manager._settings, "save_configuration", real_save)
         await manager.sign_out()
         assert await manager._credentials.get() is None
         assert manager.status()["account_status"] == "signed_out"
         assert manager.status()["remote_enabled"] is False
-        completed = json.loads((manager._settings.settings_path).read_text(encoding="utf-8"))
+        completed = json.loads(manager._settings.settings_path.read_text(encoding="utf-8"))
         assert completed["remote_enabled"] is False
     finally:
         await manager.stop()
@@ -355,23 +438,57 @@ async def test_settings_write_failure_does_not_enable_connection(
     try:
         _set_fake_origin(manager, port)
         await _login(manager, fake)
-        real_save = manager._settings.save
+        real_save = manager._settings.save_configuration
 
         def fail_save() -> None:
             raise OSError("injected settings failure")
 
-        monkeypatch.setattr(manager._settings, "save", fail_save)
+        monkeypatch.setattr(manager._settings, "save_configuration", fail_save)
         with pytest.raises(RemoteError) as excinfo:
             await manager.apply_remote_settings(True, None)
         assert excinfo.value.status == 500
         assert manager.status()["remote_enabled"] is False
-        assert manager.status()["service_id"] == SERVICE_ID
-        monkeypatch.setattr(manager._settings, "save", real_save)
+        assert manager.status()["service_id"] is None
+        assert fake.state["registrations"] == []
+        monkeypatch.setattr(manager._settings, "save_configuration", real_save)
         await manager.apply_remote_settings(True, None)
         assert manager.status()["remote_enabled"] is True
     finally:
         await manager.stop()
         await runner.cleanup()
+
+
+async def test_running_service_applies_already_saved_configuration_without_rewriting(
+    podium_config, tmp_path, monkeypatch
+) -> None:
+    manager = _manager(podium_config, tmp_path / "home")
+    manager._settings.remote_enabled = True
+    manager._settings.conductor_url = "https://conductor.example"
+    manager._settings.save_configuration()
+    await manager.start()
+
+    def fail_save() -> None:
+        raise AssertionError("the complete configuration must not be written twice")
+
+    monkeypatch.setattr(manager._settings, "save_configuration", fail_save)
+    try:
+        status = await manager.apply_remote_settings(
+            True,
+            "https://conductor.example",
+            configuration_saved=True,
+        )
+        assert status["remote_enabled"] is True
+
+        with pytest.raises(RemoteError) as excinfo:
+            await manager.apply_remote_settings(
+                False,
+                "https://conductor.example",
+                configuration_saved=True,
+            )
+        assert excinfo.value.status == 409
+        assert manager.status()["remote_enabled"] is True
+    finally:
+        await manager.stop()
 
 
 async def test_second_login_while_pending_conflicts(podium_config, tmp_path) -> None:

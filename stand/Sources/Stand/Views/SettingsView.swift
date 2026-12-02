@@ -20,9 +20,6 @@ final class SettingsFormModel: ObservableObject {
     @Published var conductorUrl: String = ""
     @Published var remoteEnabled: Bool = false
     @Published private(set) var remoteAvailable: Bool = false
-    private(set) var remoteBaseline: (enabled: Bool, url: String) = (false, "")
-
-
     private(set) var baseline: StandSettings = .default
 
     private let store: SettingsStore
@@ -47,8 +44,8 @@ final class SettingsFormModel: ObservableObject {
         llmApiKey = settings.llmApiKey ?? ""
         llmModel = settings.llmModel ?? ""
 
-        conductorUrl = remoteBaseline.url
-        remoteEnabled = remoteBaseline.enabled
+        conductorUrl = settings.conductorUrl ?? ""
+        remoteEnabled = settings.remoteEnabled
     }
 
 
@@ -57,26 +54,21 @@ final class SettingsFormModel: ObservableObject {
         remoteAvailable = true
         let url = account.conductorUrl ?? ""
         let hadChanges = hasRemoteChanges
-        remoteBaseline = (enabled: account.remoteEnabled, url: url)
         if !hadChanges {
             conductorUrl = url
             remoteEnabled = account.remoteEnabled
+            baseline.conductorUrl = account.conductorUrl
+            baseline.remoteEnabled = account.remoteEnabled
         }
     }
 
 
     var hasRemoteChanges: Bool {
         remoteAvailable
-            && (remoteEnabled != remoteBaseline.enabled
-                || conductorUrl.trimmingCharacters(in: .whitespaces) != remoteBaseline.url)
+            && (remoteEnabled != baseline.remoteEnabled
+                || conductorUrl.trimmingCharacters(in: .whitespaces)
+                    != (baseline.conductorUrl ?? ""))
     }
-
-
-    func markRemoteSaved(enabled: Bool, url: String) {
-        remoteBaseline = (enabled: enabled, url: url.trimmingCharacters(in: .whitespaces))
-    }
-
-
 
     func markRemoteUnavailable() {
         remoteAvailable = false
@@ -94,7 +86,11 @@ final class SettingsFormModel: ObservableObject {
             notifyWaitingHuman: notifyWaitingHuman,
             llmBaseUrl: llmBaseUrl.isEmpty ? nil : llmBaseUrl,
             llmApiKey: llmApiKey.isEmpty ? nil : llmApiKey,
-            llmModel: llmModel.isEmpty ? nil : llmModel
+            llmModel: llmModel.isEmpty ? nil : llmModel,
+            remoteEnabled: remoteEnabled,
+            conductorUrl: conductorUrl.trimmingCharacters(in: .whitespaces).isEmpty
+                ? nil
+                : conductorUrl.trimmingCharacters(in: .whitespaces)
         )
     }
 
@@ -309,6 +305,7 @@ struct SettingsView: View {
 
         let newSettings = form.current
         let oldSettings = form.baseline
+        let remoteChanged = form.hasRemoteChanges
         do {
             try appState.settingsStore.save(newSettings)
         } catch {
@@ -321,36 +318,23 @@ struct SettingsView: View {
 
 
 
-        if form.hasRemoteChanges {
-            let enabled = form.remoteEnabled
-            let url = form.conductorUrl.trimmingCharacters(in: .whitespaces)
+        if remoteChanged {
+            let enabled = newSettings.remoteEnabled
+            let url = newSettings.conductorUrl ?? ""
             awaitingRemoteSave = true
-            appState.applyConductorRemoteSettings(remoteEnabled: enabled, conductorUrl: url) { error in
+            appState.applyConductorRemoteSettings(
+                remoteEnabled: enabled,
+                conductorUrl: url,
+                configurationSaved: true
+            ) { error in
                 self.awaitingRemoteSave = false
                 if let error {
-                    self.resultMessage = "Remote settings rejected: \(error)"
+                    self.resultMessage = "Saved — podium could not apply remote access: \(error)"
                 } else {
-                    self.form.markRemoteSaved(enabled: enabled, url: url)
                     if self.resultMessage == nil || self.resultMessage?.isEmpty == true {
-                        self.resultMessage = "Remote settings saved"
+                        self.resultMessage = "Saved"
                     }
                 }
-            }
-        }
-
-
-
-
-        var llmWriteError: String?
-        if SettingsValidation.llmConfigChanged(oldSettings, newSettings) {
-            do {
-                try appState.llmConfigFile.write(
-                    baseURL: newSettings.llmBaseUrl,
-                    apiKey: newSettings.llmApiKey,
-                    model: newSettings.llmModel
-                )
-            } catch {
-                llmWriteError = error.localizedDescription
             }
         }
 
@@ -382,11 +366,6 @@ struct SettingsView: View {
                     restartManaged()
                 }
             }
-        }
-
-        if let llmWriteError {
-            resultMessage = (resultMessage.map { $0 + " — " } ?? "Saved — ")
-                + "llm.json update failed: \(llmWriteError)"
         }
     }
 

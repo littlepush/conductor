@@ -139,7 +139,7 @@ In observation-only mode, URLs are constructed according to the same rules (the 
 ## Set Window Save Semantics
 Fields are divided into two layers (`SettingsValidation` inline validation, the only blocking items remaining are ports 1–65535 and Basic username-password pairs; after §3.10 revision, non-loopback hosts no longer require credentials, replaced by the notification line under the Service group — when non-loopback and without credentials, it shows "Will listen on <host> without credentials — everyone on the network can access this podium, including the terminal channel," which disappears once any credential is configured, Apply remains available; when saving, port occupancy is checked and only a warning is given without blocking):
 - **Fields that take effect after restart**: host, port, auth_user, auth_password, api_token — changing these alters the injected environment of the podium subprocess and requires a restart to take effect;
-- **Fields that take effect immediately**: auto_start_podium, notify_waiting_human — only affect the behavior of the stand itself, take effect immediately upon saving, no restart required.
+- **Fields that take effect immediately**: LLM title settings, `remote_enabled`, `conductor_url`, `auto_start_podium`, and `notify_waiting_human`. Stand writes the complete Podium configuration once. It then asks a running Podium to apply the saved remote values; login and registration never complete or rewrite this configuration save.
 Click 'Apply' → Write stand.json (keep 0600, atomic replacement) → Split according to current running status:
 | Current Status | Behavior When Fields Requiring Restart Are Changed |
 | --- | --- |

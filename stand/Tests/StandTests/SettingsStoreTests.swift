@@ -44,12 +44,16 @@ final class SettingsStoreTests: XCTestCase {
         settings.apiToken = "tok-123"
         settings.autoStartPodium = false
         settings.notifyWaitingHuman = false
+        settings.remoteEnabled = true
+        settings.conductorUrl = "https://conductor.example"
         try store.save(settings)
 
         let raw = try String(contentsOf: store.fileURL, encoding: .utf8)
         XCTAssertTrue(raw.contains("\"auth_user\""))
         XCTAssertTrue(raw.contains("\"api_token\""))
         XCTAssertTrue(raw.contains("\"auto_start_podium\""))
+        XCTAssertTrue(raw.contains("\"remote_enabled\""))
+        XCTAssertTrue(raw.contains("\"conductor_url\""))
         XCTAssertFalse(raw.contains("authUser"), "file in should not appear camelCase key name")
 
         XCTAssertEqual(try store.load(), settings)

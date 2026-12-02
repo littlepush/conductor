@@ -93,7 +93,7 @@ Refuse to accept the task when deleted: `400 template_ref_missing`. The new turn
 
 - Conversation title = the first 50 characters of the first prompt's opening paragraph; **if the first prompt has no text block (e.g., pure resource_link) → leave the title empty** (`title NOT NULL DEFAULT ''` as a fallback, harmless behavior);
 - When arranging tasks, upon receiving the first user input, the server records its source turn and writes it into the system artifact `OriginalRequirement`. The text of this artifact is used for the template `extra_inputs`; the original prompt blocks from the source turn are retained as source attachments. Each new turn stores separate startup paths, and the current input is only sent to the first agent of each path. The step of selecting `OriginalRequirement` also obtains its source attachments; if O/N comes from the same source, only one copy of the source attachment is sent.
-- **LLM title generation (added on 2026-11-06, available)**: When '$PODIUM_HOME/llm.json'('{"base_url", "api_key", "model"}') exists and all fields are present, after creating the session, Podium calls the custom endpoint in the background (OpenAI compatible with '/chat/completions' request form; 'base_url' can write base or full endpoint addresses) to generate a short title. Upon success, it overwrites the truncated header ('title_source' sets 'llm') and broadcasts the 'session_title' frame of §7 (source='llm'). If generation fails / endpoint times out (30 seconds), only logs are recorded, the truncated header remains unchanged, and the session itself is unaffected; Requests default with 'chat_template_kwargs: {"enable_thinking": false}' to disable thinking in the thinking model (tested time reduced from 4–5 seconds to within 0.3 seconds, and thinking consumes a large number of response tokens). If the server strictly validates the field rejects it (HTTP 400), it automatically removes it and retries once; If thinking cannot be turned off, there is a safety net—512 response token budget. Remove the inline <think>'' thinking block in content and only take the first line (tested regression on 2026-11-06); Prompts are structured tags, with the first message enclosed inside the '<Conversation message>' tag, clearly stating "only title, no questions in the message" (unformatted prompts have been treated as dialogues by thinking models); The file is reread each time a session is created, and after modification, it takes effect on the next new session (written by the Stand settings window on Mac, manual editing on Linux), without restarting; Only triggered the first time a session is created (resume/append turn does not trigger). Title Who Calls the Shots See the 'title_source' priority in §4.3;
+- **LLM title generation (added on 2026-11-06, available)**: When the `llm_base_url` and `llm_model` fields in `$PODIUM_HOME/stand.json` are present, Podium calls the configured endpoint in the background after creating a session. `llm_api_key` is optional. Existing `llm.json` files remain a fallback until the complete configuration contains any `llm_*` field. The endpoint is OpenAI compatible and may be either a base address or the full `/chat/completions` address. A successful result replaces only a truncated derived title and broadcasts the `session_title` frame from §7 with `source='llm'`. Failure or a 30-second timeout leaves the derived title unchanged. Requests first include `chat_template_kwargs: {"enable_thinking": false}` and retry once without it if the server rejects the field. Responses use a 512-token limit, remove a complete inline `<think>` block, and keep only the first usable line. The configuration is reread for each new session, so a saved change applies without restarting Podium. Resume and append operations do not request another generated title. See the `title_source` priority in §4.3.
 - The user prompt synchronously drops 'messages'('origin=podium') within the publishing request, and after 202 returns, the history is immediately visible.
 ### 4.2 Supplementary turn
 ```bash
@@ -1617,7 +1617,7 @@ Podium can optionally connect to Site for remote Web and native-client access. T
 
 **Security Model**: These four endpoints accept only loopback connections. The loopback check runs before the general `/api/*` credential check, so an external request receives 403 even if it carries the correct local Basic or API-token credential. Configured local credentials still apply to loopback requests. The Site proxy and the Podium connector both reject `/api/conductor/*`, so these endpoints cannot be called through the remote service proxy. Error responses use `{"error": {"code", "message"}}`.
 
-Site account login and remote access are separate operations. Login obtains a personal access token (PAT). Enabling remote access uses the PAT and a durable registration key to obtain a reverse token for `/connect/v1`. A successful login does not enable the remote connection.
+Site account login and remote configuration are separate operations. Login obtains a personal access token (PAT) without changing the saved remote-access preference. When that preference is on, Podium uses the PAT and a durable registration key to obtain a reverse token for `/connect/v1` and starts the connector. When the preference is off, login does not register or connect.
 **Local paths accessible via the proxy** (Conductor only allows the targets listed in the table under the `/p/{service_id}` prefix; connectors perform a second check on local paths using the same rules; paths containing backslashes, empty segments `//`, or `.` / `..` segments are all rejected):
 | Local Path | Allowed Methods | Description |
 |---|---|---|
@@ -1660,14 +1660,21 @@ Any other paths are not within the scope of the proxy; the proxy does not provid
 `account_email` and `service_id` are nullable. A PAT can expire while an existing reverse tunnel remains connected, so callers must display the account and connection states separately.
 ### 22.2 Remote Configuration
 `PUT /api/conductor/remote`, body
-`{"remote_enabled": bool, "conductor_url": string|null, "device_name": string|null}`
+`{"remote_enabled": bool, "conductor_url": string|null, "device_name": string|null, "configuration_saved": bool|null}`
 → **200** with the same object as §22.1. `device_name` is optional; when present, its trimmed length must be 1–80 characters.
+
+`configuration_saved` defaults to `false`, which makes this operation update
+the two remote fields in the complete configuration while preserving every
+other field. Stand sets it to `true` only after it has atomically saved the
+complete configuration. In that form, Podium verifies that the saved remote
+values match the request and applies them without writing the file again; a
+concurrent change returns 409.
 
 `conductor_url` must be an HTTPS origin without user information, a path, a query, or a fragment; a single trailing slash is removed. It may be null only when disabling an unconfigured instance. Changing Site while a login is pending or an account record exists returns 409 and requires sign-out first.
 
-Setting `remote_enabled=false` stops the tunnel but retains the Site account and registration. Setting it to `true` requires a stored account. When no registration exists, Podium requires a valid PAT, uses the saved or supplied device name to request a reverse token, saves that complete registration, and only then enables the switch. A saved registration connects without using the PAT. Registration failure does not report remote access as enabled.
+Setting `remote_enabled=false` saves the preference and stops the tunnel while retaining the Site account and registration. Setting it to `true` saves the preference even when signed out. If a valid account is available and no registration exists, Podium uses the saved or supplied device name to request a reverse token and saves the complete registration. A saved registration connects without using the PAT. Missing credentials, registration failure, or network failure do not undo the saved preference; `account_status` and `connection_status` report why the connector is not ready.
 
-Failures include 400 for invalid fields, 401 for a rejected account credential, 404 when the registered resource is unavailable, 409 when login is required or the Site cannot be changed, 429 from Site registration limits, 503 when Site is unreachable, and 500 when local state cannot be saved. Local API authentication can independently return 401.
+Configuration failures include 400 for invalid fields, 409 when the Site cannot be changed or an already saved configuration no longer matches the request, and 500 when the local file cannot be saved or read. Registration and network failures leave the configuration saved and appear through `account_status` and `connection_status`; they do not turn this configuration response into a failure. Local API authentication can independently return 401.
 ### 22.3 Initiate Login (Browser Device Authorization)
 `POST /api/conductor/account/login`, body
 `{"device_name": string, "site_url": string|null}` → **201**:
@@ -1681,7 +1688,7 @@ Failures include 400 for invalid fields, 401 for a rejected account credential, 
 
 `device_name` is required and its trimmed length must be 1–80 characters. `site_url` is optional and follows the same HTTPS-origin rules as `conductor_url`; when absent, Podium uses the stored Site address. The response intentionally omits the private device code and the polling interval.
 
-Podium keeps the private device code only in memory and polls Site until the five-minute request expires. The verification page preserves the code while the user signs in with password, Google, GitHub, or configured OIDC, then asks the user to approve this Podium. Approval returns one PAT and account identity; it does not create a device or service. Podium reports `signed_in` only after the complete credential record has been stored. Remote access remains disabled unless it was already enabled, and service registration happens only through §22.2.
+Podium keeps the private device code only in memory and polls Site until the five-minute request expires. The verification page preserves the code while the user signs in with password, Google, GitHub, or configured OIDC, then asks the user to approve this Podium. Approval returns one PAT and account identity. Podium reports `signed_in` only after the complete credential record has been stored. Login does not modify `remote_enabled` or `conductor_url`. If the saved preference is on, Podium then registers the service when needed and starts the connector; otherwise it makes no registration request.
 
 Only one login can be pending for a Podium home. Another request or an already valid account returns 409. A missing or invalid Site address or device name returns 400; Site rate limiting is returned as 429; an unreachable Site returns 503. A failed or expired login releases the pending request so the caller can start another one. Re-login may replace the PAT only for the same Site and account. Approval by a different account is rejected and the newly issued PAT is revoked.
 ### 22.4 Log Out
@@ -1713,17 +1720,27 @@ update only the remote switch and print the resulting connection state.
 
 ### 22.6 Persistence and credential boundaries
 
-`<home>/remote.json` contains only the remote switch and non-secret metadata:
-`conductor_url`, `account_id`, `account_email`, `pat_expires_at`,
-`device_name`, `device_id`, and `service_id`. Podium writes it atomically with
-mode 0600.
+`<home>/stand.json` is the complete Podium configuration edited by Stand. It
+includes `remote_enabled` and `conductor_url` with the local listener,
+authentication, and optional LLM title fields. Stand replaces this file
+atomically with mode 0600. Podium also reads it directly at startup and the
+remote management API preserves unrelated fields when updating the remote
+values.
+
+`<home>/remote.json` contains only non-secret account and registration
+metadata: `account_id`, `account_email`, `pat_expires_at`, `device_name`,
+`device_id`, `service_id`, and the explicit reauthorization state. Podium
+writes it atomically with mode 0600. Older files that contain
+`remote_enabled` and `conductor_url` remain readable until the next complete
+configuration save.
 
 The complete credential record also contains the PAT, reverse token, and
 registration key. macOS stores the record in a home-specific login Keychain
 item. Other platforms store it in `<home>/remote-credentials.json` with mode
 0600 and atomic replacement. The local management API never returns these
 three values. On startup, the credential record repairs matching non-secret
-metadata in `remote.json` before a saved remote connection starts.
+metadata in `remote.json` before a saved remote connection starts. Login and
+registration do not rewrite `stand.json`.
 
 ## 23. Inbound Streamable HTTP MCP
 

@@ -64,7 +64,8 @@ final class ConductorAccountClientTests: XCTestCase {
         })
         let result = client.applyRemoteSettings(
             host: "127.0.0.1", port: 4099, settings: .default,
-            remoteEnabled: true, conductorUrl: "https://c.example", deviceName: "Test Mac"
+            remoteEnabled: true, conductorUrl: "https://c.example", deviceName: "Test Mac",
+            configurationSaved: true
         )
         XCTAssertEqual(try result.get().remoteEnabled, true)
         XCTAssertEqual(seenMethod, "PUT")
@@ -73,6 +74,7 @@ final class ConductorAccountClientTests: XCTestCase {
         XCTAssertEqual(payload["remote_enabled"] as? Bool, true)
         XCTAssertEqual(payload["conductor_url"] as? String, "https://c.example")
         XCTAssertEqual(payload["device_name"] as? String, "Test Mac")
+        XCTAssertEqual(payload["configuration_saved"] as? Bool, true)
     }
 
     func testApplyRemoteSettingsSurfacesDeniedMessage() {
@@ -285,7 +287,6 @@ final class ConductorAccountClientTests: XCTestCase {
             supervisor: supervisor,
             poller: poller,
             notifier: Notifier(),
-            llmConfigFile: LlmConfigFile(fileURL: directory.appendingPathComponent("llm.json")),
             accountClient: accountClient,
             openURL: openURL,
             presentConductorAlert: presentAlert

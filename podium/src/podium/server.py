@@ -266,7 +266,7 @@ async def _lifecycle(app: web.Application) -> None:
     app[KEY_BUS] = bus
     app[KEY_METADATA] = metadata_service
     # Remote access (work item 288): settings + credentials load, tunnel start.
-    # A no-op unless remote_enabled is set in $home/remote.json; a corrupt
+    # A no-op unless remote_enabled is set in $home/stand.json; a corrupt
     # settings file logs a warning and keeps the local-only behavior.
     remote_manager = RemoteManager(config)
     try:

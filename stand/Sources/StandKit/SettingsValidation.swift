@@ -11,13 +11,17 @@ public struct SettingsValidationResult: Equatable {
 
     public var llm: String?
 
+    public var remote: String?
+
     public init() {}
 
 
-    public var isValid: Bool { host == nil && port == nil && credentials == nil && llm == nil }
+    public var isValid: Bool {
+        host == nil && port == nil && credentials == nil && llm == nil && remote == nil
+    }
 
 
-    public var firstMessage: String? { host ?? port ?? credentials ?? llm }
+    public var firstMessage: String? { host ?? port ?? credentials ?? llm ?? remote }
 }
 
 
@@ -68,7 +72,26 @@ public enum SettingsValidation {
             result.credentials = "Username and password must be set together"
         }
         result.llm = llmValidationMessage(settings)
+        result.remote = remoteValidationMessage(settings)
         return result
+    }
+
+    public static func remoteValidationMessage(_ settings: StandSettings) -> String? {
+        let text = settings.conductorUrl?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if text.isEmpty {
+            return settings.remoteEnabled ? "Conductor URL is required for remote access" : nil
+        }
+        guard let components = URLComponents(string: text),
+              components.scheme?.lowercased() == "https",
+              components.host?.isEmpty == false,
+              components.user == nil,
+              components.password == nil,
+              components.query == nil,
+              components.fragment == nil,
+              components.path.isEmpty || components.path == "/" else {
+            return "Conductor URL must be an HTTPS address without a path, query, or user information"
+        }
+        return nil
     }
 
 

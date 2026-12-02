@@ -1,6 +1,6 @@
 """Config loading and precedence merging (design doc D4 / D5 / §6.7).
 
-Precedence: CLI argument > environment variable > default value.
+Precedence: CLI argument > environment variable > persisted value > default.
 
 - Environment variables: PODIUM_HOME / PODIUM_HOST / PODIUM_PORT /
   PODIUM_AUTH_USER / PODIUM_AUTH_PASSWORD / PODIUM_API_TOKEN /
@@ -21,6 +21,7 @@ Usage examples:
 
 from __future__ import annotations
 
+import json
 import os
 import sys
 from dataclasses import dataclass
@@ -49,6 +50,7 @@ ENV_SUBMIT_GRACE_SECONDS = "PODIUM_SUBMIT_GRACE_SECONDS"
 DEFAULT_HOST = "0.0.0.0"
 DEFAULT_PORT = 4099
 DEFAULT_BATON_EXEC = "baton"
+PERSISTED_CONFIG_FILENAME = "stand.json"
 
 
 def default_home() -> Path:
@@ -221,6 +223,25 @@ def _env(name: str) -> str | None:
     return value or None
 
 
+def _persisted_config(home: Path) -> dict[str, object]:
+    """Read the Podium settings edited by Stand."""
+    path = home / PERSISTED_CONFIG_FILENAME
+    if not path.is_file():
+        return {}
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ValueError(f"persisted configuration {path} could not be read: {exc}") from exc
+    if not isinstance(raw, dict):
+        raise ValueError(f"persisted configuration {path} is not a JSON object")
+    return raw
+
+
+def _persisted_text(config: dict[str, object], name: str) -> str | None:
+    value = config.get(name)
+    return value.strip() if isinstance(value, str) and value.strip() else None
+
+
 def _optional_positive_number(
     name: str, default: int | float, *, integer: bool
 ) -> int | float | None:
@@ -258,7 +279,14 @@ def load_config(
     port in the environment raises ValueError (the message names the variable;
     the cli layer turns it into a human-readable error exit).
     """
-    host = cli_host or _env(ENV_HOST) or DEFAULT_HOST
+    if cli_home:
+        home = Path(cli_home).expanduser()
+    else:
+        env_home = _env(ENV_HOME)
+        home = Path(env_home).expanduser() if env_home else default_home()
+
+    persisted = _persisted_config(home)
+    host = cli_host or _env(ENV_HOST) or _persisted_text(persisted, "host") or DEFAULT_HOST
 
     port: int | None = cli_port
     if port is None:
@@ -270,17 +298,19 @@ def load_config(
                 raise ValueError(
                     f"environment variable {ENV_PORT} is not a valid port: {env_port!r}"
                 ) from None
+    if port is None:
+        saved_port = persisted.get("port")
+        if saved_port is not None:
+            if not isinstance(saved_port, int) or isinstance(saved_port, bool):
+                raise ValueError("persisted configuration port must be an integer")
+            port = saved_port
     port = port if port is not None else DEFAULT_PORT
 
-    if cli_home:
-        home = Path(cli_home).expanduser()
-    else:
-        env_home = _env(ENV_HOME)
-        home = Path(env_home).expanduser() if env_home else default_home()
-
-    auth_user = cli_auth_user or _env(ENV_AUTH_USER)
-    auth_password = cli_auth_password or _env(ENV_AUTH_PASSWORD)
-    api_token = cli_api_token or _env(ENV_API_TOKEN)
+    auth_user = cli_auth_user or _env(ENV_AUTH_USER) or _persisted_text(persisted, "auth_user")
+    auth_password = (
+        cli_auth_password or _env(ENV_AUTH_PASSWORD) or _persisted_text(persisted, "auth_password")
+    )
+    api_token = cli_api_token or _env(ENV_API_TOKEN) or _persisted_text(persisted, "api_token")
     baton_exec = cli_baton_exec or _env(ENV_BATON_EXEC) or _default_baton_exec()
 
     webroot_raw = cli_webroot or _env(ENV_WEBROOT)

@@ -45,10 +45,12 @@ management, and state-machine details.
 
 ## Runtime behavior
 
-Stand stores its local settings in
-`$HOME/.conductor/podium/stand.json` with owner-only permissions. It uses the
-login shell environment when starting Podium so user-installed provider tools
-remain available.
+Stand edits Podium's complete configuration in
+`$HOME/.conductor/podium/stand.json` with owner-only permissions and atomic
+replacement. The file includes the local listener, authentication, optional
+LLM title settings, and remote-access permission and Site address. Stand uses
+the login shell environment when starting Podium so user-installed provider
+tools remain available.
 
 At startup, Stand checks the configured Podium health endpoint:
 
@@ -84,9 +86,10 @@ status.
 `Sign in…` asks the local Podium to create a five-minute device-code request,
 then opens the returned Site link in the default browser. The Site retains the
 short code while the user signs in with password, Google, GitHub, or configured
-OIDC and approves this Podium. Login alone leaves remote access off. Select
-`Enable Remote Access` afterward to register this Podium and start its outbound
-connection. If the browser cannot be opened, Stand shows the same link and
+OIDC and approves this Podium. Login does not change the saved remote-access
+preference. If that preference is on, Podium registers and starts its outbound
+connection after approval; if it is off, Podium remains disconnected. If the
+browser cannot be opened, Stand shows the same link and
 expiry and offers a Copy Link action. A missing Site address points the user to
 Settings; local authentication, Podium availability, rate-limit, and Site
 errors are shown without reporting a successful login.
@@ -97,9 +100,12 @@ credential; it requests a replacement without discarding the account. Signing
 out removes this Podium registration and account token through Podium before
 the local state is cleared.
 
-The settings window controls local host and port values, authentication, and
-the optional remote connection. Secrets are stored through the platform
-credential store, not in repository files or command output.
+The settings window controls local host and port values, authentication, LLM
+title settings, and the optional remote connection. One Apply validates and
+saves these Podium settings together. Remote access can be saved while signed
+out; account login changes credentials and running state, not the saved
+configuration. Site account and reverse-tunnel secrets are stored through the
+platform credential store, not in repository files or command output.
 
 ## Manual verification
 
@@ -112,9 +118,11 @@ supervision require these checks in addition to `swift test`:
 3. Verify menu and settings layout in light and dark appearances.
 4. Verify that Quit and termination signals leave no managed Podium or Baton
    processes running.
-5. Verify account and connection behavior separately: sign in through a Site
-   page, confirm that remote access stays off, then enable it and wait for
-   Connected. Repeat with the browser-opening operation forced to fail; copy
+5. Verify account and connection behavior separately: save remote access as
+   enabled while signed out, sign in through a Site page, and wait for
+   Connected without applying the settings again. Also verify that signing in
+   while the saved preference is off does not register or connect. Repeat with
+   the browser-opening operation forced to fail; copy
    the displayed link into a browser and confirm that approval still completes.
    Also verify sign-in again for an expired account and re-enable after a
    rejected reverse credential, without exposing any credential.

@@ -20,6 +20,7 @@ logger = logging.getLogger("podium.llm_title")
 _THINK_BLOCK = re.compile(r"<think>.*?</think>", re.DOTALL)
 
 CONFIG_FILE_NAME = "llm.json"
+PODIUM_CONFIG_FILE_NAME = "stand.json"
 
 PROMPT_TEXT_MAX_CHARS = 2000
 TITLE_MAX_CHARS = 50
@@ -62,7 +63,7 @@ class LlmTitleConfig:
 
 
 def load_llm_config(home: Path) -> LlmTitleConfig | None:
-    """Read ``<home>/llm.json``; None means title generation is off this time.
+    """Read the complete Podium configuration, with llm.json as a legacy fallback.
 
     The file is re-read on every session creation (nothing cached at startup),
     which is what makes a settings-window change effective without a restart.
@@ -70,23 +71,40 @@ def load_llm_config(home: Path) -> LlmTitleConfig | None:
     count as off; an empty ``api_key`` is allowed (gateways without
     authentication simply get no Authorization header).
     """
-    path = home / CONFIG_FILE_NAME
+    path = home / PODIUM_CONFIG_FILE_NAME
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
-        return None
+        raw = None
     except (OSError, ValueError):
-        logger.warning("llm.json could not be parsed; no LLM title for this new session: %s", path)
+        logger.warning("Podium configuration could not be parsed; no LLM title: %s", path)
         return None
-    if not isinstance(raw, dict):
+    if raw is not None and not isinstance(raw, dict):
         logger.warning(
-            "the top level of llm.json must be a JSON object; no LLM title for this new session: %s",
+            "the top level of the Podium configuration must be a JSON object: %s",
             path,
         )
         return None
-    base_url = str(raw.get("base_url", "")).strip()
-    api_key = str(raw.get("api_key", "")).strip()
-    model = str(raw.get("model", "")).strip()
+    fields = ("llm_base_url", "llm_api_key", "llm_model")
+    if isinstance(raw, dict) and any(field in raw for field in fields):
+        base_url = str(raw.get("llm_base_url") or "").strip()
+        api_key = str(raw.get("llm_api_key") or "").strip()
+        model = str(raw.get("llm_model") or "").strip()
+    else:
+        path = home / CONFIG_FILE_NAME
+        try:
+            legacy = json.loads(path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return None
+        except (OSError, ValueError):
+            logger.warning("llm.json could not be parsed; no LLM title: %s", path)
+            return None
+        if not isinstance(legacy, dict):
+            logger.warning("the top level of llm.json must be a JSON object: %s", path)
+            return None
+        base_url = str(legacy.get("base_url", "")).strip()
+        api_key = str(legacy.get("api_key", "")).strip()
+        model = str(legacy.get("model", "")).strip()
     if not base_url or not model:
         return None
     return LlmTitleConfig(base_url=base_url, api_key=api_key, model=model)

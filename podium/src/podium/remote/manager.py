@@ -101,7 +101,7 @@ class RemoteManager:
         self._operation_lock = asyncio.Lock()
 
     async def start(self) -> None:
-        """Load durable state, repair metadata, and reconnect when enabled."""
+        """Load durable state and run the saved remote configuration."""
         self._settings.load()
         try:
             self._record = await self._credentials.get()
@@ -111,11 +111,10 @@ class RemoteManager:
         if self._record is not None:
             self._apply_record_metadata(self._record)
             try:
-                self._settings.save()
+                self._settings.save_state()
             except OSError as exc:
                 _logger.warning("remote account metadata could not be repaired: %s", exc)
-        if self._settings.remote_enabled:
-            await self._start_connector_if_registered()
+        await self._activate_saved_remote_access()
 
     async def stop(self) -> None:
         """Stop background work without changing persisted state."""
@@ -196,10 +195,6 @@ class RemoteManager:
                     "conflict",
                     "sign out before changing the Site address",
                 )
-            self._settings.conductor_url = origin
-            self._settings.device_name = normalized_name
-            self._save_settings()
-
             try:
                 body = await self._conductor_request(
                     "POST",
@@ -331,20 +326,25 @@ class RemoteManager:
             self._record = record
             self._apply_record_metadata(record)
             try:
-                self._settings.save()
+                self._settings.save_state()
             except OSError as exc:
                 _logger.warning("account metadata will be repaired at the next start: %s", exc)
             _logger.info("podium signed in to the Site as %s", record.account_email)
+            await self._activate_saved_remote_access()
 
     async def apply_remote_settings(
         self,
         remote_enabled: object,
         conductor_url: object,
         device_name: object = None,
+        *,
+        configuration_saved: object = False,
     ) -> dict[str, Any]:
-        """Persist the remote switch and register or connect when enabled."""
+        """Persist the remote configuration, then apply it to the running service."""
         if not isinstance(remote_enabled, bool):
             raise RemoteError(400, "bad_request", "remote_enabled must be a boolean")
+        if not isinstance(configuration_saved, bool):
+            raise RemoteError(400, "bad_request", "configuration_saved must be a boolean")
         normalized_name = None if device_name is None else _valid_device_name(device_name)
         async with self._operation_lock:
             no_saved_origin = self._record is None and not self._settings.conductor_url
@@ -363,36 +363,78 @@ class RemoteManager:
             if self._record is not None and origin is not None and origin != self._record.origin:
                 raise RemoteError(409, "conflict", "sign out before changing the Site address")
 
-            if not remote_enabled:
-                self._settings.remote_enabled = False
-                self._settings.conductor_url = origin
-                if normalized_name is not None:
-                    self._settings.device_name = normalized_name
-                self._save_settings()
-                await self._stop_connector()
-                return self.status()
-
-            if self._record is None:
-                raise RemoteError(409, "login_required", "sign in before enabling remote access")
-            if not self._registered():
-                if not self._pat_valid():
-                    raise RemoteError(
-                        409, "login_required", "sign in again before enabling remote access"
-                    )
-                await self._register_reverse_token(normalized_name or self._record.device_name)
-
-            previous_enabled = self._settings.remote_enabled
-            self._settings.remote_enabled = True
+            previous = (
+                self._settings.remote_enabled,
+                self._settings.conductor_url,
+                self._settings.device_name,
+            )
+            self._settings.remote_enabled = remote_enabled
             self._settings.conductor_url = origin
+            if normalized_name is not None:
+                self._settings.device_name = normalized_name
             try:
-                self._settings.save()
-            except OSError as exc:
-                self._settings.remote_enabled = previous_enabled
+                if configuration_saved:
+                    persisted = RemoteSettings(self._home)
+                    persisted.load()
+                    persisted_origin = persisted.conductor_url
+                    if persisted_origin is not None:
+                        persisted_origin = normalize_conductor_url(persisted_origin)
+                    if persisted.remote_enabled != remote_enabled or persisted_origin != origin:
+                        raise RemoteError(
+                            409,
+                            "conflict",
+                            "the saved configuration changed before podium could apply it",
+                        )
+                else:
+                    self._settings.save_configuration()
+            except RemoteError:
+                (
+                    self._settings.remote_enabled,
+                    self._settings.conductor_url,
+                    self._settings.device_name,
+                ) = previous
+                raise
+            except (OSError, ValueError) as exc:
+                (
+                    self._settings.remote_enabled,
+                    self._settings.conductor_url,
+                    self._settings.device_name,
+                ) = previous
                 raise RemoteError(
                     500, "storage_error", "remote settings could not be saved"
                 ) from exc
-            await self._start_connector_if_registered()
+
+            if not remote_enabled:
+                await self._stop_connector()
+                return self.status()
+
+            await self._activate_saved_remote_access(
+                device_name=normalized_name,
+                allow_reauthorization=True,
+            )
             return self.status()
+
+    async def _activate_saved_remote_access(
+        self,
+        *,
+        device_name: str | None = None,
+        allow_reauthorization: bool = False,
+    ) -> None:
+        """Register when possible and connect without changing saved configuration."""
+        if not self._settings.remote_enabled:
+            await self._stop_connector()
+            return
+        try:
+            if not self._registered():
+                if self._settings.reauthorization_required and not allow_reauthorization:
+                    return
+                if self._record is None or not self._pat_valid():
+                    return
+                await self._register_reverse_token(device_name or self._record.device_name)
+            await self._start_connector_if_registered()
+        except (RemoteError, aiohttp.ClientError, CredentialStoreError) as exc:
+            message = exc.message if isinstance(exc, RemoteError) else str(exc)
+            _logger.warning("saved remote access could not be started: %s", message)
 
     async def _register_reverse_token(self, device_name: str) -> None:
         """Use the PAT and durable registration key to request a reverse token."""
@@ -451,8 +493,9 @@ class RemoteManager:
             ) from exc
         self._record = registered
         self._apply_record_metadata(registered)
+        self._settings.reauthorization_required = False
         try:
-            self._settings.save()
+            self._settings.save_state()
         except OSError as exc:
             raise RemoteError(
                 500,
@@ -537,9 +580,13 @@ class RemoteManager:
             await self._clear_local_account()
 
     async def _clear_local_account(self) -> None:
-        """Persist the disabled signed-out state before removing credentials."""
+        """Disable remote access and remove the signed-out account state."""
         self._settings.clear_account()
-        self._save_settings()
+        try:
+            self._settings.save_configuration()
+        except OSError as exc:
+            raise RemoteError(500, "storage_error", "remote settings could not be saved") from exc
+        self._save_state()
         try:
             await self._credentials.clear()
         except CredentialStoreError as exc:
@@ -596,11 +643,13 @@ class RemoteManager:
                 await self._credentials.set(stale)
             except CredentialStoreError as exc:
                 _logger.error("rejected reverse credentials could not be cleared: %s", exc)
-                self._settings.remote_enabled = False
-                with contextlib.suppress(OSError):
-                    self._settings.save()
                 return
             self._record = stale
+            self._settings.reauthorization_required = True
+            try:
+                self._settings.save_state()
+            except OSError as exc:
+                _logger.error("remote reauthorization state could not be saved: %s", exc)
             _logger.info("the Site rejected the reverse token; remote access needs authorization")
 
     def _resolve_origin(self, candidate: object) -> str:
@@ -622,7 +671,6 @@ class RemoteManager:
 
     def _apply_record_metadata(self, record: CredentialRecord) -> None:
         self._settings.apply_credential_metadata(
-            origin=record.origin,
             account_id=record.account_id,
             account_email=record.account_email,
             pat_expires_at=record.pat_expires_at,
@@ -631,11 +679,11 @@ class RemoteManager:
             service_id=record.service_id,
         )
 
-    def _save_settings(self) -> None:
+    def _save_state(self) -> None:
         try:
-            self._settings.save()
+            self._settings.save_state()
         except OSError as exc:
-            raise RemoteError(500, "storage_error", "remote settings could not be saved") from exc
+            raise RemoteError(500, "storage_error", "account state could not be saved") from exc
 
     async def _best_effort_revoke_pat(self, origin: str, token: str) -> None:
         with contextlib.suppress(RemoteError, aiohttp.ClientError):

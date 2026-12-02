@@ -68,7 +68,7 @@ async def test_login_accepts_site_url_and_reports_site_errors(podium_config) -> 
 
 
 @pytest.mark.asyncio
-async def test_remote_enable_requires_login_but_disable_can_save_site(podium_config) -> None:
+async def test_remote_configuration_saves_while_signed_out(podium_config) -> None:
     async with running_podium(podium_config) as pod, aiohttp.ClientSession() as session:
         endpoint = f"{pod.base_url}/api/conductor/remote"
         payload = {
@@ -81,8 +81,12 @@ async def test_remote_enable_requires_login_but_disable_can_save_site(podium_con
             assert (await response.json())["conductor_url"] == "https://conductor.example"
         payload["remote_enabled"] = True
         async with session.put(endpoint, json=payload) as response:
-            assert response.status == 409
-            assert (await response.json())["error"]["code"] == "login_required"
+            assert response.status == 200
+            body = await response.json()
+            assert body["remote_enabled"] is True
+            assert body["conductor_url"] == "https://conductor.example"
+            assert body["account_status"] == "signed_out"
+            assert body["connection_status"] == "login_required"
 
 
 @pytest.mark.asyncio

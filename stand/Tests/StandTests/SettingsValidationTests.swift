@@ -235,6 +235,25 @@ final class SettingsValidationTests: XCTestCase {
     }
 
 
+    func testRemoteAccessRequiresValidHttpsAddress() {
+        var missing = StandSettings.default
+        missing.remoteEnabled = true
+        XCTAssertEqual(
+            SettingsValidation.validate(missing).remote,
+            "Conductor URL is required for remote access"
+        )
+
+        var invalid = StandSettings.default
+        invalid.conductorUrl = "http://conductor.example/path"
+        XCTAssertNotNil(SettingsValidation.validate(invalid).remote)
+
+        var valid = StandSettings.default
+        valid.remoteEnabled = true
+        valid.conductorUrl = "https://conductor.example"
+        XCTAssertNil(SettingsValidation.validate(valid).remote)
+    }
+
+
     func testLlmConfigChangedDetectsEachField() {
         var newUrl = StandSettings.default
         newUrl.llmBaseUrl = "https://llm.example.com/v1"

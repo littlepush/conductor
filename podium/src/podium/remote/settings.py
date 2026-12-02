@@ -1,14 +1,16 @@
-"""The persisted remote-access settings (design doc §5, §6).
+"""The persisted remote-access configuration and account metadata.
 
-The state lives in `<home>/remote.json` inside the existing restricted data
-directory. Secrets are stored through ``podium.remote.credentials``. This
-file contains the remote switch and non-secret account and registration
-metadata used by the local status API.
+The user configuration lives in ``<home>/stand.json`` with the other Podium
+settings edited by Stand. Non-secret account and registration metadata lives
+in ``<home>/remote.json``. Secrets are stored through
+``podium.remote.credentials``.
 
-File shape:
-    {"remote_enabled": false, "conductor_url": null, "account_id": null,
-     "account_email": null, "pat_expires_at": null, "device_name": null,
-     "device_id": null, "service_id": null}
+Configuration fields:
+    {"remote_enabled": false, "conductor_url": null}
+
+Account metadata fields:
+    {"account_id": null, "account_email": null, "pat_expires_at": null,
+     "device_name": null, "device_id": null, "service_id": null}
 
 Usage examples:
     settings = RemoteSettings(Path.home() / ".conductor" / "podium")
@@ -25,7 +27,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
 
-SETTINGS_FILENAME = "remote.json"
+CONFIG_FILENAME = "stand.json"
+STATE_FILENAME = "remote.json"
 
 
 def normalize_conductor_url(raw: object) -> str:
@@ -56,13 +59,11 @@ def normalize_conductor_url(raw: object) -> str:
 
 @dataclass
 class RemoteSettings:
-    """The persisted remote-access configuration (everything but the token).
+    """The persisted remote configuration and non-secret account metadata.
 
     A missing file means the defaults (remote access fully off). A malformed
-    file raises on load instead of being silently reset: the file carries the
-    authorization identity, and overwriting it could silently strand an
-    account; the manager startup logs the error and the feature stays off
-    until the file is fixed or removed by hand.
+    file raises on load instead of being silently reset. The manager startup
+    logs the error and the feature stays off until the file is corrected.
     """
 
     home: Path
@@ -74,52 +75,73 @@ class RemoteSettings:
     device_name: str | None = None
     device_id: str | None = None
     service_id: str | None = None
+    reauthorization_required: bool = False
 
     @property
     def settings_path(self) -> Path:
-        """The JSON file inside the podium data directory."""
-        return self.home / SETTINGS_FILENAME
+        """The Podium configuration file edited by Stand."""
+        return self.home / CONFIG_FILENAME
+
+    @property
+    def state_path(self) -> Path:
+        """The non-secret account metadata file."""
+        return self.home / STATE_FILENAME
 
     def load(self) -> None:
         """Replace the in-memory values with the persisted ones (defaults when no file)."""
-        path = self.settings_path
-        if not path.is_file():
-            self.remote_enabled = False
-            self.conductor_url = None
-            self.account_id = None
-            self.account_email = None
-            self.pat_expires_at = None
-            self.device_name = None
-            self.device_id = None
-            self.service_id = None
-            return
-        raw = json.loads(path.read_text(encoding="utf-8"))
-        if not isinstance(raw, dict):
-            raise ValueError(f"{path} is not a JSON object")
-        self.remote_enabled = bool(raw.get("remote_enabled", False))
-        self.conductor_url = raw.get("conductor_url")
-        self.account_id = raw.get("account_id")
-        self.account_email = raw.get("account_email")
-        self.pat_expires_at = raw.get("pat_expires_at")
-        self.device_name = raw.get("device_name")
-        self.device_id = raw.get("device_id")
-        self.service_id = raw.get("service_id")
+        config = self._read_object(self.settings_path)
+        state = self._read_object(self.state_path)
+
+        # remote.json from releases before this split also carried the two
+        # configuration fields. Read them only when stand.json does not yet
+        # contain the corresponding field.
+        self.remote_enabled = bool(config.get("remote_enabled", state.get("remote_enabled", False)))
+        self.conductor_url = config.get("conductor_url", state.get("conductor_url"))
+        self.account_id = state.get("account_id")
+        self.account_email = state.get("account_email")
+        self.pat_expires_at = state.get("pat_expires_at")
+        self.device_name = state.get("device_name")
+        self.device_id = state.get("device_id")
+        self.service_id = state.get("service_id")
+        self.reauthorization_required = bool(state.get("reauthorization_required", False))
 
     def save(self) -> None:
-        """Write the file atomically (tmp file + rename) with owner-only permissions."""
-        self.home.mkdir(parents=True, exist_ok=True)
+        """Save configuration and metadata for callers that update both."""
+        self.save_configuration()
+        self.save_state()
+
+    def save_configuration(self) -> None:
+        """Update the remote fields in the complete Podium configuration."""
+        payload = self._read_object(self.settings_path)
+        payload["remote_enabled"] = self.remote_enabled
+        payload["conductor_url"] = self.conductor_url
+        self._write_object(self.settings_path, payload)
+
+    def save_state(self) -> None:
+        """Save non-secret account metadata without changing configuration."""
         payload = {
-            "remote_enabled": self.remote_enabled,
-            "conductor_url": self.conductor_url,
             "account_id": self.account_id,
             "account_email": self.account_email,
             "pat_expires_at": self.pat_expires_at,
             "device_name": self.device_name,
             "device_id": self.device_id,
             "service_id": self.service_id,
+            "reauthorization_required": self.reauthorization_required,
         }
-        target = self.settings_path
-        tmp = target.with_name(SETTINGS_FILENAME + ".tmp")
+        self._write_object(self.state_path, payload)
+
+    def _read_object(self, path: Path) -> dict[str, object]:
+        if not path.is_file():
+            return {}
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(raw, dict):
+            raise ValueError(f"{path} is not a JSON object")
+        return raw
+
+    def _write_object(self, target: Path, payload: dict[str, object]) -> None:
+        """Write one JSON object atomically with owner-only permissions."""
+        self.home.mkdir(parents=True, exist_ok=True)
+        tmp = target.with_name(target.name + ".tmp")
         tmp.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
         os.chmod(tmp, 0o600)
         os.replace(tmp, target)
@@ -133,11 +155,11 @@ class RemoteSettings:
         self.device_name = None
         self.device_id = None
         self.service_id = None
+        self.reauthorization_required = False
 
     def apply_credential_metadata(
         self,
         *,
-        origin: str,
         account_id: str,
         account_email: str,
         pat_expires_at: str,
@@ -146,7 +168,6 @@ class RemoteSettings:
         service_id: str | None,
     ) -> None:
         """Copy non-secret fields from the durable credential record."""
-        self.conductor_url = origin
         self.account_id = account_id
         self.account_email = account_email
         self.pat_expires_at = pat_expires_at

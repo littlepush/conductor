@@ -67,7 +67,10 @@ async def put_remote(request: web.Request) -> web.Response:
     manager: RemoteManager = request.app[KEY_REMOTE]
     try:
         status = await manager.apply_remote_settings(
-            body.get("remote_enabled"), body.get("conductor_url"), body.get("device_name")
+            body.get("remote_enabled"),
+            body.get("conductor_url"),
+            body.get("device_name"),
+            configuration_saved=body.get("configuration_saved", False),
         )
     except RemoteError as exc:
         return web.json_response(

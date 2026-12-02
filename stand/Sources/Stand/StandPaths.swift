@@ -26,13 +26,6 @@ enum StandPaths {
         dataDirectory.appendingPathComponent("stand.json")
     }
 
-
-
-    static var llmConfigFile: URL {
-        dataDirectory.appendingPathComponent("llm.json")
-    }
-
-
     static var lockFile: URL {
         dataDirectory.appendingPathComponent("stand.lock")
     }
