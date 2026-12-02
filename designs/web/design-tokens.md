@@ -188,16 +188,6 @@ Custom skins (stored in podium, api.md §4.8) reuse the above 16 variable keys, 
 | `glass-fill` | `#FFFFFF12` | Glass background |
 | `glass-fill-hover` | `#FFFFFF1E` | Glass background (hover) |
 | `glass-stroke` | `#FFFFFF2E` | Glass border |
-### 4. Server Group Colors (6, not skin-dependent)
-The sidebar is grouped by server, with a different color for each service type:
-| Variable Name | Value | Corresponding Service |
-| --- | --- | --- |
-| `svc-codebase` | `#A78BFA` | codebase |
-| `svc-registry` | `#22D3EE` | registry |
-| `svc-devbox` | `#34D399` | devbox |
-| `svc-dns` | `#FBBF24` | dns |
-| `svc-ce` | `#60A5FA` | ce |
-| `svc-iam` | `#F472B6` | iam |
 ## 2. Fonts
 | Variable Name | Value | Usage |
 | --- | --- | --- |

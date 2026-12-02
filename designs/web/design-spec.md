@@ -47,15 +47,16 @@ closed / focus (opening) / disabled three states; the opened panel has four item
 ### Input Box
 default (placeholder) / filled / focus (cursor) / error (error text `err` outline, e.g., path does not exist, bad_request) / disabled.
 ### S3 Page Skeleton and Header Row
-All pages in the S3 series (Appearance / Servers / Templates / Providers / Storage / Statistics / Extensions / Debug / About) share the same page skeleton (unified on 2026-11-11, GitLab Issue #124; DEBUG added as work item #271):
+All pages in the S3 series (Appearance / Templates / Providers / Storage / Statistics / Extensions / Debug / About) share the same page skeleton (unified on 2026-11-11, GitLab Issue #124; DEBUG added as work item #271):
+The interface reads from the single current Podium. Multiple-Podium access belongs to the Conductor site, so S3 has no Servers page and no Podium selector.
 - **Page Skeleton**: Content area padding-top 22 (left and right 28); the first row is the page title row; immediately beneath the title row is the first content block, without any subtitle, mechanism explanation, module navigation hints, or other annotation text.
 - **Page Title Row**: `[Title   Count]` (left)  flexible space  `[Main Page Action Button]` (right, optional), single-line horizontal layout, vertically centered, line height 28.
 - **Title**: body 15, 700, letter spacing 2, all caps, `text-primary` (revised 2026-11-11: originally mono, changed to body per font-mixing principle below; in design drafts shown in Inter Tight, implemented as `font-body`).
 - **Count**: positioned 6 to the right of the title, same font size, 400, `accent`; only displayed when the page has main list data.
-- **Main Action Button**: primary variant (accent solid background  dark text  dark outline icon), height 26, horizontal padding 14, font size 10.5. Page-level add/new/refresh actions go into the title row (`Servers ADD SERVER`, `Templates NEW TEMPLATE`, `Providers REFRESH`); dangerous actions and form submissions do not go into the title row; pages without page-level actions do not have placeholder buttons.
+- **Main Action Button**: primary variant (accent solid background  dark text  dark outline icon), height 26, horizontal padding 14, font size 10.5. Page-level add/new/refresh actions go into the title row (`Templates NEW TEMPLATE`, `Providers REFRESH`); dangerous actions and form submissions do not go into the title row; pages without page-level actions do not have placeholder buttons.
 - **Column Header Row** (NAME/ENTRY etc. for template lists) stands as a separate row, placed under the title row, not in the same row as the title.
 - **Block-Level Header** (ALL ACTIVE TURNS, MCP SERVERS, SKILLS, BROWSER, DAILY TURNS, etc.) follows the small header style, does not apply the title row structure standard, but font obeys the mixing rules below.
-- **Font Mixing (2026-11-11 principle expanded to all S3 pages, from Issue #83)**: mono is reserved only for code and data values—server names, URLs, version numbers, latency, count numbers, timestamps, template names, provider names, percentages, etc.; table column headers and data columns align in width, maintain mono; button text is part of the control, maintain mono; status badges maintain mono. Narrative text is always in body font: page titles, page title row counts, block-level headers and header counts.
+- **Font Mixing (2026-11-11 principle expanded to all S3 pages, from Issue #83)**: mono is reserved only for code and data values—session IDs, URLs, version numbers, latency, count numbers, timestamps, template names, provider names, percentages, etc.; table column headers and data columns align in width, maintain mono; button text is part of the control, maintain mono; status badges maintain mono. Narrative text is always in body font: page titles, page title row counts, block-level headers and header counts.
 - Design draft font description: The body font in Penpot is displayed as Inter Tight (a variation of the same family available in the Penpot font library), achieving the use of `--font-body` (Inter) for visual consistency.
 ### S3.2 Template Import and Export
 On the right side of the Templates header row, place the `IMPORT` ghost button followed by the `NEW TEMPLATE` primary button. The operation order for each row in the list is fixed as Edit, Delete, Export; Export uses a download icon, with a hover tooltip and accessible name as `export <template name>`. An empty list still displays IMPORT and NEW TEMPLATE.
@@ -63,7 +64,7 @@ Export opens the standard modal with the title `Export template`. The body displ
 Import uses the same Modal location to handle file errors, provider selection, and confirmation:
 - File error status displays the filename, 'Choose a valid template JSON file.', field path, and specific reason,
   Provide Cancel / Choose another file; Selecting the same file again must also trigger the read.
-- The top of the provider selection page displays the file name, target server, 'Provider n of m', and a progress bar. One
+- The top of the provider selection page displays the file name, 'Provider n of m', and a progress bar. One
   The agent step occupies one page, and candidates for the same step are listed in their original order on the same page, with explicit formatter listed last.
   Bottom operations are fixed as Back, Cancel, Next; Disable Next when the required option is not completed.
 - The provider row simultaneously displays source, target Select, original override summaries, and match status. Preselect if the same name is available and available;
@@ -72,9 +73,9 @@ Import uses the same Modal location to handle file errors, provider selection, a
   `Use template default`.
 - Provider metadata Loaded, failed, ingesting, available, and empty lists are all displayed in the content area. Retry only restarts
   Read cache; 'Refresh providers' is displayed only when no available providers are available and no ingestion has been collected. Received current
-  The server's metadata update refresh option shows an error and blocks confirmation when the invalid selection is invalid.
+  The Podium metadata refresh option shows an error and blocks confirmation when the selected provider is invalid.
 - The confirmation page progress copy is 'Review', with an editable name input box; The final provider for each step is listed below,
-  Whether the server includes errors/warnings on the canvas. errors block import, warnings do not.
+  The validation result includes canvas errors and warnings. Errors block import, warnings do not.
   409 Duplicate name error appears in the name input box; keep all selected and move focus to the name.
 After the modal is opened, the focus is limited to the popup; after closing, it returns to the original Import or Export button. When creating a request is in progress, closing and resubmitting are prohibited. When the transfer result is unclear, lock the name, provider selection, Back and Cancel, only allowing retries with the same content. On narrow screens, follow the same steps and button order, use `ScrollViewport` for the main content, and keep the bottom operations always visible; in the 390px finalized design, candidate cards and tooltip text are allowed to wrap without adding horizontal scrolling.
 ### S3.7 Statistics: Chart Geometry and Responsiveness
@@ -83,7 +84,7 @@ The final draft diagram of S3.7 is `S3.7-settings-statistics.png` (1440 × 1100)
 - The content area continues to use S3’s top padding of 22 and left and right padding of 28. Only common spacings `space-md` and `space-lg` are used: the spacing between cards and grid columns is `space-md`, and the spacing between main blocks is `space-lg`. Panel padding is `space-md`.
 - Four summary cards have equal width and a fixed height of 96, using `bg-panel` and `radius-page`, without a regular border. Card values use 20px `font-mono`; labels use the existing 9.5px font size and `font-body`.
 - The two rows of main charts use the same three-part grid: the left chart occupies two parts, and the right chart occupies one part. Token trend and Task time trend are in the left column, while Time breakdown and Duration distribution are in the right column. Each main chart panel has a fixed height of 256, with a drawing area height of 168; the title, filter controls, and Data table operations are on the same row. Legends and explanatory text use the existing 11.5px or smaller font sizes, with no new font sizes added.
-- Token trend and Task time trend share linear y-axis rules, with zero at the bottom of the drawing area; bar segments are drawn proportionally to the original values. Task time trend’s P95 dashed line uses the same y-axis. Duration distribution uses equal-width bars, with the first bar representing zero-duration tasks separately and the remaining bars corresponding to server-returned fixed intervals.
+- Token trend and Task time trend share linear y-axis rules, with zero at the bottom of the drawing area; bar segments are drawn proportionally to the original values. Task time trend’s P95 dashed line uses the same y-axis. Duration distribution uses equal-width bars, with the first bar representing zero-duration tasks separately and the remaining bars corresponding to Podium-returned fixed intervals.
 - The single horizontal stacked bar of Time breakdown and the three rows of details are within the same 256-height panel. Provider usage and Activity are located after the two rows of main charts and occupy the full content width; when a provider expands, the height increases with the page and is not limited to an internal scroll area.
 - When the Data table expands, the chart panel occupies the entire row and grows in height according to content; the chart remains above the table. Both the 30-day chart and Data table must be laid out within the content width without adding a horizontal page scroll bar.
 #### Content Width Rules
@@ -123,7 +124,7 @@ When the list is empty, display `No additional inputs selected.`, and 'Add input
 | --- | --- |
 | Field label (for setting-type forms, e.g., Name) | body 11, `text-dim`, letter spacing 0 (revised on 2026-11-09, Issue #83) |
 | Field label (uppercase labels in the console right sidebar, e.g., PROVIDER) | mono 9.5, `text-dim`, letter spacing 1 |
-| S3 page row title (e.g., SERVERS) | body 15, 700, letter spacing 2, `text-primary` (revised on 2026-11-11, Issue #124) |
+| S3 page row title (e.g., TEMPLATES) | body 15, 700, letter spacing 2, `text-primary` (revised on 2026-11-11, Issue #124) |
 | S3 page row count | body 15, 400, `accent` (revised on 2026-11-11, Issue #124) |
 | S3 block-level header (e.g., MCP SERVERS, DAILY TURNS) | body 11, 700, `text-secondary` (header count: body 400, `accent`; revised on 2026-11-11, Issue #124) |
 | Block title (for setting-type forms, e.g., Step) | body 11, 600, `text-secondary`, letter spacing 0.2 (revised on 2026-11-09, Issue #83) |
@@ -139,7 +140,7 @@ The right-side panel tabs (TURN / FILES) themselves are block titles: the conten
 - Corner radius four levels: r3 rows, small blocks; r4 buttons, panels; r8 page cards; r14 capsule chips.
 ### Tabs and Chips
 - tab: active / inactive states, used in popup tabs and similar places.
-- chip: selected / default / disabled states, used in server selection and similar places.
+- chip: selected / default / disabled states, used in provider, date-window, and status filters.
 ### Icon Button
 default (`text-dim`) / hover (`text-secondary`) / danger (`err`) / disabled (40% opacity). For dangerous operations, use a confirmation modal (ConfirmModal: title, a brief consequence description, bottom-right aligned Cancel and Danger buttons; Esc and clicking the overlay = cancel, finalized by the user on 2026-11-09, replacing the original inline small confirmation box, see components.md “C / Confirm Modal”).
 ### Link
@@ -169,7 +170,7 @@ Markdown file = PREVIEW / SOURCE toggle (preview renders with the interface font
 - A skin set = 16 values for skin color variables + 2 fixed mask colors. Skins only change colors, without altering fonts, font sizes, border radii, spacing, or layout.
 - Eight built-in skins (expanded from three on 2026-11-11): terminal (default), phantom, paper, ember, orchid, glacier, dusk, slate. Definitions are in the color variable table in `design-tokens.md`.
 - The selected skin is stored in the browser's local storage under `conductor.skin`; value = built-in skin name or custom skin ID (with `skin_` prefix), switching takes effect immediately without refresh.
-- Custom skins (musical Issue #123, finalized 2026-11-11): stored in Podium's `custom_skins` table (api.md §4.8, `GET/POST /api/custom-skins`, `PUT/DELETE /api/custom-skins/{id}`), any browser connected to the same server sees the same skin library; the appearance page entry points are the "New custom skin" dashed card (editor subpage `/settings/appearance/custom/:skinId`, copy template, full 16-color editing, hex input is the single authoritative value) and the "Import skin file" dashed card (import `.skin.json` file, export in editor footer — format `type: "conductor-skin"` version name base_skin 16-key colors, import is pre-filled in editor and only saved to the database upon SAVE). Custom skin CSS variables are injected at runtime by the frontend (`:root[data-skin="..."]` and `.skin-def[data-skin="..."]` dual selectors, isomorphic with tokens.css); fallback rule: if the selected custom skin is not in the active server list (deleted / switched server) → fallback to terminal and clear local cache, never showing partial color sets.
+- Custom skins (musical Issue #123, finalized 2026-11-11): stored in the current Podium's `custom_skins` table (api.md §4.8, `GET/POST /api/custom-skins`, `PUT/DELETE /api/custom-skins/{id}`), so every browser connected to that Podium sees the same skin library; the appearance page entry points are the "New custom skin" dashed card (editor subpage `/settings/appearance/custom/:skinId`, copy template, full 16-color editing, hex input is the single authoritative value) and the "Import skin file" dashed card (import `.skin.json` file, export in editor footer — format `type: "conductor-skin"` version name base_skin 16-key colors, import is pre-filled in editor and only saved to the database upon SAVE). Custom skin CSS variables are injected at runtime by the frontend (`:root[data-skin="..."]` and `.skin-def[data-skin="..."]` dual selectors, isomorphic with tokens.css); if the selected custom skin no longer exists on the current Podium, fall back to terminal and clear the local cache, never showing partial color sets.
 - Density settings were completely removed on 2026-11-11 (musical Issue #123): line height / control padding / body font size are set to fixed values (original STANDARD setting), and there is no longer a toggle entry.
 - System fixed items (cannot be changed by themes): font (JetBrains Mono Inter, built-in and not open for customization), font weight levels, corner radius levels, and spacing.
 

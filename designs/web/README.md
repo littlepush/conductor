@@ -1,13 +1,14 @@
 # Conductor Web Final Design Drawings and Design Specifications
 This directory stores the finalized design drawings and design specifications for the Conductor Web interface. The visual styles, control states, color variables, and layout rules of all web pages are based on this directory.
 The editable design source is maintained outside this public repository. Export approved boards into this directory before changing the implementation. A layout change must update its reference image; do not raise a visual threshold to keep an outdated image.
+The Podium interface connects to the single Podium instance that serves the page. Access to multiple Podium instances belongs to the Conductor site, so the Podium interface has no server management page, server selector, or server-grouped session list.
 
 `designs/conductor-web.pen` (pen.dev format) was deleted on 2026-11-01: After the pencil tool was discontinued, all finalized drafts were migrated to Penpot and revised according to review batch G, with the Penpot files serving as the sole source.
 Export Instructions: The images in this directory are exported using Penpot's artboard export feature at 1x clarity (artboard size equals image size, e.g., 1440x900). Old images before batch G on 2026-11-01 are at 2x clarity; pay attention to the resolution difference when redoing pixel comparison calibration.
 ## Table of Contents
 | Path | Content |
 | --- | --- |
-| `screens/` | 72 finalized page images, each corresponding to a page or page state in the design draft (starting with S) |
+| `screens/` | 65 finalized page images, each corresponding to a page or page state in the design draft (starting with S or M) |
 | `components/` | 24 finalized component images, each corresponding to a reusable component (starting with C) |
 | `design-tokens.md` | All values for color variables, fonts, border radius, and spacing |
 | `design-spec.md` | Design principles, layout states, control specifications, skin composition, density specifications |
@@ -22,9 +23,9 @@ Export Instructions: The images in this directory are exported using Penpot's ar
 | `S0.3-control-library.png` | Default and interactive state styles for all controls (buttons, dropdowns, input boxes, text, borders rounded corners, tabs, icon buttons, links, scrollbars, syntax highlights) |
 | `S0.4-appearance-spec.png` | What color variables make up a set of skins, fixed and unchanging items, where the skin comes from, density standards |
 | `S1-open-session-new.png` | Create a new session popup (blank tab) |
-| `S1.1-open-session-history.png` | New session popup (open the History tab and filter by server) |
-| `S1.2-open-session-workdir.png` | Workdir completion float when input (local recent records pinned to the top server directory candidate) |
-| `S1.3-open-session-history-empty.png` | Open the history tab in an empty state (the server has no sessions yet) |
+| `S1.1-open-session-history.png` | New session popup with the History tab open for the current Podium |
+| `S1.2-open-session-workdir.png` | Workdir completion float when input (local recent records pinned above current Podium directory candidates) |
+| `S1.3-open-session-history-empty.png` | Open the history tab when the current Podium has no sessions yet |
 | `S2-console-waiting-human.png` | Task execution console main interface baseline draft: Wait for manual input status |
 | `S2.1-console-running.png` | Task execution console: streaming output while a direct conversation turn is running; events are shown without a job section header |
 | `S2.2-console-completed.png` | Task execution console: completed state |
@@ -45,9 +46,6 @@ Export Instructions: The images in this directory are exported using Penpot's ar
 | `S2.11.5-visual-narrow-messages.png` | Visual 390 × 844 narrow screen Messages drawer reference (for future versions) |
 | `S2.11.6-visual-narrow-turn-info.png` | Visual 390 × 844 narrow screen Turn info drawer and execution list reference (for future versions) |
 | `S3-settings.png` | Settings Center: Appearance (skin cards, density) |
-| `S3.1-settings-servers.png` | Settings: Server management list |
-| `S3.1.1-settings-server-add.png` | Settings: Add server panel (expanded state) |
-| `S3.1.2-settings-server-edit.png` | Settings: Edit server panel |
 | `S3.2-settings-templates.png` | Settings: Orchestration template list, including IMPORT, NEW TEMPLATE, and Export at the end of the row |
 | `S3.2.1-template-export.png` | Settings: Template export popup, provider configuration checkbox is unchecked by default |
 | `S3.2.2-template-import-provider.png` | Settings: Template import provider selection page, including single and multiple options |
@@ -68,6 +66,12 @@ Export Instructions: The images in this directory are exported using Penpot's ar
 | `S3.8.1-settings-mcp-editor.png` | Settings: MCP Edit Drawer (http Pattern Scene Stdio Pattern Dissection Strip; Value Tab Group = base Overwrite by provider; When Penpot returns and reloads, the tab originally labeled "Common Value" now uses English base) |
 | `S3.9-settings-debug.png` | Settings: Debug (work item #271) — Temporary switching of static directories in the web interface: current directory, directory input, SAVE/RESET, read-only startup directory, and temporary settings documentation |
 | `S3.9.1-debug-states.png` | Settings: Debug page with four states (SAVED success light prompt / CANDIDATES directory candidate / SUBMITTING in progress / SAVE FAILED error retention input) |
+| `mobile-M1-open-session-new.png` | Mobile new-session sheet for the current Podium |
+| `mobile-M1.1-open-session-history.png` | Mobile session history for the current Podium |
+| `mobile-M2.7-sessions-drawer.png` | Mobile session drawer with one ungrouped session list |
+| `mobile-M2.14-session-list.png` | Mobile session list with one ungrouped session list |
+| `mobile-settings.png` | Mobile Settings root without a Servers entry |
+| `mobile-M3.8-statistics.png` | Mobile Statistics for the current Podium and selected date window |
 
 The current S4 approved exports are maintained in the separate `conductor-site` repository under `designs/web/screens/`; they are not tracked in this repository.
 
@@ -121,7 +125,7 @@ The import state is implemented according to [design-spec.md](design-spec.md) 'S
 S3.7 has removed the provider token ring chart and the old layout that displayed token types for each provider in five rows.
 The current page uses four summary cards, Token trend, Time breakdown, Task time trend, Duration distribution, Provider usage, and Activity. Both Token trend and Provider usage are displayed according to five mutually exclusive types: Input, Cache read, Cache write, Output, and Reasoning; task duration is uniformly divided into Agent execution, Tool calls, and Wait for human.
 Master final draft chart [S3.7-settings-statistics.png](screens/S3.7-settings-statistics.png) displays complete data for 7 days;
-Status chart [S3.7.1-statistics-states.png](screens/S3.7.1-statistics-states.png) registers a 30-day data table, empty data, insufficient coverage, refresh failures, provider expansion, narrow screen and time-type switching. All charts update together with the page's server and 7d / 30d selection; trend charts share the selected date with Activity, and Time breakdown shares the selected time type with Task time trend. Each chart provides an expandable data table, precise control destinations can be found in [navigation.md](navigation.md) "S3.7 Statistics", component composition, colors, and keyboard operations can be found in [components.md](components.md) "S3.7 Statistics Chart Components".
+Status chart [S3.7.1-statistics-states.png](screens/S3.7.1-statistics-states.png) registers a 30-day data table, empty data, insufficient coverage, refresh failures, provider expansion, narrow screen and time-type switching. All charts read from the current Podium and update together with the 7d / 30d selection; trend charts share the selected date with Activity, and Time breakdown shares the selected time type with Task time trend. Each chart provides an expandable data table, precise control destinations can be found in [navigation.md](navigation.md) "S3.7 Statistics", component composition, colors, and keyboard operations can be found in [components.md](components.md) "S3.7 Statistics Chart Components".
 
 ## Providers Candidate Area Supplement (Multiple provider sequential switching, 2026-11-14)
 Agent step adds a `providers` candidate list (interaction and writing specifications see [components.md](components.md)
@@ -174,7 +178,7 @@ Exports use Penpot-generated SVG rasterized at 1× in Chromium with embedded Int
 
 ### Debug Page (S3.9 / S3.9.1, work item #271)
 Desktop Settings adds DEBUG to the left navigation before ABOUT, using a terminal icon and the route `#/settings/debug`; mobile has no corresponding entry. The S3 Settings page in the Penpot `conductor-web` file contains two boards: `S3.9 / Debug` defines the default state and exports to [S3.9-settings-debug.png](screens/S3.9-settings-debug.png), while `S3.9.1 / Debug states` defines the four interaction states and exports to [S3.9.1-debug-states.png](screens/S3.9.1-debug-states.png).
-The navigation update required new exports for 11 Settings boards: S3, S3.1, S3.1.1, S3.1.2, S3.2, S3.4, S3.5, S3.6, S3.7, S3.8, and S3.8.1. The S3.6 About board also removes the Web UI directory form and restores the version details with the large centered logo. See [navigation.md](navigation.md) under "S3.9 Debug," [design-spec.md](design-spec.md) under "S3.9 Debug Page," and [components.md](components.md) under "S3.9 Debug Page Reused Components." S3.9 and S3.9.1 remain in the visual comparison matrix with the default 1% limit. Before the current reference images were exported, the two targets measured 1.107% and 3.366% because the submit color, error text, and breadcrumb icon differed from the implementation. The [current calibration table](../../musical/frontend/visual/calibration/README.md#current-target-allowances) records those previous measurements and confirms that the current references require no exception.
+The current single-Podium navigation is reflected in every affected Settings export; the obsolete S3.1, S3.1.1, and S3.1.2 boards and images were deleted. The S3.6 About board also removes the Web UI directory form and restores the version details with the large centered logo. See [navigation.md](navigation.md) under "S3.9 Debug," [design-spec.md](design-spec.md) under "S3.9 Debug Page," and [components.md](components.md) under "S3.9 Debug Page Reused Components." S3.9 and S3.9.1 remain in the visual comparison matrix with the default 1% limit. Before the current reference images were exported, the two targets measured 1.107% and 3.366% because the submit color, error text, and breadcrumb icon differed from the implementation. The [current calibration table](../../musical/frontend/visual/calibration/README.md#current-target-allowances) records those previous measurements and confirms that the current references require no exception.
 ## Conductor Website (S4 Series, work item 288)
 The S4 series is the finalized version of the conductor website itself: the home page, login, registration, and the service list after logging in. It and the S1–S3 musical consoles are two separate product interfaces. The S4 pages and their access rules are owned by the separate `conductor-site` repository, whose `docs/api.md` is the authoritative protocol (`/`, `/login`, and `/register` do not require login, `/services` requires a website session cookie, and Musical uses the `/p/{service_id}/web/` proxy prefix).
 

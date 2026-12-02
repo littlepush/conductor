@@ -7,12 +7,12 @@ This document organizes the design draft S0 (navigation map and control list) co
 | S2 Task Execution Desk | Main interface (S2.1 / S2.2 / S2.3 / S2.4 have four state variants: running / completed / failed / blank draft; S2.5 – S2.8 are collapsed, file view, terminal panel states) |
 | S2.11 Visual Execution View | Session header MESSAGE / VISUAL switch enters; Normal mode shares input area; when manually waiting, OPEN MESSAGE returns to Message processing; The current version only implements desktop layout |
 | S3 Settings Center | Appearance (= Appearance) |
-| S3.1 Server Management | |
 | S3.2 Template List | |
 | S3.3 Arrange Canvas | Template editor |
 | S3.4 Providers | Model service providers |
 | S3.5 Storage | Storage |
 | S3.6 About | About |
+| S3.7 Statistics | Current Podium statistics |
 | S3.8 Extensions | Extended configuration: MCP / AGENTS.md / skills unified management synchronization (S3.8.1 is drawer mode) |
 | S3.9 Debug | Debugging: Temporary switch to static directory in the web interface (work item #271; desktop settings only, no entry on mobile) |
 | S4 conductor website homepage | Conductor service introduction page: Login / Registration portal (work item 288; provided by conductor server, no podium) |
@@ -26,15 +26,15 @@ S2 and S3 top bars have the same specifications (height 50, bg-panel bottom bord
 | Component | Destination · Outcome |
 | --- | --- |
 | CONDUCTOR logo | Logo set of three: `C / Logo Conductor` (400 main version, for display), `C / Logo Mark 17` (for top bar), `C / Logo Mark 40` (for empty state). Note: Component instances do not support scalable rendering and must output native components at target size; icon color uses `accent`, changes with skin |
-| Online badge (e.g., 1 ONLINE, 1 OFFLINE) | Count grouped by status (redesign on 2026-11-07): each segment '<number> <STATE>', fixed order ONLINE → RECONNECTING → OFFLINE, zero counts not shown, no dots, no total denominator, each segment uses semantic color for its status (ok / warn / err); offline = heartbeat failed (the only 'server disconnected' condition), reconnecting = heartbeat normal but data channel disconnected and reconnecting (heartbeat visible for 15 seconds can poll WS connection status broadcast). Overlay shows status and latency per server, click to go to S3.1; accent-soft background, border radius 3 |
+| Podium status badge | Read-only connection state for the current Podium: ONLINE, RECONNECTING, or OFFLINE. The badge has no count, menu, or navigation action and uses `ok`, `warn`, or `err` for the corresponding state; accent-soft background, border radius 3 |
 | Palette icon | Action: skin dropdown (terminal / phantom / paper), stored locally in browser, only appears in S2 top bar |
-| >_ Terminal Icon | Status: Toggle the global bottom terminal panel (server-level, shared across sessions, does not change with workdir; implemented — WS /ws/terminal, frame protocol see podium api.md §16). Panel height adjustable: drag the top edge 6px handle up or down (hover shows hint color), default 294 (finalized value), remembers position in browser local storage upon release, range [150, viewport height-160] — 2026-11-04 user feedback finalized: default height too short. After disconnect / exit, a full-width status bar appears at the bottom of the terminal area (see components.md “C / Terminal Status Bar”): session ended (neutral) / terminal link lost (error dot, linked heartbeat shows server online / offline) / connection failed / Basic type unavailable (new session disabled); terminal does not auto-reconnect (reconnect means new terminal, api.md §16.2) |
+| >_ Terminal Icon | Status: Toggle the global bottom terminal panel for the current Podium (shared across sessions and unchanged by workdir; implemented — WS /ws/terminal, frame protocol see podium api.md §16). Panel height adjustable: drag the top edge 6px handle up or down (hover shows hint color), default 294 (finalized value), remembers position in browser local storage upon release, range [150, viewport height-160] — 2026-11-04 user feedback finalized: default height too short. After disconnect / exit, a full-width status bar appears at the bottom of the terminal area (see components.md “C / Terminal Status Bar”): session ended (neutral) / terminal link lost (error dot, linked heartbeat shows Podium online / offline) / connection failed / Basic type unavailable (new session disabled); terminal does not auto-reconnect (reconnect means new terminal, api.md §16.2) |
 | ⚙ settings | Page: S2 to S3 |
 ## S2 Sidebar
 | Control | Destination · Result |
 | --- | --- |
 | search | Status: Filters session list |
-| Server group header ▾ / ▸ | Status: Expand or collapse sessions of this server; only switches message area when a session is selected (no full-page refresh) |
+| Session list | Status: Shows all sessions from the current Podium in one ungrouped list |
 | NEW SESSION | Popup: S1 opens session popup (purely browser-side) |
 | « | Status: Sidebar collapses to narrow bar; hovering over narrow bar for 1.5 seconds slides out full sidebar as a floating layer at original size (overlaps message area without compressing layout, retracts when mouse leaves, clicks inside floating layer retract—2026-11-04 user feedback final version: no need to manually expand before switching sessions after collapsing; same interaction for right sidebar narrow track) |
 | session entry | Page: Opens and loads historical session into S2 (GET .../messages subscription). List sorted in descending order by last input time: sort key = timestamp of the latest turn in that session (podium `last_turn_created_at`, time of last input to that session; turn ending itself does not refresh it, so ending a turn does not change position)—only new inputs move session to top; sessions never inputted sorted by open time come after sessions with input, newly opened sessions (latest open time) insert at top; clicking to switch to an already opened session does not change order (2026-11-06 user feedback final version: descending by last input time, overturning 2026-11-04 “descending by open time” approach; 2026-11-03 “switching does not change order” retained) |
@@ -43,7 +43,6 @@ S2 and S3 top bars have the same specifications (height 50, bg-panel bottom bord
 | Control | Destination · Result |
 | --- | --- |
 | workdir chip | Action: Copy path (a global toast appears on successful copy, see 'Other' table) |
-| server tag | Status: Read-only identifier of the server for the current session (does not imply switching; switching is done in the sidebar grouping tree or S3.1) |
 | template chip | Page: Load this template in S3.3 |
 | Right-side status text | Status: Short format of session_id (8-character prefix, e.g., `cs_01J9X4KM`) and real-time status of the ongoing turn (WAITING HUMAN / RUNNING / COMPLETED · elapsed time / FAILED); turn_id is not displayed (⋯ menu has Copy session_id, URL hash also carries session_id) |
 | ⋯ | Popup: Rename / Copy session_id / Export Transcript (pure front-end implementation: locally generate markdown from loaded messages, no server API) / Delete |
@@ -95,29 +94,16 @@ The current version only implements desktop interaction. The narrow screen entra
 | Control | Destination · Result |
 | --- | --- |
 | BROWSE | Status: Full list view of the same autocomplete dropdown (does not use system directory selector) |
-| SERVER Selector | Popup: Server to which the workdir belongs, options come from the local server list in the browser (S3.1); the most recently used row also sets server and workdir |
-| workdir Input | Status: Autocomplete dropdown appears as you type (absolutely positioned, floating above the popup content without pushing the layout), sourced from **server directory candidates** (`GET /api/fs` fetches subdirectories of the parent directory based on the input prefix, listing only directories). Local recent records are pinned to the top group, see S1.2; **Clicking any candidate = selects that path and collapses the dropdown** (once collapsed, it won't reopen due to candidate recalculation until input changes or BROWSE is triggered again). Only available on NEW BLANK tabs |
+| workdir Input | Status: Autocomplete dropdown appears as you type (absolutely positioned, floating above the popup content without pushing the layout), sourced from **current Podium directory candidates** (`GET /api/fs` fetches subdirectories of the parent directory based on the input prefix, listing only directories). Local recent records are pinned to the top group, see S1.2; **Clicking any candidate = selects that path and collapses the dropdown** (once collapsed, it won't reopen due to candidate recalculation until input changes or BROWSE is triggered again). Only available on NEW BLANK tabs |
 | CREATE ↵ (inline input button) | Action: Proceed to S2.4 blank draft (POST /api/sessions only on first send). Button is on the right side of the workdir input line — the autocomplete dropdown is absolutely positioned below the input, and the inline button never covers it; blank tabs no longer have a bottom main action button |
-| Server chips on history page | Status: Single server focus filter (not expanded for multiple servers), offline servers not selectable, see S1.1 |
-| History page search box | Action: **Server-side global search** (`GET /api/sessions?q=` filters by substring in title/session_id, ASCII case-insensitive; debounce 250ms), does not filter locally for already listed entries; history tabs **do not have workdir input** (opening a historical session uses the session’s own default value) |
-| History session row | Status: Defaults to showing the most recent **5** rows (`?limit=5`, older sessions accessed via search), footnote indicates total count; row-end **✕ = server-side physical deletion** (`DELETE /api/sessions/{sid}`, cascades hard delete, podium api.md §4.4; if a turn is in progress, server returns 409 with a light error prompt; after deletion, sidebar and list refresh together) |
+| History page search box | Action: **Podium API search** (`GET /api/sessions?q=` filters by substring in title/session_id, ASCII case-insensitive; debounce 250ms), does not filter locally for already listed entries; history tabs **do not have workdir input** (opening a historical session uses the session’s own default value) |
+| History session row | Status: Defaults to showing the most recent **5** rows (`?limit=5`, older sessions accessed via search), footnote indicates total count; row-end **✕ = Podium-side physical deletion** (`DELETE /api/sessions/{sid}`, cascades hard delete, podium api.md §4.4; if a turn is in progress, Podium returns 409 with a light error prompt; after deletion, sidebar and list refresh together) |
 | OPEN SELECTED ⏎ | Historical conversation enter S2 (open the first item in the list when there is no explicit selection) |
 ## S3 Settings
 | Control | Destination · Result |
 | --- | --- |
-| Left Navigation Items | Page: The left navigation permanently resides on all S3 series pages, clicking switches the content on the right (active = accent, behavior consistent with no arrow). APPEARANCE = S3, SERVERS = S3.1, TEMPLATES = S3.2, PROVIDERS = S3.4, STORAGE = S3.5, STATISTICS = S3.7, EXTENSIONS = S3.8, DEBUG = S3.9 (before ABOUT, terminal icon), ABOUT = S3.6 |
+| Left Navigation Items | Page: The left navigation permanently resides on all S3 series pages, clicking switches the content on the right (active = accent, behavior consistent with no arrow). APPEARANCE = S3, TEMPLATES = S3.2, PROVIDERS = S3.4, STORAGE = S3.5, STATISTICS = S3.7, EXTENSIONS = S3.8, DEBUG = S3.9 (before ABOUT, terminal icon), ABOUT = S3.6 |
 | Skin Card | Action: Built-in skins ×3   CUSTOM dashed card (planned); Density STANDARD / COMPACT values labeled in place; All stored locally in the browser; Composition specification see S0.4 |
-## S3.1 Server
-| Control | Destination · Result |
-| --- | --- |
-| CONNECT | Action: Switch the current server |
-| ALL ACTIVE TURNS filter chip on the right side of the row | Status: Filter in-transit turns by server; collapsed = chip button (funnel icon `filter by server` down arrow, bottom `bg-inset` border radius 3), left `cross-server aggregate` is 9.5px gray description; expanded = dropdown single select (all servers highlighted / each server, offline gray), two states see S3.1 / S3.1.2 |
-| ✎ / 🗑 | Popup: Edit loads right-side form / Delete confirmation |
-| ADD SERVER | Panel: Expand right-side add panel overlay (absolute, masked, does not compress list; empty form; auth defaults to NONE, token disabled), × to close, see S3.1.1 |
-| server card ⚡ / ✎ / 🗑 | Popup: ⚡ test ping; ✎ same panel pre-filled as EDIT mode (S3.1.2, edit only, do not delete, SAVE submits full-width form); 🗑 delete confirmation modal (only entrance for deletion, see components.md "C / Confirm Modal"). Panel = right-side slide-out overlay (absolute, masked, full height attached to page right edge) |
-| TEST CONNECTION | Action: GET /api/health ping (no auth), result displayed below button (inside S3.1.1 panel) |
-| SAVE SERVER | Action: Write to browser local storage, trigger first /api/health ping, success appears in S1 server chips and S2 sidebar groups |
-| In-transit turn row | Page: Corresponding session in S2 |
 ## S3.2 Template
 | Control | Destination · Result |
 | --- | --- |
@@ -144,12 +130,11 @@ Add `for each` to the `Type` dropdown. After selecting it, the Step Info only sh
 | Local storage cleanup item | Clears the corresponding browser local data |
 ## S3.7 Statistics
 
-Server selection limits the statistical source; 7d / 30d toggles all window metrics at once. Four summary cards display total tokens, number of tasks, median task duration, and P95. The first row shows the daily stacked trend of tokens and the total time composition of agents, tools, and humans; the second row shows the daily average task duration trend and the duration distribution in fixed intervals. Provider usage displays a stacked bar of five token categories for each provider, which can be expanded for exact values; Activity uses a small daily task bar chart and lists results, jobs, and current session counts. The old provider pie chart and five-line token bar chart for each provider are no longer used. The page only scrolls within the settings content area; no additional scroll containers are added inside the charts. The finalized chart is `S3.7-settings-statistics.png`, and the status chart is `S3.7.1-statistics-states.png`.
+The current Podium is the sole statistical source; 7d / 30d toggles all window metrics at once. Four summary cards display total tokens, number of tasks, median task duration, and P95. The first row shows the daily stacked trend of tokens and the total time composition of agents, tools, and humans; the second row shows the daily average task duration trend and the duration distribution in fixed intervals. Provider usage displays a stacked bar of five token categories for each provider, which can be expanded for exact values; Activity uses a small daily task bar chart and lists results, jobs, and current session counts. The old provider pie chart and five-line token bar chart for each provider are no longer used. The page only scrolls within the settings content area; no additional scroll containers are added inside the charts. The finalized chart is `S3.7-settings-statistics.png`, and the status chart is `S3.7.1-statistics-states.png`.
 | Control | Destination · Result |
 | --- | --- |
-| Server chips | Status: Switch the statistics server and re-request all summaries, charts, and Activity using the selected server; offline servers display the existing Offline notice and Retry |
 | 7d / 30d | Status: Switch full window using `GET /api/stats?daily_days=7|30` (see podium api.md §14); summary cards, two-line main charts, Provider usage, and Activity update simultaneously |
-| Refresh / Updating / Retry | Action: Refresh immediately re-requests; during request, button shows Updating; updates every 30 seconds when the page is visible and server is online, re-request when returning to the page; if existing data update fails, retain last result and display Retry |
+| Refresh / Updating / Retry | Action: Refresh immediately re-requests; during request, button shows Updating; updates every 30 seconds when the page is visible and the current Podium is online, re-request when returning to the page; if existing data update fails, retain last result and display Retry |
 | Token trend · provider | Status: All providers or a single provider; only filter token trends without changing task duration samples; reset to Daily after switching provider |
 | Token trend · Daily / Last 7 days | Status: Only 30d All providers provided; Daily shows daily values, Last 7 days shows total of the last 7 days ending on each date |
 | Token trend Bars | Status: Hover, focus, or touch to display UTC date, five token types, and total; selected date simultaneously highlights the same day in Task time trend and Activity |
@@ -260,6 +245,7 @@ The confirmation page opened by the stand menu `Sign in...` or the podium CLI `p
 ## Revision History
 | Date | Item | Scope Source |
 | --- | --- | --- |
+| 2026-12-02 | Removed Podium multi-server navigation: deleted S3.1, server selectors, status counts, session grouping, server tags, and cross-server statistics controls; updated desktop and mobile Penpot boards and reference exports for the single current Podium model | Work item 19 |
 | 2026-11-26 | Update S4 homepage and S4.1 login specifications: homepage changed to paper product page, register Product, Templates, Task flow, Download, two installation package links, and six platform directories; login page registers Google, GitHub, and custom OIDC lists, initiation, callback, error, Retry, and `next` return rules. Registration, service list, and device authorization confirmation continue to use the original specifications | Work item 302, second edition homepage and external login design |
 | 2026-11-23 | Review rework (second round): supplement stand five-state scope (added “Remote On · Not Logged In”, account row `Conductor: Sign-in required`, corresponding local interface `login_required`); iOS account page Sign out description changed to “Revoke current token and remove local remote service record” (§6 scope); added “S4.4 Device Authorization Confirmation” page list row, control destination table, and specification items (device name retrieval finalized: dedicated read-only query for confirmation page `GET /api/conductor/device-codes/{user_code}`, already written into design plan §6, see design document revision). **Board rework and export images pending Penpot pairing restore**: S4.4 board not built, stand board still three-state, N2 description not changed, website logo size not fixed, all recorded as “to be supplemented” in the table above and each README | Work item 288 Task A code review conclusion (two rounds) |
 | 2026-11-23 | Added four pages for the 'S4 conductor website' (Home / Login / Register / Service List) along with two state images for empty state and delete confirmation; synchronized page list, control mapping table, and Penpot boards (Conductor — iPhone file, 06 · Conductor site pages); specification items are in design-spec 'S4 conductor website', component reuse is documented in components.md 'Conductor website components'; final designs exported as SVG with Chromium 1x rasterization | Conductor general agency service design (work item 288 Step A) |
