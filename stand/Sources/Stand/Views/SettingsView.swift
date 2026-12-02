@@ -45,7 +45,7 @@ final class SettingsFormModel: ObservableObject {
         llmModel = settings.llmModel ?? ""
 
         conductorUrl = settings.conductorUrl ?? ""
-        remoteEnabled = settings.remoteEnabled
+        remoteEnabled = settings.remoteEnabled ?? false
     }
 
 
@@ -65,7 +65,7 @@ final class SettingsFormModel: ObservableObject {
 
     var hasRemoteChanges: Bool {
         remoteAvailable
-            && (remoteEnabled != baseline.remoteEnabled
+            && (remoteEnabled != (baseline.remoteEnabled ?? false)
                 || conductorUrl.trimmingCharacters(in: .whitespaces)
                     != (baseline.conductorUrl ?? ""))
     }
@@ -87,10 +87,12 @@ final class SettingsFormModel: ObservableObject {
             llmBaseUrl: llmBaseUrl.isEmpty ? nil : llmBaseUrl,
             llmApiKey: llmApiKey.isEmpty ? nil : llmApiKey,
             llmModel: llmModel.isEmpty ? nil : llmModel,
-            remoteEnabled: remoteEnabled,
-            conductorUrl: conductorUrl.trimmingCharacters(in: .whitespaces).isEmpty
-                ? nil
-                : conductorUrl.trimmingCharacters(in: .whitespaces)
+            remoteEnabled: remoteAvailable ? remoteEnabled : baseline.remoteEnabled,
+            conductorUrl: remoteAvailable
+                ? (conductorUrl.trimmingCharacters(in: .whitespaces).isEmpty
+                    ? nil
+                    : conductorUrl.trimmingCharacters(in: .whitespaces))
+                : baseline.conductorUrl
         )
     }
 
@@ -305,39 +307,38 @@ struct SettingsView: View {
 
         let newSettings = form.current
         let oldSettings = form.baseline
-        let remoteChanged = form.hasRemoteChanges
+        if form.remoteAvailable {
+            let enabled = newSettings.remoteEnabled ?? false
+            let url = newSettings.conductorUrl ?? ""
+            awaitingRemoteSave = true
+            appState.applyConductorRemoteSettings(
+                remoteEnabled: enabled,
+                conductorUrl: url,
+                completeSettings: newSettings
+            ) { error in
+                self.awaitingRemoteSave = false
+                if let error {
+                    self.resultMessage = "Save failed: \(error)"
+                } else {
+                    self.form.markSaved()
+                    self.finishApply(oldSettings: oldSettings, newSettings: newSettings)
+                }
+            }
+            return
+        }
+
         do {
             try appState.settingsStore.save(newSettings)
         } catch {
             resultMessage = "Save failed: \(error.localizedDescription)"
             return
         }
-
         form.markSaved()
+        finishApply(oldSettings: oldSettings, newSettings: newSettings)
+    }
 
 
-
-
-        if remoteChanged {
-            let enabled = newSettings.remoteEnabled
-            let url = newSettings.conductorUrl ?? ""
-            awaitingRemoteSave = true
-            appState.applyConductorRemoteSettings(
-                remoteEnabled: enabled,
-                conductorUrl: url,
-                configurationSaved: true
-            ) { error in
-                self.awaitingRemoteSave = false
-                if let error {
-                    self.resultMessage = "Saved — podium could not apply remote access: \(error)"
-                } else {
-                    if self.resultMessage == nil || self.resultMessage?.isEmpty == true {
-                        self.resultMessage = "Saved"
-                    }
-                }
-            }
-        }
-
+    private func finishApply(oldSettings: StandSettings, newSettings: StandSettings) {
         let decision = SettingsValidation.decideApply(
             old: oldSettings,
             new: newSettings,

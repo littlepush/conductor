@@ -358,7 +358,7 @@ final class StandAppState: ObservableObject {
     func applyConductorRemoteSettings(
         remoteEnabled: Bool,
         conductorUrl: String,
-        configurationSaved: Bool = false,
+        completeSettings: StandSettings? = nil,
         completion: @escaping (String?) -> Void
     ) {
         let settings = supervisor.settingsProvider()
@@ -370,7 +370,7 @@ final class StandAppState: ObservableObject {
                 settings: settings,
                 remoteEnabled: remoteEnabled,
                 conductorUrl: conductorUrl,
-                configurationSaved: configurationSaved
+                completeSettings: completeSettings
             )
             DispatchQueue.main.async {
                 switch result {

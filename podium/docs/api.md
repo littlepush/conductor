@@ -1660,21 +1660,21 @@ Any other paths are not within the scope of the proxy; the proxy does not provid
 `account_email` and `service_id` are nullable. A PAT can expire while an existing reverse tunnel remains connected, so callers must display the account and connection states separately.
 ### 22.2 Remote Configuration
 `PUT /api/conductor/remote`, body
-`{"remote_enabled": bool, "conductor_url": string|null, "device_name": string|null, "configuration_saved": bool|null}`
+`{"remote_enabled": bool, "conductor_url": string|null, "device_name": string|null, "configuration": object|null}`
 → **200** with the same object as §22.1. `device_name` is optional; when present, its trimmed length must be 1–80 characters.
 
-`configuration_saved` defaults to `false`, which makes this operation update
-the two remote fields in the complete configuration while preserving every
-other field. Stand sets it to `true` only after it has atomically saved the
-complete configuration. In that form, Podium verifies that the saved remote
-values match the request and applies them without writing the file again; a
-concurrent change returns 409.
+When Stand supplies `configuration`, Podium verifies that its remote values
+match the request and validates the Site against any pending login or stored
+account before atomically replacing the complete configuration. Validation
+failure leaves the previous file unchanged. Other clients may omit
+`configuration`; Podium then updates the two remote fields while preserving
+all other fields in the existing file.
 
 `conductor_url` must be an HTTPS origin without user information, a path, a query, or a fragment; a single trailing slash is removed. It may be null only when disabling an unconfigured instance. Changing Site while a login is pending or an account record exists returns 409 and requires sign-out first.
 
 Setting `remote_enabled=false` saves the preference and stops the tunnel while retaining the Site account and registration. Setting it to `true` saves the preference even when signed out. If a valid account is available and no registration exists, Podium uses the saved or supplied device name to request a reverse token and saves the complete registration. A saved registration connects without using the PAT. Missing credentials, registration failure, or network failure do not undo the saved preference; `account_status` and `connection_status` report why the connector is not ready.
 
-Configuration failures include 400 for invalid fields, 409 when the Site cannot be changed or an already saved configuration no longer matches the request, and 500 when the local file cannot be saved or read. Registration and network failures leave the configuration saved and appear through `account_status` and `connection_status`; they do not turn this configuration response into a failure. Local API authentication can independently return 401.
+Configuration failures include 400 for invalid fields, 409 when the Site cannot be changed, and 500 when the local file cannot be saved or read. Registration and network failures leave the configuration saved and appear through `account_status` and `connection_status`; they do not turn this configuration response into a failure. Local API authentication can independently return 401.
 ### 22.3 Initiate Login (Browser Device Authorization)
 `POST /api/conductor/account/login`, body
 `{"device_name": string, "site_url": string|null}` → **201**:
@@ -1722,17 +1722,19 @@ update only the remote switch and print the resulting connection state.
 
 `<home>/stand.json` is the complete Podium configuration edited by Stand. It
 includes `remote_enabled` and `conductor_url` with the local listener,
-authentication, and optional LLM title fields. Stand replaces this file
-atomically with mode 0600. Podium also reads it directly at startup and the
-remote management API preserves unrelated fields when updating the remote
-values.
+authentication, and optional LLM title fields. When Podium is running, Stand
+sends the complete object to the remote management API, which validates it
+and atomically replaces the file with mode 0600. Podium also reads it directly
+at startup, and remote management clients that send only remote values
+preserve unrelated fields.
 
 `<home>/remote.json` contains only non-secret account and registration
 metadata: `account_id`, `account_email`, `pat_expires_at`, `device_name`,
 `device_id`, `service_id`, and the explicit reauthorization state. Podium
 writes it atomically with mode 0600. Older files that contain
-`remote_enabled` and `conductor_url` remain readable until the next complete
-configuration save.
+`remote_enabled` and `conductor_url` remain readable. Stand preserves the
+absence of those fields in `stand.json` until a running Podium supplies the
+legacy values or the user explicitly edits them.
 
 The complete credential record also contains the PAT, reverse token, and
 registration key. macOS stores the record in a home-specific login Keychain

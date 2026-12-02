@@ -46,11 +46,13 @@ management, and state-machine details.
 ## Runtime behavior
 
 Stand edits Podium's complete configuration in
-`$HOME/.conductor/podium/stand.json` with owner-only permissions and atomic
-replacement. The file includes the local listener, authentication, optional
-LLM title settings, and remote-access permission and Site address. Stand uses
-the login shell environment when starting Podium so user-installed provider
-tools remain available.
+`$HOME/.conductor/podium/stand.json`. When Podium is running, it validates the
+complete object and atomically replaces the owner-only file. If Podium is not
+available, Stand can still save non-remote fields without adding defaults over
+legacy remote settings. The file includes the local listener, authentication,
+optional LLM title settings, and remote-access permission and Site address.
+Stand uses the login shell environment when starting Podium so user-installed
+provider tools remain available.
 
 At startup, Stand checks the configured Podium health endpoint:
 

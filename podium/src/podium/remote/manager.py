@@ -330,6 +330,10 @@ class RemoteManager:
             except OSError as exc:
                 _logger.warning("account metadata will be repaired at the next start: %s", exc)
             _logger.info("podium signed in to the Site as %s", record.account_email)
+
+        # A configuration request queued while the credential write held the
+        # operation lock must run before login evaluates whether to connect.
+        async with self._operation_lock:
             await self._activate_saved_remote_access()
 
     async def apply_remote_settings(
@@ -338,13 +342,13 @@ class RemoteManager:
         conductor_url: object,
         device_name: object = None,
         *,
-        configuration_saved: object = False,
+        complete_configuration: object = None,
     ) -> dict[str, Any]:
         """Persist the remote configuration, then apply it to the running service."""
         if not isinstance(remote_enabled, bool):
             raise RemoteError(400, "bad_request", "remote_enabled must be a boolean")
-        if not isinstance(configuration_saved, bool):
-            raise RemoteError(400, "bad_request", "configuration_saved must be a boolean")
+        if complete_configuration is not None and not isinstance(complete_configuration, dict):
+            raise RemoteError(400, "bad_request", "configuration must be a JSON object")
         normalized_name = None if device_name is None else _valid_device_name(device_name)
         async with self._operation_lock:
             no_saved_origin = self._record is None and not self._settings.conductor_url
@@ -356,6 +360,23 @@ class RemoteManager:
                 if not remote_enabled and no_saved_origin and empty_candidate
                 else self._resolve_origin(conductor_url)
             )
+            if complete_configuration is not None:
+                saved_enabled = complete_configuration.get("remote_enabled")
+                saved_url = complete_configuration.get("conductor_url")
+                try:
+                    saved_origin = (
+                        None
+                        if not saved_enabled and saved_url is None
+                        else normalize_conductor_url(saved_url)
+                    )
+                except ValueError as exc:
+                    raise RemoteError(400, "bad_request", str(exc)) from exc
+                if saved_enabled is not remote_enabled or saved_origin != origin:
+                    raise RemoteError(
+                        400,
+                        "bad_request",
+                        "configuration remote values must match the requested values",
+                    )
             if self._pending is not None and origin is not None and origin != self._pending.origin:
                 raise RemoteError(
                     409, "conflict", "account login is using a different Site address"
@@ -373,28 +394,11 @@ class RemoteManager:
             if normalized_name is not None:
                 self._settings.device_name = normalized_name
             try:
-                if configuration_saved:
-                    persisted = RemoteSettings(self._home)
-                    persisted.load()
-                    persisted_origin = persisted.conductor_url
-                    if persisted_origin is not None:
-                        persisted_origin = normalize_conductor_url(persisted_origin)
-                    if persisted.remote_enabled != remote_enabled or persisted_origin != origin:
-                        raise RemoteError(
-                            409,
-                            "conflict",
-                            "the saved configuration changed before podium could apply it",
-                        )
+                if complete_configuration is not None:
+                    self._settings.save_complete_configuration(complete_configuration)
                 else:
                     self._settings.save_configuration()
-            except RemoteError:
-                (
-                    self._settings.remote_enabled,
-                    self._settings.conductor_url,
-                    self._settings.device_name,
-                ) = previous
-                raise
-            except (OSError, ValueError) as exc:
+            except OSError as exc:
                 (
                     self._settings.remote_enabled,
                     self._settings.conductor_url,

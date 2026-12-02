@@ -407,6 +407,23 @@ class FailingStore(FileCredentialStore):
         await super().set(record)
 
 
+class BlockingStore(FileCredentialStore):
+    """A file store that pauses the next credential write."""
+
+    def __init__(self, home) -> None:
+        super().__init__(home)
+        self.entered = asyncio.Event()
+        self.release = asyncio.Event()
+        self.block_next = True
+
+    async def set(self, record: CredentialRecord) -> None:
+        if self.block_next:
+            self.block_next = False
+            self.entered.set()
+            await self.release.wait()
+        await super().set(record)
+
+
 async def test_pat_write_failure_revokes_new_pat_and_stays_signed_out(
     podium_config, tmp_path
 ) -> None:
@@ -458,37 +475,109 @@ async def test_settings_write_failure_does_not_enable_connection(
         await runner.cleanup()
 
 
-async def test_running_service_applies_already_saved_configuration_without_rewriting(
-    podium_config, tmp_path, monkeypatch
+async def test_running_service_validates_then_saves_complete_configuration(
+    podium_config, tmp_path
 ) -> None:
     manager = _manager(podium_config, tmp_path / "home")
-    manager._settings.remote_enabled = True
-    manager._settings.conductor_url = "https://conductor.example"
-    manager._settings.save_configuration()
     await manager.start()
-
-    def fail_save() -> None:
-        raise AssertionError("the complete configuration must not be written twice")
-
-    monkeypatch.setattr(manager._settings, "save_configuration", fail_save)
     try:
+        complete = {
+            "host": "127.0.0.2",
+            "port": 4199,
+            "remote_enabled": True,
+            "conductor_url": "https://conductor.example",
+        }
         status = await manager.apply_remote_settings(
             True,
             "https://conductor.example",
-            configuration_saved=True,
+            complete_configuration=complete,
         )
         assert status["remote_enabled"] is True
+        assert json.loads(manager._settings.settings_path.read_text(encoding="utf-8")) == complete
 
         with pytest.raises(RemoteError) as excinfo:
             await manager.apply_remote_settings(
                 False,
                 "https://conductor.example",
-                configuration_saved=True,
+                complete_configuration=complete,
             )
-        assert excinfo.value.status == 409
+        assert excinfo.value.status == 400
         assert manager.status()["remote_enabled"] is True
     finally:
         await manager.stop()
+
+
+async def test_account_origin_conflict_preserves_complete_configuration(
+    podium_config, tmp_path
+) -> None:
+    home = tmp_path / "home"
+    manager = _manager(podium_config, home)
+    original = {
+        "host": "127.0.0.1",
+        "port": 4099,
+        "remote_enabled": True,
+        "conductor_url": "https://old.example",
+    }
+    home.mkdir(parents=True)
+    manager._settings.settings_path.write_text(json.dumps(original), encoding="utf-8")
+    manager._record = CredentialRecord(
+        origin="https://old.example",
+        account_id=ACCOUNT_ID,
+        account_email="user@example.com",
+        pat_expires_at=PAT_EXPIRES_AT,
+        device_name="Test Podium",
+        pat=PAT,
+    )
+
+    replacement = {
+        **original,
+        "remote_enabled": False,
+        "conductor_url": "https://new.example",
+    }
+    with pytest.raises(RemoteError) as excinfo:
+        await manager.apply_remote_settings(
+            False,
+            "https://new.example",
+            complete_configuration=replacement,
+        )
+
+    assert excinfo.value.status == 409
+    assert json.loads(manager._settings.settings_path.read_text(encoding="utf-8")) == original
+
+
+async def test_disable_queued_during_login_prevents_registration(podium_config, tmp_path) -> None:
+    fake = FakeConductor()
+    port, runner = await start_fake_conductor(fake)
+    home = tmp_path / "home"
+    store = BlockingStore(home)
+    manager = RemoteManager(replace(podium_config, home=home), home=home, credential_store=store)
+    try:
+        _set_fake_origin(manager, port)
+        manager._settings.remote_enabled = True
+        manager._settings.save_configuration()
+        await manager.begin_login("Test Podium")
+        fake.approve(fake.issued_code)
+        await asyncio.wait_for(store.entered.wait(), timeout=5)
+
+        disable = asyncio.create_task(
+            manager.apply_remote_settings(
+                False,
+                None,
+            )
+        )
+        await asyncio.sleep(0)
+        store.release.set()
+        await disable
+        await _wait_for(lambda: manager.pending_login() is None)
+
+        assert manager.status()["remote_enabled"] is False
+        assert manager.status()["connection_status"] == "disabled"
+        assert fake.state["registrations"] == []
+        assert fake.state["hellos"] == []
+    finally:
+        store.release.set()
+        await manager.stop()
+        await runner.cleanup()
 
 
 async def test_second_login_while_pending_conflicts(podium_config, tmp_path) -> None:

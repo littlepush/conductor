@@ -70,7 +70,7 @@ async def put_remote(request: web.Request) -> web.Response:
             body.get("remote_enabled"),
             body.get("conductor_url"),
             body.get("device_name"),
-            configuration_saved=body.get("configuration_saved", False),
+            complete_configuration=body.get("configuration"),
         )
     except RemoteError as exc:
         return web.json_response(

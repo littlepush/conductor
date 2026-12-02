@@ -357,7 +357,7 @@ public struct PodiumClient {
         remoteEnabled: Bool,
         conductorUrl: String,
         deviceName: String? = nil,
-        configurationSaved: Bool = false
+        completeSettings: StandSettings? = nil
     ) -> Result<ConductorAccountSnapshot, PodiumClient.CommandError> {
         guard let url = Self.apiURL(host: host, port: port, path: "/api/conductor/remote") else {
             return .failure(.unreachable)
@@ -366,8 +366,12 @@ public struct PodiumClient {
         if let deviceName {
             payload["device_name"] = deviceName
         }
-        if configurationSaved {
-            payload["configuration_saved"] = true
+        if let completeSettings,
+           let configurationData = try? JSONEncoder().encode(completeSettings),
+           let configuration = try? JSONSerialization.jsonObject(with: configurationData) {
+            payload["configuration"] = configuration
+        } else if completeSettings != nil {
+            return .failure(.unreachable)
         }
         guard let body = try? JSONSerialization.data(withJSONObject: payload) else {
             return .failure(.unreachable)

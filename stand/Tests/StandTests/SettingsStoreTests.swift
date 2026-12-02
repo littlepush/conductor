@@ -76,6 +76,24 @@ final class SettingsStoreTests: XCTestCase {
         XCTAssertEqual(settings.port, 4321)
         XCTAssertEqual(settings.host, "127.0.0.1")
         XCTAssertTrue(settings.autoStartPodium)
+        XCTAssertNil(settings.remoteEnabled)
+    }
+
+
+    func testSavingLegacyConfigurationDoesNotAddRemoteDefaults() throws {
+        let store = makeStore()
+        try #"{"host":"127.0.0.2","port":4321}"#.data(using: .utf8)!.write(to: store.fileURL)
+        var settings = try store.load()
+        settings.notifyWaitingHuman = false
+        try store.save(settings)
+
+        let payload = try XCTUnwrap(
+            try JSONSerialization.jsonObject(with: Data(contentsOf: store.fileURL))
+                as? [String: Any]
+        )
+        XCTAssertNil(payload["remote_enabled"])
+        XCTAssertNil(payload["conductor_url"])
+        XCTAssertEqual(payload["notify_waiting_human"] as? Bool, false)
     }
 
 

@@ -79,7 +79,9 @@ public enum SettingsValidation {
     public static func remoteValidationMessage(_ settings: StandSettings) -> String? {
         let text = settings.conductorUrl?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         if text.isEmpty {
-            return settings.remoteEnabled ? "Conductor URL is required for remote access" : nil
+            return settings.remoteEnabled == true
+                ? "Conductor URL is required for remote access"
+                : nil
         }
         guard let components = URLComponents(string: text),
               components.scheme?.lowercased() == "https",

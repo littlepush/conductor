@@ -82,6 +82,22 @@ class TestRemoteSettingsPersistence:
         raw = json.loads((tmp_path / "remote.json").read_text(encoding="utf-8"))
         assert all("token" not in key for key in raw)
 
+    def test_loads_legacy_remote_configuration_when_complete_config_omits_it(self, tmp_path: Path):
+        _write(tmp_path / "stand.json", {"host": "127.0.0.1", "port": 4099})
+        _write(
+            tmp_path / "remote.json",
+            {
+                "remote_enabled": True,
+                "conductor_url": "https://conductor.example",
+            },
+        )
+
+        settings = RemoteSettings(tmp_path)
+        settings.load()
+
+        assert settings.remote_enabled is True
+        assert settings.conductor_url == "https://conductor.example"
+
     def test_save_is_atomic_and_owner_only(self, tmp_path: Path):
         import os
         import stat
@@ -104,15 +120,18 @@ class TestRemoteSettingsPersistence:
         _write(tmp_path / "stand.json", original)
         settings = RemoteSettings(tmp_path)
         settings.load()
-        settings.remote_enabled = True
-        settings.conductor_url = "https://new.example"
+        replacement = {
+            **original,
+            "remote_enabled": True,
+            "conductor_url": "https://new.example",
+        }
 
         def fail_replace(_source, _target) -> None:
             raise OSError("injected replace failure")
 
         monkeypatch.setattr("podium.remote.settings.os.replace", fail_replace)
         with pytest.raises(OSError, match="injected replace failure"):
-            settings.save_configuration()
+            settings.save_complete_configuration(replacement)
 
         assert json.loads((tmp_path / "stand.json").read_text(encoding="utf-8")) == original
 

@@ -62,10 +62,14 @@ final class ConductorAccountClientTests: XCTestCase {
             seenBody = body
             return (200, Data(#"{"remote_enabled": true, "conductor_url": "https://c.example", "account_email": null, "service_id": null, "account_status": "signed_out", "connection_status": "login_required"}"#.utf8))
         })
+        var completeSettings = StandSettings.default
+        completeSettings.host = "127.0.0.2"
+        completeSettings.remoteEnabled = true
+        completeSettings.conductorUrl = "https://c.example"
         let result = client.applyRemoteSettings(
             host: "127.0.0.1", port: 4099, settings: .default,
             remoteEnabled: true, conductorUrl: "https://c.example", deviceName: "Test Mac",
-            configurationSaved: true
+            completeSettings: completeSettings
         )
         XCTAssertEqual(try result.get().remoteEnabled, true)
         XCTAssertEqual(seenMethod, "PUT")
@@ -74,7 +78,11 @@ final class ConductorAccountClientTests: XCTestCase {
         XCTAssertEqual(payload["remote_enabled"] as? Bool, true)
         XCTAssertEqual(payload["conductor_url"] as? String, "https://c.example")
         XCTAssertEqual(payload["device_name"] as? String, "Test Mac")
-        XCTAssertEqual(payload["configuration_saved"] as? Bool, true)
+        let configuration = try XCTUnwrap(payload["configuration"] as? [String: Any])
+        XCTAssertEqual(configuration["host"] as? String, "127.0.0.2")
+        XCTAssertEqual(configuration["remote_enabled"] as? Bool, true)
+        XCTAssertEqual(configuration["conductor_url"] as? String, "https://c.example")
+        XCTAssertNil(payload["configuration_saved"])
     }
 
     func testApplyRemoteSettingsSurfacesDeniedMessage() {

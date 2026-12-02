@@ -23,7 +23,7 @@ public struct StandSettings: Codable, Equatable {
 
     public var llmModel: String?
 
-    public var remoteEnabled: Bool
+    public var remoteEnabled: Bool?
 
     public var conductorUrl: String?
 
@@ -44,7 +44,7 @@ public struct StandSettings: Codable, Equatable {
         llmBaseUrl: String? = nil,
         llmApiKey: String? = nil,
         llmModel: String? = nil,
-        remoteEnabled: Bool = false,
+        remoteEnabled: Bool? = nil,
         conductorUrl: String? = nil,
         loginItemUserDisabled: Bool = false,
         loginItemWasEnabled: Bool? = nil
@@ -95,7 +95,7 @@ public struct StandSettings: Codable, Equatable {
         llmBaseUrl = try container.decodeIfPresent(String.self, forKey: .llmBaseUrl)
         llmApiKey = try container.decodeIfPresent(String.self, forKey: .llmApiKey)
         llmModel = try container.decodeIfPresent(String.self, forKey: .llmModel)
-        remoteEnabled = try container.decodeIfPresent(Bool.self, forKey: .remoteEnabled) ?? defaults.remoteEnabled
+        remoteEnabled = try container.decodeIfPresent(Bool.self, forKey: .remoteEnabled)
         conductorUrl = try container.decodeIfPresent(String.self, forKey: .conductorUrl)
         loginItemUserDisabled = try container.decodeIfPresent(Bool.self, forKey: .loginItemUserDisabled) ?? defaults.loginItemUserDisabled
         loginItemWasEnabled = try container.decodeIfPresent(Bool.self, forKey: .loginItemWasEnabled)

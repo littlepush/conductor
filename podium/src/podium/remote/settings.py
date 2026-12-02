@@ -117,6 +117,10 @@ class RemoteSettings:
         payload["conductor_url"] = self.conductor_url
         self._write_object(self.settings_path, payload)
 
+    def save_complete_configuration(self, payload: dict[str, object]) -> None:
+        """Atomically replace the complete Podium configuration."""
+        self._write_object(self.settings_path, dict(payload))
+
     def save_state(self) -> None:
         """Save non-secret account metadata without changing configuration."""
         payload = {
