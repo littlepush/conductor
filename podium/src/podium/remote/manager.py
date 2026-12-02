@@ -14,7 +14,7 @@ from urllib.parse import quote
 
 import aiohttp
 
-from podium.config import Config
+from podium.config import Config, validate_complete_configuration
 from podium.remote.connector import RemoteConnector
 from podium.remote.credentials import (
     CredentialRecord,
@@ -347,8 +347,11 @@ class RemoteManager:
         """Persist the remote configuration, then apply it to the running service."""
         if not isinstance(remote_enabled, bool):
             raise RemoteError(400, "bad_request", "remote_enabled must be a boolean")
-        if complete_configuration is not None and not isinstance(complete_configuration, dict):
-            raise RemoteError(400, "bad_request", "configuration must be a JSON object")
+        if complete_configuration is not None:
+            try:
+                complete_configuration = validate_complete_configuration(complete_configuration)
+            except ValueError as exc:
+                raise RemoteError(400, "bad_request", str(exc)) from exc
         normalized_name = None if device_name is None else _valid_device_name(device_name)
         async with self._operation_lock:
             no_saved_origin = self._record is None and not self._settings.conductor_url

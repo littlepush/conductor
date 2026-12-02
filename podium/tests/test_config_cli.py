@@ -34,7 +34,7 @@ from aiohttp import web
 
 import podium
 from conftest import TEST_SUBMIT_GRACE_SECONDS, podium_env_vars
-from podium.config import load_config
+from podium.config import load_config, validate_complete_configuration
 from podium.db import SCHEMA_VERSION, read_schema_version
 from podium.logging_setup import AccessLogger, configure_logging
 from podium.server import create_app
@@ -88,6 +88,53 @@ def test_runtime_limits_are_configurable_and_zero_disables(clean_env, monkeypatc
     monkeypatch.setenv("PODIUM_MAX_PROMPT_BYTES", "invalid")
     with pytest.raises(ValueError, match="PODIUM_MAX_PROMPT_BYTES"):
         load_config()
+
+
+def test_complete_configuration_accepts_stand_settings() -> None:
+    payload = {
+        "host": "127.0.0.1",
+        "port": 4099,
+        "auth_user": "user",
+        "auth_password": "password",
+        "api_token": None,
+        "auto_start_podium": True,
+        "notify_waiting_human": True,
+        "llm_base_url": "https://llm.example/v1",
+        "llm_api_key": None,
+        "llm_model": "model",
+        "remote_enabled": False,
+        "conductor_url": None,
+        "login_item_user_disabled": False,
+        "login_item_was_enabled": None,
+    }
+
+    assert validate_complete_configuration(payload) is payload
+
+
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        ({"host": " "}, "host must be a non-empty string"),
+        ({"port": 0}, "port must be an integer from 1 to 65535"),
+        ({"port": 65536}, "port must be an integer from 1 to 65535"),
+        ({"port": "4099"}, "port must be an integer from 1 to 65535"),
+        ({"auth_user": "user"}, "auth_user and auth_password must be set together"),
+        ({"notify_waiting_human": "yes"}, "notify_waiting_human must be a boolean"),
+        ({"llm_api_key": "key"}, "llm_base_url and llm_model must be set together"),
+        (
+            {"llm_base_url": "llm.example", "llm_model": "model"},
+            "llm_base_url must start with http:// or https://",
+        ),
+    ],
+)
+def test_complete_configuration_rejects_invalid_fields(
+    changes: dict[str, object], message: str
+) -> None:
+    payload: dict[str, object] = {"host": "127.0.0.1", "port": 4099}
+    payload.update(changes)
+
+    with pytest.raises(ValueError, match=message):
+        validate_complete_configuration(payload)
 
 
 @pytest.mark.parametrize("value", ["nan", "inf", "-inf"])

@@ -545,6 +545,39 @@ async def test_account_origin_conflict_preserves_complete_configuration(
     assert json.loads(manager._settings.settings_path.read_text(encoding="utf-8")) == original
 
 
+@pytest.mark.parametrize(
+    "invalid_fields",
+    [
+        {"port": 0},
+        {"auth_user": "user", "auth_password": None},
+    ],
+)
+async def test_invalid_complete_configuration_preserves_previous_file(
+    podium_config, tmp_path, invalid_fields
+) -> None:
+    home = tmp_path / "home"
+    manager = _manager(podium_config, home)
+    original = {
+        "host": "127.0.0.1",
+        "port": 4099,
+        "remote_enabled": False,
+        "conductor_url": None,
+    }
+    home.mkdir(parents=True)
+    manager._settings.settings_path.write_text(json.dumps(original), encoding="utf-8")
+    replacement = {**original, **invalid_fields}
+
+    with pytest.raises(RemoteError) as excinfo:
+        await manager.apply_remote_settings(
+            False,
+            None,
+            complete_configuration=replacement,
+        )
+
+    assert excinfo.value.status == 400
+    assert json.loads(manager._settings.settings_path.read_text(encoding="utf-8")) == original
+
+
 async def test_disable_queued_during_login_prevents_registration(podium_config, tmp_path) -> None:
     fake = FakeConductor()
     port, runner = await start_fake_conductor(fake)

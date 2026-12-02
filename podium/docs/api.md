@@ -1663,12 +1663,13 @@ Any other paths are not within the scope of the proxy; the proxy does not provid
 `{"remote_enabled": bool, "conductor_url": string|null, "device_name": string|null, "configuration": object|null}`
 → **200** with the same object as §22.1. `device_name` is optional; when present, its trimmed length must be 1–80 characters.
 
-When Stand supplies `configuration`, Podium verifies that its remote values
-match the request and validates the Site against any pending login or stored
-account before atomically replacing the complete configuration. Validation
-failure leaves the previous file unchanged. Other clients may omit
-`configuration`; Podium then updates the two remote fields while preserving
-all other fields in the existing file.
+When Stand supplies `configuration`, Podium validates the host, port,
+authentication pair, boolean settings, LLM settings, and remote values. It
+also validates the Site against any pending login or stored account before
+atomically replacing the complete configuration. Validation failure leaves
+the previous file unchanged. Other clients may omit `configuration`; Podium
+then updates the two remote fields while preserving all other fields in the
+existing file.
 
 `conductor_url` must be an HTTPS origin without user information, a path, a query, or a fragment; a single trailing slash is removed. It may be null only when disabling an unconfigured instance. Changing Site while a login is pending or an account record exists returns 409 and requires sign-out first.
 

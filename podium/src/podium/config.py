@@ -52,6 +52,22 @@ DEFAULT_PORT = 4099
 DEFAULT_BATON_EXEC = "baton"
 PERSISTED_CONFIG_FILENAME = "stand.json"
 
+_COMPLETE_CONFIG_TEXT_FIELDS = (
+    "auth_user",
+    "auth_password",
+    "api_token",
+    "llm_base_url",
+    "llm_api_key",
+    "llm_model",
+    "conductor_url",
+)
+_COMPLETE_CONFIG_BOOLEAN_FIELDS = (
+    "auto_start_podium",
+    "notify_waiting_human",
+    "remote_enabled",
+    "login_item_user_disabled",
+)
+
 
 def default_home() -> Path:
     """Default data root: $HOME/.conductor/podium."""
@@ -235,6 +251,58 @@ def _persisted_config(home: Path) -> dict[str, object]:
     if not isinstance(raw, dict):
         raise ValueError(f"persisted configuration {path} is not a JSON object")
     return raw
+
+
+def validate_complete_configuration(config: object) -> dict[str, object]:
+    """Validate one complete ``stand.json`` object before it is saved.
+
+    This validates the fields shared by Stand and Podium. Remote Site address
+    rules are checked by the remote settings update because they also depend
+    on login and account state.
+
+    Usage example::
+
+        payload = validate_complete_configuration(request_body["configuration"])
+    """
+    if not isinstance(config, dict):
+        raise ValueError("configuration must be a JSON object")
+    if any(not isinstance(key, str) for key in config):
+        raise ValueError("configuration field names must be strings")
+
+    host = config.get("host")
+    if not isinstance(host, str) or not host.strip():
+        raise ValueError("configuration host must be a non-empty string")
+
+    port = config.get("port")
+    if not isinstance(port, int) or isinstance(port, bool) or not 1 <= port <= 65535:
+        raise ValueError("configuration port must be an integer from 1 to 65535")
+
+    text: dict[str, str] = {}
+    for name in _COMPLETE_CONFIG_TEXT_FIELDS:
+        value = config.get(name)
+        if value is not None and not isinstance(value, str):
+            raise ValueError(f"configuration {name} must be a string or null")
+        text[name] = value.strip() if isinstance(value, str) else ""
+
+    for name in _COMPLETE_CONFIG_BOOLEAN_FIELDS:
+        if name in config and not isinstance(config[name], bool):
+            raise ValueError(f"configuration {name} must be a boolean")
+    login_item_was_enabled = config.get("login_item_was_enabled")
+    if login_item_was_enabled is not None and not isinstance(login_item_was_enabled, bool):
+        raise ValueError("configuration login_item_was_enabled must be a boolean or null")
+
+    if bool(text["auth_user"]) != bool(text["auth_password"]):
+        raise ValueError("configuration auth_user and auth_password must be set together")
+
+    llm_configured = any(text[name] for name in ("llm_base_url", "llm_api_key", "llm_model"))
+    if llm_configured:
+        if not text["llm_base_url"] or not text["llm_model"]:
+            raise ValueError("configuration llm_base_url and llm_model must be set together")
+        base_url = text["llm_base_url"].lower()
+        if not base_url.startswith(("http://", "https://")):
+            raise ValueError("configuration llm_base_url must start with http:// or https://")
+
+    return config
 
 
 def _persisted_text(config: dict[str, object], name: str) -> str | None:
