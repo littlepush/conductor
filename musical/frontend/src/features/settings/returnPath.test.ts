@@ -50,7 +50,7 @@ describe("settings returnPath(close settings)", () => {
     const { rememberConsoleLocation, settingsReturnPath } = await loadModule();
     rememberConsoleLocation({ pathname: "/session/s1", search: "?server=x" });
     rememberConsoleLocation({ pathname: "/session/s2", search: "?server=x" });
-    rememberConsoleLocation({ pathname: "/settings/servers", search: "" });
+    rememberConsoleLocation({ pathname: "/settings/about", search: "" });
     rememberConsoleLocation({ pathname: "/session/s3", search: "?server=x" });
     expect(settingsReturnPath()).toBe("/session/s3");
   });

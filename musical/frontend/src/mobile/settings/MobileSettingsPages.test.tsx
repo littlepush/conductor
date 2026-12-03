@@ -17,6 +17,7 @@ describe("mobile settings entries", () => {
     );
     expect(screen.getByText("ABOUT")).toBeTruthy();
     expect(screen.queryByText("DEBUG")).toBeNull();
+    expect(screen.queryByText("SERVERS")).toBeNull();
   });
 
   it("the detail route answers unknown page for debug", () => {

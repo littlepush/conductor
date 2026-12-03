@@ -5,7 +5,6 @@ import { AppShell } from "./app/AppShell";
 import { SettingsTakeover } from "./features/settings/SettingsTakeover";
 import { AppearancePage } from "./pages/settings/AppearancePage";
 import { SkinEditorPage } from "./pages/settings/SkinEditorPage";
-import { ServersPage } from "./pages/settings/ServersPage";
 import { TemplatesPage } from "./pages/settings/TemplatesPage";
 import { TemplateCanvasPage } from "./pages/settings/TemplateCanvasPage";
 import { ProvidersPage } from "./pages/settings/ProvidersPage";
@@ -50,7 +49,6 @@ export const router = createHashRouter([
           { path: "appearance", element: <AppearancePage /> },
 
           { path: "appearance/custom/:skinId", element: <SkinEditorPage /> },
-          { path: "servers", element: <ServersPage /> },
           { path: "templates", element: <TemplatesPage /> },
           { path: "templates/:name", element: <TemplateCanvasPage /> },
           { path: "providers", element: <ProvidersPage /> },

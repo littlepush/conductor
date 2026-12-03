@@ -6,8 +6,7 @@ import {
   saveRecentWorkdirs,
 } from "../../lib/storage/recentWorkdirs";
 import { clearPanelStates } from "../../lib/storage/panels";
-import { ACTIVE_SERVER_KEY, SERVERS_KEY } from "../../lib/storage/keys";
-import { initServers, useServersStore } from "../../stores/servers";
+import { initServers } from "../../stores/servers";
 import { initUiPrefs, useUiStore } from "../../stores/ui";
 import { useFixture } from "../../lib/fixture";
 import styles from "./StoragePage.module.css";
@@ -25,15 +24,14 @@ interface StorageFixture {
 }
 
 export function StoragePage() {
-  const servers = useServersStore((s) => s.servers);
   const fx = useFixture<StorageFixture>("storage");
 
   if (fx.kind === "loading") return null;
 
-  return <StorageBody servers={servers} />;
+  return <StorageBody />;
 }
 
-function StorageBody({ servers }: { servers: ReturnType<typeof useServersStore.getState>["servers"] }) {
+function StorageBody() {
   const skin = useUiStore((s) => s.skin);
   const resetAppearance = useUiStore((s) => s.resetAppearance);
 
@@ -41,14 +39,6 @@ function StorageBody({ servers }: { servers: ReturnType<typeof useServersStore.g
   const [localTick, setLocalTick] = useState(0);
   const refreshLocalCounts = () => setLocalTick((tick) => tick + 1);
   void localTick;
-
-
-  const clearServers = () => {
-    localStorage.removeItem(SERVERS_KEY);
-    localStorage.removeItem(ACTIVE_SERVER_KEY);
-    initServers(window.location.origin);
-    refreshLocalCounts();
-  };
 
 
   const clearAllLocalData = () => {
@@ -70,12 +60,6 @@ function StorageBody({ servers }: { servers: ReturnType<typeof useServersStore.g
 
       <div className={styles.sectionTitle}>BROWSER · LOCALSTORAGE</div>
       <div className={styles.localRows}>
-        <LocalRow
-          name="Server list"
-          desc={`${servers.length} servers · incl. address & key`}
-          clearClass={styles.localClear}
-          onClear={clearServers}
-        />
         <LocalRow
           name="Appearance prefs"
           desc={`skin=${skin}`}

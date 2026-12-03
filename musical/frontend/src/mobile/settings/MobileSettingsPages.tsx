@@ -4,7 +4,6 @@ import { Icon } from "../../components/icons";
 import { AboutPage } from "../../pages/settings/AboutPage";
 import { AppearancePage } from "../../pages/settings/AppearancePage";
 import { ProvidersPage } from "../../pages/settings/ProvidersPage";
-import { ServersPage } from "../../pages/settings/ServersPage";
 import { StatisticsPage } from "../../pages/settings/StatisticsPage";
 import { StoragePage } from "../../pages/settings/StoragePage";
 import { TemplatesPage } from "../../pages/settings/TemplatesPage";
@@ -17,7 +16,6 @@ import styles from "./MobileSettings.module.css";
 
 const ROWS: { key: string; label: string; desc: string }[] = [
   { key: "appearance", label: "APPEARANCE", desc: "skin" },
-  { key: "servers", label: "SERVERS", desc: "servers · health check" },
   { key: "templates", label: "TEMPLATES", desc: "orchestration templates" },
   { key: "providers", label: "PROVIDERS", desc: "model providers" },
   { key: "storage", label: "STORAGE", desc: "storage metrics" },
@@ -53,7 +51,6 @@ export function MobileSettingsDetail() {
   const navigate = useNavigate();
   const titles: Record<string, string> = {
     appearance: "APPEARANCE",
-    servers: "SERVERS",
     templates: "TEMPLATES",
     providers: "PROVIDERS",
     storage: "STORAGE",
@@ -64,8 +61,6 @@ export function MobileSettingsDetail() {
     switch (page) {
       case "appearance":
         return <AppearancePage />;
-      case "servers":
-        return <ServersPage />;
       case "templates":
         return <TemplatesPage />;
       case "providers":

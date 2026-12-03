@@ -20,7 +20,6 @@ import type { FixtureHealth } from "../features/settings/hooks";
 import type { ConsoleFixture } from "../features/console/consoleFixture";
 import { useOpenedSessionsStore } from "../stores/openedSessions";
 import type { OpenSessionFixture } from "../features/open-session/OpenSessionModal";
-import type { ServersPageFixture } from "../pages/settings/ServersPage";
 import type { DebugFixture } from "../pages/settings/DebugPage";
 import {
   FIXTURE_CANVAS_METADATA,
@@ -313,36 +312,6 @@ const FIXTURE_HEALTH_U4: Record<string, FixtureHealth> = {
   srv_local: { ok: true, info: { ...FIXTURE_ABOUT }, latencyMs: 12 },
   srv_devbox: { ok: true, info: { ...FIXTURE_ABOUT }, latencyMs: 48 },
   srv_gpu01: { ok: false },
-};
-
-
-const FIXTURE_SERVERS_PAGE_BASE = {
-  sessionsTotal: { srv_local: 8, srv_devbox: 3 },
-  providersOk: { srv_local: 3, srv_devbox: 3 },
-  activeTurns: [
-    {
-      serverId: "srv_local",
-      sessionId: "cs_dev_pipeline",
-      title: "dev-pipeline: refactor the payment module",
-      status: "waiting_human",
-      elapsed: "01:12",
-    },
-    {
-      serverId: "srv_local",
-      sessionId: "cs_ws_reconnect",
-      title: "fix podium WS reconnect",
-      status: "running",
-      elapsed: "04:33",
-    },
-    {
-      serverId: "srv_devbox",
-      sessionId: "cs_review_baton",
-      title: "review baton reporting protocol implementation",
-      status: "running",
-      elapsed: "12:07",
-    },
-  ],
-  lastSeenText: { srv_gpu01: "2h ago" },
 };
 
 
@@ -1405,53 +1374,6 @@ const FIXTURES: Record<FixtureName, () => FixtureEntry<unknown>> = {
       seedRecentWorkdirsU4();
       useOpenSessionStore.setState({ open: true, tab: "blank" });
     },
-  }),
-
-  "s3-1": () => ({
-    data: {
-      health: FIXTURE_HEALTH_U4,
-      serversPage: { ...FIXTURE_SERVERS_PAGE_BASE, filterOpen: true },
-    } satisfies ServersPageFixture,
-    apply: seedServersU4,
-  }),
-  "s3-1-1": () => ({
-    data: {
-      health: FIXTURE_HEALTH_U4,
-      serversPage: {
-        ...FIXTURE_SERVERS_PAGE_BASE,
-
-
-        highlightServerId: "srv_devbox",
-        panel: { mode: "add" },
-      },
-    } satisfies ServersPageFixture,
-    apply: seedServersU4,
-  }),
-  "s3-1-2": () => ({
-    data: {
-      health: FIXTURE_HEALTH_U4,
-      serversPage: {
-        ...FIXTURE_SERVERS_PAGE_BASE,
-        highlightServerId: "srv_devbox",
-
-
-        panel: {
-          mode: "edit",
-          serverId: "srv_devbox",
-          values: {
-            name: "devbox",
-            baseUrl: "https://devbox.lan:4099",
-            authType: "token",
-            credential: "fixture99",
-          },
-          testResult: {
-            rest: { ok: true, line: "✓ GET /api/health · v0.1.0 · protocol 1" },
-            ws: { ok: true, line: "✓ WS /ws/client · connected" },
-          },
-        },
-      },
-    } satisfies ServersPageFixture,
-    apply: seedServersU4,
   }),
 
   "s2-4": () => ({

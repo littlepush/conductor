@@ -35,6 +35,7 @@ describe("SettingsShell navigation", () => {
     const aboutIndex = labels.indexOf("ABOUT");
     expect(aboutIndex).toBeGreaterThan(0);
     expect(labels[aboutIndex - 1]).toBe("DEBUG");
+    expect(labels).not.toContain("SERVERS");
   });
 
   it("renders the debug page through the /settings/debug route", () => {

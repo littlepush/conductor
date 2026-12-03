@@ -10,7 +10,7 @@ import styles from "./S36ShellPage.module.css";
 
 
 
-const NAV_ITEMS = ["APPEARANCE", "SERVERS", "TEMPLATES", "PROVIDERS", "STORAGE", "ABOUT"];
+const NAV_ITEMS = ["APPEARANCE", "TEMPLATES", "PROVIDERS", "STORAGE", "ABOUT"];
 
 export function S36ShellPage() {
   useEffect(() => applyFixtureMode(), []);

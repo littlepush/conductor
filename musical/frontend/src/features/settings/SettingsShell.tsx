@@ -12,7 +12,7 @@ import { settingsReturnPath } from "./returnPath";
 import styles from "./SettingsShell.module.css";
 
 // S3 settings shell (designs/web/screens/S3-settings.png): the left nav
-// lists the whole series (APPEARANCE / SERVERS / TEMPLATES / PROVIDERS /
+// lists the whole series (APPEARANCE / TEMPLATES / PROVIDERS /
 // STORAGE / STATISTICS / EXTENSIONS / DEBUG / ABOUT; an icon per item since
 // walkthrough batch G13, STATISTICS added in G18, DEBUG added before ABOUT
 // for work item #271),
@@ -28,7 +28,6 @@ import styles from "./SettingsShell.module.css";
 
 const NAV_ITEMS = [
   { key: "appearance", label: "APPEARANCE", icon: "palette" },
-  { key: "servers", label: "SERVERS", icon: "server" },
   { key: "templates", label: "TEMPLATES", icon: "workflow" },
   { key: "providers", label: "PROVIDERS", icon: "plug" },
   { key: "storage", label: "STORAGE", icon: "database" },

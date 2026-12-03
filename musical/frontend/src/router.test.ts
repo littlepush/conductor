@@ -19,6 +19,7 @@ describe("settings route table", () => {
     const paths = settingsChildren().map((route) => route.path);
     expect(paths).toContain("debug");
     expect(paths.indexOf("debug")).toBe(paths.indexOf("about") - 1);
+    expect(paths).not.toContain("servers");
   });
 });
 

@@ -149,44 +149,6 @@ export const TARGETS = [
     bboxTolerance: 60,
   },
   {
-    name: "S3.1",
-    kind: "page",
-    hash: "/settings/servers",
-    fixture: "s3-1",
-    benchmark: "designs/web/screens/S3.1-settings-servers.png",
-    budget: 0.01,
-    // Measured 1.919% after the server-description removal and filter-chip
-    // update; 6px covers measured renderer geometry. Evidence:
-    // visual/calibration/README.md.
-    deviation: 0.028,
-    bboxTolerance: 6,
-  },
-  {
-    name: "S3.1.1",
-    kind: "page",
-    hash: "/settings/servers",
-    fixture: "s3-1-1",
-    benchmark: "designs/web/screens/S3.1.1-settings-server-add.png",
-    budget: 0.01,
-    // Measured 1.748% after the batch-D re-export; 10px covers the measured
-    // add-panel bounds. See the current-target table in visual/calibration/README.md.
-    deviation: 0.035,
-    bboxTolerance: 10,
-  },
-  {
-    name: "S3.1.2",
-    kind: "page",
-    hash: "/settings/servers",
-    fixture: "s3-1-2",
-    benchmark: "designs/web/screens/S3.1.2-settings-server-edit.png",
-    budget: 0.01,
-    // Measured 1.817% after adding the WS row and re-exporting the batch-D
-    // board; 13px covers the measured edit-panel bounds. Evidence:
-    // visual/calibration/README.md.
-    deviation: 0.031,
-    bboxTolerance: 13,
-  },
-  {
     name: "C-Skin_Preview",
     kind: "component",
     hash: "/_dev/component/skin-preview",
