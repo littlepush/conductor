@@ -17,7 +17,7 @@ import type { SessionItem } from "../../lib/api/types";
 import { saveRecentWorkdirs } from "../../lib/storage/recentWorkdirs";
 import { useOpenedSessionsStore } from "../../stores/openedSessions";
 import { useOpenSessionStore } from "../../stores/openSession";
-import { useServersStore } from "../../stores/servers";
+import { initServers, useServersStore } from "../../stores/servers";
 
 
 vi.mock("../../lib/api/sessions", () => ({
@@ -141,6 +141,46 @@ describe("S1 OPEN HISTORY entry point", () => {
     await waitFor(() => expect(listSessions).toHaveBeenCalled());
     fireEvent.change(screen.getByLabelText("Search sessions"), { target: { value: "gif" } });
     await waitFor(() => expect(listSessions).toHaveBeenCalledWith(SERVER, { limit: 5, q: "gif" }));
+  });
+
+  it("ignores a saved remote target when searching", async () => {
+    window.localStorage.setItem(
+      "conductor.servers",
+      JSON.stringify({
+        version: 1,
+        items: [
+          {
+            id: "srv_local",
+            name: "LOCAL",
+            baseUrl: window.location.origin,
+            auth: { type: "none" },
+            createdAt: "2026-11-03T00:00:00.000Z",
+          },
+          {
+            id: "srv_remote",
+            name: "REMOTE",
+            baseUrl: "http://remote.invalid",
+            auth: { type: "none" },
+            createdAt: "2026-11-03T00:00:00.000Z",
+          },
+        ],
+      }),
+    );
+    window.localStorage.setItem("conductor.activeServer", JSON.stringify("srv_remote"));
+    initServers(window.location.origin, "/web/");
+
+    renderModal();
+    await waitFor(() => expect(listSessions).toHaveBeenCalled());
+    fireEvent.change(screen.getByLabelText("Search sessions"), { target: { value: "local" } });
+    await waitFor(() => {
+      expect(listSessions).toHaveBeenLastCalledWith(
+        expect.objectContaining({ id: "srv_local", baseUrl: window.location.origin }),
+        { limit: 5, q: "local" },
+      );
+    });
+    expect(
+      vi.mocked(listSessions).mock.calls.every(([server]) => server.baseUrl === window.location.origin),
+    ).toBe(true);
   });
 
   it("✕ = server physical delete, success after new list", async () => {
