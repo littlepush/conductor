@@ -26,18 +26,14 @@ export function AboutPage() {
   if (fx.kind === "loading") return null;
   const fixtureData = fx.kind === "on" ? fx.data.info : null;
 
-  return (
-    <AboutBody serverId={activeServer?.id ?? null} serverName={activeServer?.name ?? ""} fixtureData={fixtureData} />
-  );
+  return <AboutBody serverId={activeServer?.id ?? null} fixtureData={fixtureData} />;
 }
 
 function AboutBody({
   serverId,
-  serverName,
   fixtureData,
 }: {
   serverId: string | null;
-  serverName: string;
   fixtureData: HealthInfo | null;
 }) {
   const health = useQuery({
@@ -73,7 +69,7 @@ function AboutBody({
           </div>
         </>
       ) : health.isError ? (
-        <OfflineNotice serverName={serverName} onRetry={() => void health.refetch()} />
+        <OfflineNotice onRetry={() => void health.refetch()} />
       ) : (
         <div className={styles.loading}>connecting…</div>
       )}

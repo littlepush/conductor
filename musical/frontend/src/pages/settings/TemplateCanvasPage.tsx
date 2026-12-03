@@ -78,7 +78,7 @@ export function TemplateCanvasPage() {
       <div style={{ position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "center" }}>
         <div style={{ display: "flex", alignItems: "center", gap: 12, fontFamily: "var(--font-mono)", fontSize: 11, color: "var(--text-dim)" }}>
           <span>
-            <strong style={{ color: "var(--text-primary)" }}>{server.name.toLowerCase()} offline</strong> · template editor unavailable
+            <strong style={{ color: "var(--text-primary)" }}>Podium offline</strong> · template editor unavailable
           </span>
           <Button variant="ghost" onClick={() => void queryClient.invalidateQueries({ queryKey: queryKeys.health(server.id) })}>
             RETRY

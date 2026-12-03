@@ -46,22 +46,6 @@
   color: color-mix(in srgb, var(--text-dim) 75%, transparent);
 }
 
-.labelRow + .chips {
-  margin-bottom: 16px;
-}
-
-.chips {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-
-.chipsHistory {
-  margin-bottom: 13px;
-}
-
-
 
 .workdirWrap {
   position: relative;
@@ -186,16 +170,6 @@
   color: var(--accent);
 }
 
-.completionRow .serverTag {
-  margin-left: auto;
-  font-size: 9.5px;
-  color: var(--text-dim);
-}
-
-.completionRow.active .serverTag {
-  color: var(--accent);
-}
-
 .completionNote {
   flex: none;
   margin-top: 4px;
@@ -250,13 +224,6 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-
-.recentRow .serverTag {
-  font-size: 9.5px;
-  color: var(--text-dim);
-  flex: none;
-}
-
 
 
 .searchField {

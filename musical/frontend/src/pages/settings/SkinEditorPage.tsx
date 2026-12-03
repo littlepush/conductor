@@ -225,7 +225,7 @@ export function SkinEditorPage() {
   if (serverId === null) {
     return (
       <div className={styles.page}>
-        <div className={styles.empty}>Add a server before managing custom skins.</div>
+        <div className={styles.empty}>Podium unavailable.</div>
       </div>
     );
   }

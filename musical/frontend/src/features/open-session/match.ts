@@ -26,8 +26,8 @@ export function listAllRecents(recents: RecentWorkdir[]): RecentWorkdir[] {
 
 export function completionNote(matched: number, serverDirsAvailable: boolean): string {
   return serverDirsAvailable
-    ? "candidates = server directories (dirs only) · local recents pinned on top"
-    : `${matched} local recents matched · server directory listing unavailable`;
+    ? "candidates = Podium directories (dirs only) · local recents pinned on top"
+    : `${matched} local recents matched · Podium directory listing unavailable`;
 }
 
 

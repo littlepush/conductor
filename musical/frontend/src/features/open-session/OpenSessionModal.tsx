@@ -3,7 +3,6 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation, useNavigate } from "react-router";
 
 import { Button } from "../../components/Button";
-import { Chip } from "../../components/Chip";
 import { Icon } from "../../components/icons";
 import { Modal } from "../../components/Modal";
 import { Tabs } from "../../components/Tabs";
@@ -19,7 +18,7 @@ import { loadRecentWorkdirs, touchRecentWorkdir, type RecentWorkdir } from "../.
 import { closeInstance, currentInstanceFromLocation } from "../console/closeInstance";
 import { DRAFT_KEY_BLANK, useDraftStore } from "../../stores/draft";
 import { useOpenedSessionsStore } from "../../stores/openedSessions";
-import { useServersStore } from "../../stores/servers";
+import { selectActiveServer, useServersStore } from "../../stores/servers";
 import { useOpenSessionStore } from "../../stores/openSession";
 import { MENU_PANEL_MAX_HEIGHT } from "../../components/menuPanel";
 import { completionNote, filterRecents, joinDirPath, lastSegmentOf, parentDirectoryOf } from "./match";
@@ -76,9 +75,7 @@ export function OpenSessionModal() {
   const setTab = useOpenSessionStore((s) => s.setTab);
   const closeModal = useOpenSessionStore((s) => s.closeModal);
 
-  const servers = useServersStore((s) => s.servers);
-  const activeServerId = useServersStore((s) => s.activeServerId);
-  const setActiveServer = useServersStore((s) => s.setActiveServer);
+  const selectedServer = useServersStore(selectActiveServer);
   const updateDraft = useDraftStore((s) => s.updateDraft);
   const navigate = useNavigate();
   const location = useLocation();
@@ -87,10 +84,9 @@ export function OpenSessionModal() {
   const fx = useFixture<OpenSessionFixture>();
   const fixtureData = fx.kind === "on" ? (fx.data.openSession ?? null) : null;
   const fixtureHealth = fx.kind === "on" ? (fx.data.health ?? null) : null;
-  const health = useServersHealth(servers, fixtureHealth);
+  const health = useServersHealth(selectedServer ? [selectedServer] : [], fixtureHealth);
 
 
-  const [serverId, setServerId] = useState<string | null>(null);
   const [workdir, setWorkdir] = useState("");
   const [browseOpen, setBrowseOpen] = useState(false);
 
@@ -100,11 +96,11 @@ export function OpenSessionModal() {
   const [search, setSearch] = useState("");
   const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
 
-  const effectiveServerId = serverId ?? activeServerId;
-  const selectedServer: ServerEntry | null =
-    servers.find((server) => server.id === effectiveServerId) ?? servers[0] ?? null;
-
   const [recents, setRecents] = useState<RecentWorkdir[]>([]);
+  const currentRecents = useMemo(
+    () => (selectedServer ? recents.filter((item) => item.serverId === selectedServer.id) : []),
+    [recents, selectedServer],
+  );
 
 
 
@@ -114,7 +110,6 @@ export function OpenSessionModal() {
     if (open) {
       setRecents(loadRecentWorkdirs());
     } else {
-      setServerId(null);
       setWorkdir("");
       setBrowseOpen(false);
       setCompletionDismissed(false);
@@ -129,20 +124,15 @@ export function OpenSessionModal() {
   if (fixtureData !== seededFixture) {
     setSeededFixture(fixtureData);
     if (fixtureData) {
-      setServerId(fixtureData.serverId);
       setWorkdir(fixtureData.workdir ?? "");
       setBrowseOpen(fixtureData.completionOpen ?? false);
       setTab(fixtureData.tab);
     }
   }
 
-  const matches = useMemo(() => filterRecents(recents, workdir), [recents, workdir]);
-
-
-  const serverById = (id: string): ServerEntry | null => servers.find((server) => server.id === id) ?? null;
+  const matches = useMemo(() => filterRecents(currentRecents, workdir), [currentRecents, workdir]);
 
   const pickRecent = (item: RecentWorkdir) => {
-    setServerId(item.serverId);
     setWorkdir(item.workdir);
     setBrowseOpen(false);
     setCompletionDismissed(true);
@@ -161,7 +151,6 @@ export function OpenSessionModal() {
       touchRecentWorkdir({ serverId: selectedServer.id, workdir: dir, usedAt: new Date().toISOString() });
     }
 
-    setActiveServer(selectedServer.id);
     updateDraft(DRAFT_KEY_BLANK, { workdir: dir });
     closeModal();
     navigate("/");
@@ -209,12 +198,7 @@ export function OpenSessionModal() {
     }
   };
 
-  const serverHealthIndex = (id: string) => servers.findIndex((server) => server.id === id);
-  const serverOnline = (id: string): boolean => {
-    const index = serverHealthIndex(id);
-    const state = index >= 0 ? health[index] : undefined;
-    return state?.kind === "ok";
-  };
+  const serverOnline = health[0]?.kind === "ok";
 
 
 
@@ -224,14 +208,14 @@ export function OpenSessionModal() {
   const parentDir = parentDirectoryOf(workdir);
   const inputSegment = lastSegmentOf(workdir);
   const dirsQuery = useQuery({
-    queryKey: [effectiveServerId ?? "", "server-fs-dirs", parentDir ?? ""],
+    queryKey: [selectedServer?.id ?? "", "server-fs-dirs", parentDir ?? ""],
     enabled:
       fixtureServerDirs === null &&
       open &&
       tab === "blank" &&
       parentDir !== null &&
       selectedServer !== null &&
-      serverOnline(selectedServer.id),
+      serverOnline,
     retry: 0,
     staleTime: 60_000,
     queryFn: () => listServerDirectories(selectedServer as ServerEntry, parentDir as string),
@@ -260,7 +244,7 @@ export function OpenSessionModal() {
 
 
   const historyServer = tab === "history" ? selectedServer : null;
-  const historyOnline = historyServer ? serverOnline(historyServer.id) : false;
+  const historyOnline = historyServer ? serverOnline : false;
   const fixtureSessions = fixtureData?.sessionsByServer ?? null;
   const openedItems = useOpenedSessionsStore((s) => s.items);
   const historyServerId = historyServer?.id ?? null;
@@ -357,37 +341,11 @@ export function OpenSessionModal() {
           onChange={(key) => setTab(key as "blank" | "history")}
         />
 
-        {
-}
-        <div className={styles.labelRow}>
-          <span className={styles.label}>SERVER</span>
-          <span className={styles.labelNote}>· host of the workdir</span>
-        </div>
-        <div className={`${styles.chips} ${tab === "history" ? styles.chipsHistory : ""}`}>
-          {servers.map((server) => {
-            const index = serverHealthIndex(server.id);
-            const state = index >= 0 ? health[index] : undefined;
-            const offline = state?.kind === "fail";
-            return (
-              <Chip
-                key={server.id}
-                label={offline ? `${server.name.toLowerCase()} · offline` : server.name.toLowerCase()}
-                selected={selectedServer?.id === server.id}
-                disabled={offline}
-                dot={state?.kind === "ok" ? "ok" : offline ? "err" : "none"}
-                onClick={() => setServerId(server.id)}
-              />
-            );
-          })}
-        </div>
-
-        {
-}
         {tab === "blank" && (
           <>
             <div className={styles.labelRow}>
               <span className={styles.label}>WORKDIR</span>
-              <span className={styles.labelNote}>· must exist on the selected server</span>
+              <span className={styles.labelNote}>· must exist on this Podium</span>
             </div>
             <div className={styles.workdirWrap}>
               <div className={`${styles.workdirField} ${fixtureFocus ? styles.focused : ""}`}>
@@ -426,12 +384,11 @@ export function OpenSessionModal() {
               </div>
               {completionVisible && (
                 <CompletionPanel
-                  recents={browseOpen ? recents : matches}
+                  recents={browseOpen ? currentRecents : matches}
                   serverDirs={serverDirs}
                   activeCount={matches.length}
                   browseMode={browseOpen}
-                  serverOnline={selectedServer ? serverOnline(selectedServer.id) : false}
-                  serverById={serverById}
+                  serverOnline={serverOnline}
                   onPick={pickRecent}
                   onPickDir={pickServerDir}
                 />
@@ -442,11 +399,10 @@ export function OpenSessionModal() {
               <span className={styles.label}>RECENT</span>
             </div>
             <div className={styles.recentRows}>
-              {recents.slice(0, 8).map((item) => (
+              {currentRecents.slice(0, 8).map((item) => (
                 <button key={`${item.serverId}:${item.workdir}`} type="button" className={styles.recentRow} onClick={() => pickRecent(item)}>
                   <Icon name="folder" size={13} className={styles.folderIcon} />
                   <span className={styles.path}>{item.workdir}</span>
-                  <span className={styles.serverTag}>{serverById(item.serverId)?.name.toLowerCase() ?? item.serverId}</span>
                 </button>
               ))}
             </div>
@@ -459,7 +415,7 @@ export function OpenSessionModal() {
             total={historyTotal}
             searching={historySearching}
             allOpen={allSessionsOpen}
-            online={serverOnline(selectedServer.id)}
+            online={serverOnline}
             deleting={deleteMutation.isPending ? deleteMutation.variables?.sid ?? null : null}
             search={search}
             onSearchChange={setSearch}
@@ -483,7 +439,6 @@ function CompletionPanel({
   activeCount,
   browseMode,
   serverOnline,
-  serverById,
   onPick,
   onPickDir,
 }: {
@@ -492,7 +447,6 @@ function CompletionPanel({
   activeCount: number;
   browseMode: boolean;
   serverOnline: boolean;
-  serverById: (id: string) => ServerEntry | null;
   onPick: (item: RecentWorkdir) => void;
   onPickDir: (dir: string) => void;
 }) {
@@ -514,12 +468,11 @@ function CompletionPanel({
           >
             <Icon name="folder" size={13} className={styles.folderIcon} />
             {item.workdir}
-            <span className={styles.serverTag}>{serverById(item.serverId)?.name.toLowerCase() ?? item.serverId}</span>
           </button>
         ))}
         {dirsAvailable && serverDirs.length > 0 && (
           <>
-            <div className={styles.completionGroupHead}>SERVER DIRS · dirs only</div>
+            <div className={styles.completionGroupHead}>PODIUM DIRECTORIES · dirs only</div>
             {serverDirs.map((dir, index) => (
               <button
                 key={dir}
@@ -531,7 +484,6 @@ function CompletionPanel({
               >
                 <Icon name="folder" size={13} className={styles.folderIcon} />
                 {dir}
-                <span className={styles.serverTag}>dir</span>
               </button>
             ))}
           </>
@@ -539,7 +491,7 @@ function CompletionPanel({
       </div>
       <div className={styles.completionNote}>
         {browseMode
-          ? `${recents.length} local recents${dirsAvailable ? ` · ${serverDirs.length} server dirs` : ""}`
+          ? `${recents.length} local recents${dirsAvailable ? ` · ${serverDirs.length} Podium directories` : ""}`
           : completionNote(activeCount, dirsAvailable)}
       </div>
     </div>

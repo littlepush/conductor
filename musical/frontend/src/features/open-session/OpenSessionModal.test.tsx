@@ -97,6 +97,8 @@ describe("S1 NEW BLANK entry point", () => {
     expect(create.disabled).toBe(true);
 
     expect(create.closest("div")).toContain(screen.getByLabelText("workdir"));
+    expect(screen.queryByText(/^SERVER$/)).toBeNull();
+    expect(screen.queryByText("Local")).toBeNull();
   });
 
   it("= input", () => {
@@ -183,7 +185,7 @@ describe("S1 OPEN HISTORY entry point", () => {
     ).toBe(true);
   });
 
-  it("✕ = server physical delete, success after new list", async () => {
+  it("deletes a session from the current Podium and refreshes the list", async () => {
     renderModal();
     await waitFor(() => expect(screen.getAllByRole("button", { name: /^Delete session/ })).toHaveLength(5));
     fireEvent.click(screen.getAllByRole("button", { name: /^Delete session/ })[0]);
@@ -205,7 +207,7 @@ describe("S1 OPEN HISTORY entry point", () => {
     expect(screen.getByText(/of 7 sessions/)).not.toBeNull();
   });
 
-  it("opens the selected session on its server", async () => {
+  it("opens the selected session", async () => {
     useOpenedSessionsStore.setState({
       items: [{ serverId: SERVER.id, sid: "cs_0", openedAt: "2026-11-05T00:00:00.000Z" }],
     });
@@ -217,7 +219,7 @@ describe("S1 OPEN HISTORY entry point", () => {
     expect(screen.queryByText("会话 0 号")).toBeNull();
   });
 
-  it("other server open server list", async () => {
+  it("ignores stale opened-session records from another Podium", async () => {
     useOpenedSessionsStore.setState({
       items: [{ serverId: "srv_other", sid: "cs_0", openedAt: "2026-11-05T00:00:00.000Z" }],
     });

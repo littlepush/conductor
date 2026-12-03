@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router";
 
@@ -125,25 +125,6 @@ export function TemplatesPage() {
   );
   const fileInputRef = useRef<HTMLInputElement>(null);
   const importIdRef = useRef(0);
-  const [dialogServerId, setDialogServerId] = useState(
-    activeServer?.id ?? null,
-  );
-
-  useEffect(
-    () =>
-      useServersStore.subscribe((state, previousState) => {
-        if (state.activeServerId !== previousState.activeServerId)
-          importIdRef.current += 1;
-      }),
-    [],
-  );
-
-  if (dialogServerId !== (activeServer?.id ?? null)) {
-    setDialogServerId(activeServer?.id ?? null);
-    setImportDraft(null);
-    setExportingName(null);
-    setExportError(null);
-  }
 
   const remove = async (name: string) => {
     if (!activeServer || deleting) return;
@@ -219,11 +200,7 @@ export function TemplatesPage() {
     const id = importIdRef.current;
     const serverId = activeServer.id;
     const result = await readTemplateFile(selected);
-    if (
-      useServersStore.getState().activeServerId !== serverId ||
-      importIdRef.current !== id
-    )
-      return;
+    if (importIdRef.current !== id) return;
     setImportDraft(
       result.kind === "ok"
         ? {
@@ -288,7 +265,6 @@ export function TemplatesPage() {
 
       {!online && activeServer ? (
         <OfflineNotice
-          serverName={activeServer.name}
           onRetry={() => {
             void queryClient.invalidateQueries({
               queryKey: queryKeys.health(activeServer.id),

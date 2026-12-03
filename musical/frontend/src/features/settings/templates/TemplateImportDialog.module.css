@@ -28,10 +28,6 @@
   color: var(--text-secondary);
 }
 
-.targetServer {
-  color: var(--text-dim);
-}
-
 .progressLabel {
   margin-left: auto;
   color: var(--accent);

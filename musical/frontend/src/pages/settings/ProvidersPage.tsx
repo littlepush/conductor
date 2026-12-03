@@ -3,7 +3,6 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "../../components/Button";
 import { Icon } from "../../components/icons";
 import { OfflineNotice } from "../../features/settings/OfflineNotice";
-import { ServerChips } from "../../features/settings/ServerChips";
 import { useServersHealth } from "../../features/settings/hooks";
 import { collectCollectedAt, mapProviderRows } from "../../features/settings/mappers";
 import { fetchMetadata, listProviders } from "../../lib/api/providers";
@@ -30,42 +29,29 @@ interface ProvidersFixture {
 }
 
 export function ProvidersPage() {
-  const servers = useServersStore((s) => s.servers);
   const activeServer = useServersStore(selectActiveServer);
-  const setActiveServer = useServersStore((s) => s.setActiveServer);
   const fx = useFixture<ProvidersFixture>("providers");
   if (fx.kind === "loading") return null;
   const fixtureData = fx.kind === "on" ? fx.data : null;
 
   return (
-    <ProvidersBody
-      servers={servers}
-      activeServerId={activeServer?.id ?? null}
-      setActiveServer={setActiveServer}
-      fixtureData={fixtureData}
-    />
+    <ProvidersBody activeServer={activeServer} fixtureData={fixtureData} />
   );
 }
 
 function ProvidersBody({
-  servers,
-  activeServerId,
-  setActiveServer,
+  activeServer,
   fixtureData,
 }: {
-  servers: ReturnType<typeof useServersStore.getState>["servers"];
-  activeServerId: string | null;
-  setActiveServer: (id: string) => void;
+  activeServer: ReturnType<typeof useServersStore.getState>["servers"][number] | null;
   fixtureData: ProvidersFixture | null;
 }) {
   const queryClient = useQueryClient();
   const fixtureHealth = fixtureData?.health ?? null;
-  const health = useServersHealth(servers, fixtureHealth);
-
-  const activeIndex = servers.findIndex((server) => server.id === activeServerId);
-  const activeServer = activeIndex >= 0 ? servers[activeIndex] : null;
-  const activeHealth = activeIndex >= 0 ? health[activeIndex] : null;
+  const health = useServersHealth(activeServer ? [activeServer] : [], fixtureHealth);
+  const activeHealth = health[0] ?? null;
   const activeOnline = activeHealth?.kind === "ok";
+  const activeServerId = activeServer?.id ?? null;
 
 
 
@@ -136,12 +122,8 @@ function ProvidersBody({
         </Button>
       </div>
 
-      <div className={styles.chips}>
-        <ServerChips servers={servers} health={health} activeServerId={activeServerId} onSelect={setActiveServer} />
-      </div>
-
       {activeServer && !activeOnline && fixtureData === null ? (
-        <OfflineNotice serverName={activeServer.name} onRetry={handleRetry} />
+        <OfflineNotice onRetry={handleRetry} />
       ) : envelope && (envelope.providers.length > 0 || collecting.length === 0) ? (
         <>
           <div className={styles.table} role="table" aria-label="Providers">

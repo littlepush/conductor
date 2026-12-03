@@ -113,10 +113,9 @@ function makeServer(id: string, name: string): ServerEntry {
 }
 
 const SERVER_A = makeServer("srv_a", "ALPHA");
-const SERVER_B = makeServer("srv_b", "BRAVO");
 
-function seedServers(activeId: string): void {
-  useServersStore.setState({ servers: [SERVER_A, SERVER_B], activeServerId: activeId });
+function seedServer(): void {
+  useServersStore.setState({ servers: [SERVER_A], activeServerId: SERVER_A.id });
 }
 
 function inst(serverId: string, index: number): TerminalInstanceRef {
@@ -149,7 +148,7 @@ describe("TerminalDock per-instance keep-alive", () => {
     Object.defineProperty(document, "fonts", { value: { ready: Promise.resolve() }, configurable: true });
     mocks.sessions.length = 0;
     mocks.lastHandlers.current = null;
-    seedServers("srv_a");
+    seedServer();
     resetTerminalSessions();
   });
 
@@ -158,12 +157,11 @@ describe("TerminalDock per-instance keep-alive", () => {
     expect(container.firstChild).toBeNull();
   });
 
-  it("remaining display:none", async () => {
-    seedServers("srv_b");
+  it("ignores stale terminal sessions from another Podium", async () => {
     resetTerminalSessions({
       open: true,
       sessions: [inst("srv_a", 1), inst("srv_b", 1)],
-      activeId: "srv_b#1",
+      activeId: "srv_a#1",
       counters: { srv_a: 1, srv_b: 1 },
     });
     const { container } = renderDock();
@@ -171,15 +169,13 @@ describe("TerminalDock per-instance keep-alive", () => {
     const paneA = container.querySelector('[data-instance-id="srv_a#1"]');
     const paneB = container.querySelector('[data-instance-id="srv_b#1"]');
     expect(paneA).not.toBeNull();
-    expect(paneB).not.toBeNull();
-
-    expect((paneA as HTMLElement).className).toContain("paneHidden");
-    expect((paneB as HTMLElement).className).not.toContain("paneHidden");
+    expect(paneB).toBeNull();
+    expect((paneA as HTMLElement).className).not.toContain("paneHidden");
 
     expect(screen.getByRole("tab", { name: "local #1" })).toBeTruthy();
-    expect(screen.getAllByText("bravo").length).toBeGreaterThan(0);
+    expect(screen.queryByText("bravo")).toBeNull();
 
-    await waitFor(() => expect(mocks.sessions.filter((s) => s.connected).length).toBe(2));
+    await waitFor(() => expect(mocks.sessions.filter((s) => s.connected).length).toBe(1));
     expect(mocks.sessions.every((s) => !s.closed)).toBe(true);
   });
 
@@ -192,7 +188,7 @@ describe("TerminalDock per-instance keep-alive", () => {
       counters: { srv_a: 2, srv_b: 1 },
     });
     renderDock();
-    await waitFor(() => expect(mocks.sessions.length).toBe(3));
+    await waitFor(() => expect(mocks.sessions.length).toBe(2));
     const tabs = screen.getAllByRole("tab").map((tab) => tab.textContent?.trim());
     expect(tabs).toEqual(["local #1", "local #2"]);
 
@@ -292,7 +288,7 @@ describe("TerminalDock per-instance keep-alive", () => {
       counters: { srv_a: 1, srv_b: 1 },
     });
     const { container } = renderDock();
-    await waitFor(() => expect(mocks.sessions.length).toBe(2));
+    await waitFor(() => expect(mocks.sessions.length).toBe(1));
 
 
     useTerminalSessionsStore.getState().setOpen(false);
@@ -301,8 +297,7 @@ describe("TerminalDock per-instance keep-alive", () => {
     expect(mocks.sessions.every((s) => s.closed)).toBe(true);
   });
 
-  it("hangupServer only server (server delete synchronize)", async () => {
-    seedServers("srv_b");
+  it("can remove a stale terminal reference without affecting the current Podium", async () => {
     resetTerminalSessions({
       open: true,
       sessions: [inst("srv_a", 1), inst("srv_b", 1)],
@@ -310,13 +305,12 @@ describe("TerminalDock per-instance keep-alive", () => {
       counters: { srv_a: 1, srv_b: 1 },
     });
     const { container } = renderDock();
-    await waitFor(() => expect(mocks.sessions.length).toBe(2));
+    await waitFor(() => expect(mocks.sessions.length).toBe(1));
 
-    useTerminalSessionsStore.getState().hangupServer("srv_a");
-    await waitFor(() => expect(container.querySelector('[data-instance-id="srv_a#1"]')).toBeNull());
-    expect(container.querySelector('[data-instance-id="srv_b#1"]')).not.toBeNull();
-    expect(mocks.sessions.find((s) => s.serverId === "srv_a")?.closed).toBe(true);
-    expect(mocks.sessions.find((s) => s.serverId === "srv_b")?.closed).toBe(false);
+    useTerminalSessionsStore.getState().hangupServer("srv_b");
+    expect(container.querySelector('[data-instance-id="srv_a#1"]')).not.toBeNull();
+    expect(container.querySelector('[data-instance-id="srv_b#1"]')).toBeNull();
+    expect(mocks.sessions.find((s) => s.serverId === "srv_a")?.closed).toBe(false);
   });
 
   it("(onError) state item:link lost + server online(),new session restart", async () => {

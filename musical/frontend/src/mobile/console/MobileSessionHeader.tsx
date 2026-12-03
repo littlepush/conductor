@@ -3,17 +3,16 @@ import { workdirName } from "../../lib/format";
 import { useElapsed } from "../../features/console/timeline/useElapsed";
 import { formatElapsed } from "../../lib/format";
 import type { ConsoleFixture } from "../../features/console/consoleFixture";
-import type { ServerEntry, SessionDetail } from "../../lib/api/types";
+import type { SessionDetail } from "../../lib/api/types";
 
 import styles from "./MobileConsolePage.module.css";
 
 // Mobile console header and context options.
 // - Row 1: session drawer, title and status, TURN/FILES, terminal, and menu.
-// - Row 2: working directory, server, and template.
+// - Row 2: working directory and template.
 // Status text follows the web SessionHeader format for waiting, running,
 // completed, failed, and template step progress.
 export function MobileSessionHeader({
-  server,
   session,
   draftTemplate,
   draftWorkdir,
@@ -25,7 +24,6 @@ export function MobileSessionHeader({
   viewMode,
   onViewModeChange,
 }: {
-  server: ServerEntry;
   session: SessionDetail | null;
   draftTemplate: string | null;
   draftWorkdir: string;
@@ -53,7 +51,7 @@ export function MobileSessionHeader({
         <div className={styles.headerTitle}>
           <div className={styles.title}>{title}</div>
           <div className={styles.sub}>
-            <StatusText server={server} session={session} />
+            <StatusText session={session} />
           </div>
         </div>
         <button type="button" className={styles.iconBtn} aria-label="TURN/FILES" onClick={onTurnFiles}>
@@ -94,7 +92,6 @@ export function MobileSessionHeader({
           </span>
         ) : null}
         <span className={styles.ctxChip}>{} {workdir ? workdirName(workdir) : "—"}</span>
-        <span className={styles.ctxChip}>● {server.name}</span>
         {templateChip ? <span className={styles.ctxChipTemplate}>🔧 {templateChip}</span> : null}
       </div>
     </header>
@@ -102,7 +99,7 @@ export function MobileSessionHeader({
 }
 
 
-function StatusText({ session }: { server: ServerEntry; session: SessionDetail | null }) {
+function StatusText({ session }: { session: SessionDetail | null }) {
   const activeTurn = session?.active_turn ?? null;
   const inFlight = activeTurn !== null && (activeTurn.status === "running" || activeTurn.status === "pending" || activeTurn.status === "waiting_human");
   const now = useElapsed(inFlight);

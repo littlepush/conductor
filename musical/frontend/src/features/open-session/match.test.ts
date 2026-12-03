@@ -45,15 +45,15 @@ describe("BROWSE fallback", () => {
 });
 
 describe("completionNote", () => {
-  it("server directory description (inspection batch G8)", () => {
+  it("describes Podium directory candidates", () => {
     expect(completionNote(2, true)).toBe(
-      "candidates = server directories (dirs only) · local recents pinned on top",
+      "candidates = Podium directories (dirs only) · local recents pinned on top",
     );
   });
 
-  it("server directory unavailable: only description (podium P3 before)", () => {
+  it("describes unavailable Podium directory candidates", () => {
     expect(completionNote(2, false)).toBe(
-      "2 local recents matched · server directory listing unavailable",
+      "2 local recents matched · Podium directory listing unavailable",
     );
   });
 });

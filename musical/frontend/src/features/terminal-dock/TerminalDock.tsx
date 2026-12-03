@@ -349,61 +349,6 @@ function TerminalTab({
 
 
 
-function ServerPicker({ current, displayName }: { current: ServerEntry; displayName?: string }) {
-  const servers = useServersStore((s) => s.servers);
-  const setActiveServer = useServersStore((s) => s.setActiveServer);
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!open) {
-      return;
-    }
-    const onPointerDown = (event: PointerEvent) => {
-      if (ref.current && !ref.current.contains(event.target as Node)) {
-        setOpen(false);
-      }
-    };
-    document.addEventListener("pointerdown", onPointerDown);
-    return () => document.removeEventListener("pointerdown", onPointerDown);
-  }, [open]);
-
-  return (
-    <div className={styles.serverPicker} ref={ref}>
-      <button
-        type="button"
-        className={styles.serverChip}
-        aria-expanded={open}
-        onClick={() => setOpen((value) => !value)}
-      >
-        <span className={styles.serverChipLabel}>SERVER · </span>
-        {displayName ?? current.name.toLowerCase()}
-        <span className={styles.serverChipChevron}>
-          <Icon name="chevron-down" size={12} />
-        </span>
-      </button>
-      {open && (
-        <div className={styles.serverMenu}>
-          {servers.map((server) => (
-            <button
-              key={server.id}
-              type="button"
-              className={`${styles.serverMenuRow} ${server.id === current.id ? styles.serverMenuActive : ""}`}
-              onClick={() => {
-                setOpen(false);
-                setActiveServer(server.id);
-              }}
-            >
-              <span className={styles.rowDot} />
-              {server.name.toLowerCase()}
-            </button>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
-
 export function TerminalDock() {
   const open = useTerminalSessionsStore((s) => s.open);
   const sessions = useTerminalSessionsStore((s) => s.sessions);
@@ -415,7 +360,6 @@ export function TerminalDock() {
   const close = useTerminalSessionsStore((s) => s.close);
   const activeServer = useServersStore(selectActiveServer);
   const activeServerId = activeServer?.id ?? null;
-  const servers = useServersStore((s) => s.servers);
 
 
   const [height, setHeight] = useState(loadTerminalHeight);
@@ -435,8 +379,6 @@ export function TerminalDock() {
   if (!open) {
     return null;
   }
-
-  const serversById = new Map(servers.map((server) => [server.id, server]));
 
   return (
     <div className={styles.dock} data-layout="terminal-dock" style={{ height }}>
@@ -509,18 +451,14 @@ export function TerminalDock() {
           onClick={() => activeServerId && create(activeServerId)}
         />
         <div className={styles.headerSpacer} />
-        {activeServer && <ServerPicker current={activeServer} displayName={fixtureTerminal?.serverChip} />}
         <IconButton icon="x" size={14} label="Close terminal" onClick={() => setOpen(false)} />
       </div>
       <div className={styles.body}>
         {fixtureTerminal ? (
           <FixtureTerminalBody lines={fixtureTerminal.lines} />
         ) : (
-          sessions.map((inst) => {
-            const server = serversById.get(inst.serverId);
-            if (!server) {
-              return null;
-            }
+          sessions.filter((inst) => inst.serverId === activeServerId).map((inst) => {
+            if (!activeServer) return null;
             const visible = inst.id === activeId;
             return (
               <div
@@ -529,7 +467,7 @@ export function TerminalDock() {
                 data-instance-id={inst.id}
                 data-server-id={inst.serverId}
               >
-                <RealTerminalBody server={server} visible={visible} />
+                <RealTerminalBody server={activeServer} visible={visible} />
               </div>
             );
           })

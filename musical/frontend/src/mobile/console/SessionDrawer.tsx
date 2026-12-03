@@ -1,24 +1,16 @@
 import { useMemo, useState } from "react";
 import { useNavigate } from "react-router";
-import { useQueries } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 
-import { sessionDot } from "../../features/console/sessionStatus";
 import { closeInstance } from "../../features/console/closeInstance";
-import { useServerStatus } from "../../features/settings/hooks";
-import { formatRelativeDay, workdirName } from "../../lib/format";
+import { sessionDot } from "../../features/console/sessionStatus";
 import { listSessions } from "../../lib/api/sessions";
-import type { ServerEntry, SessionItem } from "../../lib/api/types";
+import type { SessionItem } from "../../lib/api/types";
+import { formatRelativeDay, workdirName } from "../../lib/format";
 import { queryKeys } from "../../lib/query";
 import { useOpenedSessionsStore } from "../../stores/openedSessions";
-import { useServersStore } from "../../stores/servers";
-
+import { selectActiveServer, useServersStore } from "../../stores/servers";
 import styles from "./MobileConsolePage.module.css";
-
-// The mobile session drawer opens from the left side of the console.
-// - Sessions use the HOME data source and are grouped by server.
-// - Closing an item only closes the browser instance; the server session remains.
-// - NEW SESSION opens the shared session sheet.
-// - Session status markers reuse sessionStatus.ts and the mobile console styles.
 
 export function SessionDrawer({
   open,
@@ -29,44 +21,53 @@ export function SessionDrawer({
 }: {
   open: boolean;
   onClose: () => void;
-  /** Opens the session sheet from NEW SESSION. */
   onNewSession: () => void;
   currentSid: string | null;
   currentServerId: string | null;
 }) {
   const navigate = useNavigate();
-  const servers = useServersStore((s) => s.servers);
-  const openedCount = useOpenedSessionsStore((s) => s.items.length);
+  const server = useServersStore(selectActiveServer);
+  const openedCount = useOpenedSessionsStore((state) =>
+    server ? state.items.filter((item) => item.serverId === server.id).length : 0,
+  );
   const [filter, setFilter] = useState("");
-
-  const sessionsQueries = useQueries({
-    queries: servers.map((server) => ({
-      queryKey: queryKeys.sessions(server.id),
-      retry: 0,
-      refetchInterval: 15_000,
-      queryFn: () => listSessions(server),
-    })),
+  const sessionsQuery = useQuery({
+    queryKey: queryKeys.sessions(server?.id ?? ""),
+    enabled: server !== null,
+    retry: 0,
+    refetchInterval: 15_000,
+    queryFn: () => listSessions(server!),
   });
+  const items = useMemo(() => {
+    const sorted = (sessionsQuery.data?.items ?? [])
+      .slice()
+      .sort((a, b) => (a.updated_at < b.updated_at ? 1 : -1));
+    if (!filter) return sorted;
+    const needle = filter.toLowerCase();
+    return sorted.filter((item) =>
+      `${item.title} ${item.default_provider ?? ""} ${item.default_workdir ?? ""}`
+        .toLowerCase()
+        .includes(needle),
+    );
+  }, [filter, sessionsQuery.data]);
 
-  const groups = useMemo(() => {
-    return servers.map((server, index) => {
-      const items = (sessionsQueries[index]?.data?.items ?? [])
-        .slice()
-        .sort((a, b) => (a.updated_at < b.updated_at ? 1 : -1));
-      const filtered = filter
-        ? items.filter((item) =>
-            `${item.title} ${item.default_provider ?? ""} ${item.default_workdir ?? ""}`
-              .toLowerCase()
-              .includes(filter.toLowerCase()),
-          )
-        : items;
-      return { server, items: filtered, total: items.length };
-    });
-  }, [servers, sessionsQueries, filter]);
+  if (!open) return null;
 
-  if (!open) {
-    return null;
-  }
+  const openItem = (item: SessionItem) => {
+    if (!server) return;
+    useOpenedSessionsStore.getState().register(server.id, item.session_id);
+    navigate(`/m/console/${encodeURIComponent(item.session_id)}`);
+    onClose();
+  };
+
+  const closeItem = (item: SessionItem) => {
+    if (!server) return;
+    closeInstance(
+      { serverId: server.id, sessionId: item.session_id },
+      currentServerId && currentSid ? { serverId: currentServerId, sessionId: currentSid } : null,
+      () => navigate("/m/home"),
+    );
+  };
 
   return (
     <div className={styles.drawerScrim} onClick={onClose}>
@@ -88,77 +89,10 @@ export function SessionDrawer({
           + NEW SESSION ⏎
         </button>
         <div className={`${styles.drawerList} overlay-scroll`}>
-          {groups.map((group) => (
-            <DrawerGroup
-              key={group.server.id}
-              group={group}
-              currentSid={currentSid}
-              currentServerId={currentServerId}
-              onOpen={(server, item) => {
-                useOpenedSessionsStore.getState().register(server.id, item.session_id);
-                navigate(`/m/console/${encodeURIComponent(item.session_id)}`);
-                onClose();
-              }}
-              onCloseItem={(server, item) => {
-
-
-                closeInstance(
-                  { serverId: server.id, sessionId: item.session_id },
-                  currentServerId && currentSid ? { serverId: currentServerId, sessionId: currentSid } : null,
-                  () => navigate("/m/home"),
-                );
-              }}
-            />
-          ))}
-        </div>
-        <div className={styles.drawerFoot}>HOME is only the launch container · × closes in the browser only</div>
-      </div>
-    </div>
-  );
-}
-
-function DrawerGroup({
-  group,
-  currentSid,
-  currentServerId,
-  onOpen,
-  onCloseItem,
-}: {
-  group: { server: ServerEntry; items: SessionItem[]; total: number };
-  currentSid: string | null;
-  currentServerId: string | null;
-  onOpen: (server: ServerEntry, item: SessionItem) => void;
-  onCloseItem: (server: ServerEntry, item: SessionItem) => void;
-}) {
-  const status = useServerStatus([group.server], null);
-  const state = status[0]?.kind ?? "offline";
-  const listable = state !== "offline";
-  if (group.items.length === 0 && group.total === 0) {
-    return null;
-  }
-  return (
-    <section>
-      <div className={listable ? styles.drawerGroupHead : `${styles.drawerGroupHead} ${styles.drawerGroupOffline}`}>
-        <span
-          className={styles.drawerDot}
-          style={{
-            background:
-              state === "online" ? "var(--ok)" : state === "reconnecting" ? "var(--warn)" : "var(--err)",
-          }}
-        />
-        {group.server.name}
-        <span className={styles.drawerCount}>· {group.total}</span>
-        {state === "reconnecting" ? <span className={styles.drawerCount}>reconnecting</span> : null}
-        {state === "offline" ? <span className={styles.drawerCount}>offline</span> : null}
-      </div>
-      {}
-      {listable
-        ? group.items.map((item) => {
-            const isCurrent = currentServerId === group.server.id && currentSid === item.session_id;
+          {items.map((item) => {
+            const isCurrent = currentServerId === server?.id && currentSid === item.session_id;
             const dot = sessionDot(item, false);
             const activeStatus = item.active_turn?.status ?? null;
-
-
             const waiting = activeStatus === "waiting_human" || item.waiting_human === true;
             return (
               <div
@@ -166,7 +100,7 @@ function DrawerGroup({
                 className={`${styles.drawerItem} ${isCurrent ? styles.drawerItemActive : ""}`}
                 role="button"
                 tabIndex={-1}
-                onClick={() => onOpen(group.server, item)}
+                onClick={() => openItem(item)}
               >
                 <span className={`${styles.drawerItemDot} ${styles[`drawerItemDot-${dot}`]}`} />
                 <span className={styles.drawerItemBody}>
@@ -177,11 +111,7 @@ function DrawerGroup({
                   {item.active_turn ? (
                     <span
                       className={`${styles.drawerItemStatus} ${waiting ? styles.drawerItemStatusWait : ""}`}
-                      style={
-                        waiting
-                          ? undefined
-                          : { color: activeStatus === "failed" ? "var(--err)" : "var(--accent)" }
-                      }
+                      style={waiting ? undefined : { color: activeStatus === "failed" ? "var(--err)" : "var(--accent)" }}
                     >
                       {waiting ? <span className={styles.statusWaitDot} aria-hidden="true" /> : null}
                       {waiting ? "WAITING HUMAN" : activeStatus === "failed" ? "FAILED" : "RUNNING"}
@@ -196,7 +126,7 @@ function DrawerGroup({
                     aria-label={`Close ${item.title}`}
                     onClick={(event) => {
                       event.stopPropagation();
-                      onCloseItem(group.server, item);
+                      closeItem(item);
                     }}
                   >
                     ×
@@ -204,8 +134,10 @@ function DrawerGroup({
                 </span>
               </div>
             );
-          })
-        : null}
-    </section>
+          })}
+        </div>
+        <div className={styles.drawerFoot}>HOME is only the launch container · × closes in the browser only</div>
+      </div>
+    </div>
   );
 }

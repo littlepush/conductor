@@ -3,7 +3,6 @@ import { useQuery } from "@tanstack/react-query";
 
 import { Tabs } from "../../components/Tabs";
 import { OfflineNotice } from "../../features/settings/OfflineNotice";
-import { ServerChips } from "../../features/settings/ServerChips";
 import { useServersHealth } from "../../features/settings/hooks";
 import {
   mapDailyBars,
@@ -155,37 +154,25 @@ function outcomeLabel(status: string): string {
 }
 
 export function StatisticsPage() {
-  const servers = useServersStore((state) => state.servers);
   const activeServer = useServersStore(selectActiveServer);
-  const setActiveServer = useServersStore((state) => state.setActiveServer);
   const fixture = useFixture<StatisticsFixture>("storage");
   if (fixture.kind === "loading") return null;
   return (
-    <StatisticsBody
-      servers={servers}
-      activeServerId={activeServer?.id ?? null}
-      setActiveServer={setActiveServer}
-      fixtureData={fixture.kind === "on" ? fixture.data : null}
-    />
+    <StatisticsBody activeServer={activeServer} fixtureData={fixture.kind === "on" ? fixture.data : null} />
   );
 }
 
 function StatisticsBody({
-  servers,
-  activeServerId,
-  setActiveServer,
+  activeServer,
   fixtureData,
 }: {
-  servers: ReturnType<typeof useServersStore.getState>["servers"];
-  activeServerId: string | null;
-  setActiveServer: (id: string) => void;
+  activeServer: ReturnType<typeof useServersStore.getState>["servers"][number] | null;
   fixtureData: StatisticsFixture | null;
 }) {
   const [dailyDays, setDailyDays] = useState<"7" | "30">("7");
-  const health = useServersHealth(servers, fixtureData?.health ?? null);
-  const activeIndex = servers.findIndex((server) => server.id === activeServerId);
-  const activeServer = activeIndex >= 0 ? servers[activeIndex] : null;
-  const activeOnline = health[activeIndex]?.kind === "ok";
+  const health = useServersHealth(activeServer ? [activeServer] : [], fixtureData?.health ?? null);
+  const activeOnline = health[0]?.kind === "ok";
+  const activeServerId = activeServer?.id ?? null;
   const statsQuery = useQuery({
     queryKey: queryKeys.stats(activeServerId ?? "", dailyDays === "7" ? 7 : 30),
     enabled: activeServer !== null && activeOnline && fixtureData === null,
@@ -233,8 +220,6 @@ function StatisticsBody({
         </button>
       </div>
       <div className={styles.serverRow}>
-        <span className={styles.metaLabel}>Server</span>
-        <ServerChips servers={servers} health={health} activeServerId={activeServerId} onSelect={setActiveServer} />
         {range && <span className={styles.range}>{range}</span>}
         {updated && <span className={styles.updated}>Updated {updated} UTC</span>}
         {statsQuery.isError && stats && fixtureData === null && (
@@ -245,7 +230,7 @@ function StatisticsBody({
         )}
       </div>
       {activeServer && !activeOnline && fixtureData === null ? (
-        <OfflineNotice serverName={activeServer.name} onRetry={refresh} />
+        <OfflineNotice onRetry={refresh} />
       ) : stats ? (
         <ServerStats key={`${activeServerId}:${dailyDays}`} stats={stats} dailyDays={dailyDays} />
       ) : statsQuery.isError ? (

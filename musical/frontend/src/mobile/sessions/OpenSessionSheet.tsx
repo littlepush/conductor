@@ -1,35 +1,25 @@
 import { useMemo, useState } from "react";
 import { useNavigate } from "react-router";
-import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
-import { deleteSession, listSessions } from "../../lib/api/sessions";
-import { listServerDirectories } from "../../lib/api/fs";
-import { loadRecentWorkdirs, touchRecentWorkdir } from "../../lib/storage/recentWorkdirs";
-import { useServersHealth } from "../../features/settings/hooks";
 import { sessionMetaFirstLabel } from "../../features/console/sessionStatus";
+import { useServersHealth } from "../../features/settings/hooks";
+import { listServerDirectories } from "../../lib/api/fs";
+import { deleteSession, listSessions } from "../../lib/api/sessions";
+import { loadRecentWorkdirs, touchRecentWorkdir } from "../../lib/storage/recentWorkdirs";
+import { DRAFT_KEY_BLANK, useDraftStore } from "../../stores/draft";
 import { useOpenedSessionsStore } from "../../stores/openedSessions";
-import { useServersStore } from "../../stores/servers";
 import { useOpenSessionStore } from "../../stores/openSession";
-import { useDraftStore, DRAFT_KEY_BLANK } from "../../stores/draft";
 import type { OpenSessionTab } from "../../stores/openSession";
-
+import { selectActiveServer, useServersStore } from "../../stores/servers";
 import styles from "./OpenSessionSheet.module.css";
 
-// Mobile sheet for creating a blank session or opening session history.
-// It shares data access with OpenSessionModal but uses a bottom sheet.
-// - NEW BLANK selects an online server and working directory, then stores a
-//   blank draft. The first send creates the session.
-// - OPEN HISTORY searches server sessions, excludes opened sessions, supports
-//   deletion, and opens the selected session.
-
 export function OpenSessionSheet() {
-  const open = useOpenSessionStore((s) => s.open);
-  const tab = useOpenSessionStore((s) => s.tab);
-  const setTab = useOpenSessionStore((s) => s.setTab);
-  const closeModal = useOpenSessionStore((s) => s.closeModal);
-  if (!open) {
-    return null;
-  }
+  const open = useOpenSessionStore((state) => state.open);
+  const tab = useOpenSessionStore((state) => state.tab);
+  const setTab = useOpenSessionStore((state) => state.setTab);
+  const closeModal = useOpenSessionStore((state) => state.closeModal);
+  if (!open) return null;
   return (
     <div className={styles.scrim} onClick={closeModal}>
       <div className={styles.sheet} onClick={(event) => event.stopPropagation()}>
@@ -58,55 +48,40 @@ export function OpenSessionSheet() {
   );
 }
 
-
 function BlankTab() {
   const navigate = useNavigate();
-  const servers = useServersStore((s) => s.servers);
-  const activeServerIdNow = useServersStore((s) => s.activeServerId);
-  const setActiveServer = useServersStore((s) => s.setActiveServer);
-  const updateDraft = useDraftStore((s) => s.updateDraft);
-  const closeModal = useOpenSessionStore((s) => s.closeModal);
-  const [serverId, setServerId] = useState(activeServerIdNow);
+  const server = useServersStore(selectActiveServer);
+  const updateDraft = useDraftStore((state) => state.updateDraft);
+  const closeModal = useOpenSessionStore((state) => state.closeModal);
   const [workdir, setWorkdir] = useState("");
   const [completionOpen, setCompletionOpen] = useState(false);
   const [dismissed, setDismissed] = useState(false);
-
-  const server = servers.find((s) => s.id === serverId) ?? null;
   const health = useServersHealth(server ? [server] : [], null);
   const online = health[0]?.kind === "ok";
 
-
   const parent = workdir.includes("/") ? workdir.slice(0, workdir.lastIndexOf("/")) : "";
   const dirsQuery = useQuery({
-    queryKey: ["m-fs", serverId, parent],
+    queryKey: ["m-fs", server?.id ?? "", parent],
     enabled: server !== null && online && completionOpen && !dismissed,
     retry: 0,
-    queryFn: () => listServerDirectories(server as NonNullable<typeof server>, parent),
+    queryFn: () => listServerDirectories(server!, parent),
   });
-
-
-  const recents = loadRecentWorkdirs().filter((r) => r.serverId === serverId).slice(0, 3);
+  const recents = server
+    ? loadRecentWorkdirs().filter((item) => item.serverId === server.id).slice(0, 3)
+    : [];
   const dirCandidates = useMemo(() => {
     const entries = dirsQuery.data?.entries ?? [];
-    return entries.filter((e) => e.type === "dir").map((e) => `${parent ? parent + "/" : ""}${e.name}`);
+    return entries.filter((entry) => entry.type === "dir").map((entry) => `${parent ? `${parent}/` : ""}${entry.name}`);
   }, [dirsQuery.data, parent]);
-
-  const showCompletion = completionOpen && !dismissed;
 
   const pick = (dir: string) => {
     setWorkdir(dir);
     setDismissed(true);
   };
-
   const create = () => {
-    if (!server) {
-      return;
-    }
+    if (!server) return;
     const dir = workdir.trim();
-    if (dir) {
-      touchRecentWorkdir({ serverId: server.id, workdir: dir, usedAt: new Date().toISOString() });
-    }
-    setActiveServer(server.id);
+    if (dir) touchRecentWorkdir({ serverId: server.id, workdir: dir, usedAt: new Date().toISOString() });
     updateDraft(DRAFT_KEY_BLANK, { workdir: dir });
     closeModal();
     navigate("/m/console");
@@ -114,27 +89,7 @@ function BlankTab() {
 
   return (
     <div className={`${styles.tabBody} overlay-scroll`}>
-      <div className={styles.fieldLabel}>SERVER · HOST OF THE WORKDIR</div>
-      <div className={styles.chipRow}>
-        {servers.map((s) => {
-          const onlineChip = s.id === serverId ? online : null;
-          return (
-            <button
-              key={s.id}
-              type="button"
-              className={s.id === serverId ? `${styles.chip} ${styles.chipActive}` : styles.chip}
-              disabled={onlineChip === false}
-              onClick={() => {
-                setServerId(s.id);
-                setDismissed(false);
-              }}
-            >
-              {s.name}
-            </button>
-          );
-        })}
-      </div>
-      <div className={styles.fieldLabel}>WORKDIR · MUST EXIST ON THE SELECTED SERVER</div>
+      <div className={styles.fieldLabel}>WORKDIR · MUST EXIST ON THIS PODIUM</div>
       <div className={styles.workdirRow}>
         <span className={styles.workdirIcon}>{"{}"}</span>
         <input
@@ -149,33 +104,28 @@ function BlankTab() {
           }}
           onFocus={() => setCompletionOpen(true)}
         />
-        <button
-          type="button"
-          className={styles.browseBtn}
-          onClick={() => setDismissed(false)}
-          aria-label="browse directory candidates"
-        >
+        <button type="button" className={styles.browseBtn} onClick={() => setDismissed(false)} aria-label="browse directory candidates">
           BROWSE
         </button>
         <button type="button" className={styles.createBtn} onClick={create} disabled={!online}>
           CREATE ↵
         </button>
       </div>
-      {showCompletion ? (
+      {completionOpen && !dismissed ? (
         <div className={styles.completion}>
           {recents.length > 0 ? (
             <>
-              <div className={styles.completionGroup}>RECENT · THIS SERVER</div>
-              {recents.map((r) => (
-                <button key={r.workdir} type="button" className={styles.completionRow} onClick={() => pick(r.workdir)}>
-                  🕘 {r.workdir}
+              <div className={styles.completionGroup}>RECENT</div>
+              {recents.map((item) => (
+                <button key={item.workdir} type="button" className={styles.completionRow} onClick={() => pick(item.workdir)}>
+                  🕘 {item.workdir}
                 </button>
               ))}
             </>
           ) : null}
           {dirCandidates.length > 0 ? (
             <>
-              <div className={styles.completionGroup}>DIRS · {server?.name}:{parent || "~"}</div>
+              <div className={styles.completionGroup}>DIRECTORIES · {parent || "~"}</div>
               {dirCandidates.slice(0, 8).map((dir) => (
                 <button key={dir} type="button" className={styles.completionRow} onClick={() => pick(dir)}>
                   ▸ {dir.split("/").pop()}
@@ -195,149 +145,89 @@ function BlankTab() {
   );
 }
 
-
 function HistoryTab() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const servers = useServersStore((s) => s.servers);
-  const opened = useOpenedSessionsStore((s) => s.items);
-  const closeModal = useOpenSessionStore((s) => s.closeModal);
-  const [filterServer, setFilterServer] = useState<string>("all");
-  const [q, setQ] = useState("");
+  const server = useServersStore(selectActiveServer);
+  const opened = useOpenedSessionsStore((state) => state.items);
+  const closeModal = useOpenSessionStore((state) => state.closeModal);
+  const [query, setQuery] = useState("");
   const [confirmingDelete, setConfirmingDelete] = useState<string | null>(null);
+  const sessionsQuery = useQuery({
+    queryKey: [server?.id ?? "", "sessions", query],
+    enabled: server !== null,
+    retry: 0,
+    queryFn: () => listSessions(server!, { q: query || undefined, limit: 5 }),
+  });
+  const items = (sessionsQuery.data?.items ?? [])
+    .filter((item) => !opened.some((openedItem) => openedItem.serverId === server?.id && openedItem.sid === item.session_id))
+    .slice(0, 5);
 
-  const targetServers = filterServer === "all" ? servers : servers.filter((s) => s.id === filterServer);
-  const queries = useQueriesWrapper(targetServers, q);
-
-  const openSelected = (sid: string, serverId: string) => {
-    useOpenedSessionsStore.getState().register(serverId, sid);
+  const openSelected = (sid: string) => {
+    if (!server) return;
+    useOpenedSessionsStore.getState().register(server.id, sid);
     closeModal();
     navigate(`/m/console/${encodeURIComponent(sid)}`);
   };
-
   const removeMutation = useMutation({
-    mutationFn: ({ serverId, sid }: { serverId: string; sid: string }) => {
-      const server = servers.find((s) => s.id === serverId);
-      if (!server) {
-        throw new Error("unknown server");
-      }
+    mutationFn: (sid: string) => {
+      if (!server) throw new Error("Podium unavailable");
       return deleteSession(server, sid);
     },
-    onSuccess: (_data, vars) => {
-      void queryClient.invalidateQueries({ queryKey: [vars.serverId, "sessions"] });
+    onSuccess: () => {
+      if (server) void queryClient.invalidateQueries({ queryKey: [server.id, "sessions"] });
       setConfirmingDelete(null);
     },
   });
 
   return (
     <div className={`${styles.tabBody} overlay-scroll`}>
-      <div className={styles.fieldLabel}>SERVER</div>
-      <div className={styles.chipRow}>
-        <button
-          type="button"
-          className={filterServer === "all" ? `${styles.chip} ${styles.chipActive}` : styles.chip}
-          onClick={() => setFilterServer("all")}
-        >
-          all
-        </button>
-        {servers.map((s) => (
-          <button
-            key={s.id}
-            type="button"
-            className={filterServer === s.id ? `${styles.chip} ${styles.chipActive}` : styles.chip}
-            onClick={() => setFilterServer(s.id)}
-          >
-            {s.name}
-          </button>
-        ))}
-      </div>
       <input
         className={styles.searchInput}
-        value={q}
-        placeholder="search all sessions… · ?q= debounced 250ms"
+        value={query}
+        placeholder="search sessions… · ?q= debounced 250ms"
         spellCheck={false}
-        onChange={(event) => setQ(event.target.value)}
+        onChange={(event) => setQuery(event.target.value)}
       />
       <div className={styles.historyHead}>
         <span>HISTORY · GET /API/SESSIONS</span>
         <span>RECENT 5</span>
       </div>
       <div className={styles.historyList}>
-        {queries.map(({ server, items }) =>
-          items
-            .filter((item) => !opened.some((o) => o.serverId === server.id && o.sid === item.session_id))
-            .slice(0, 5)
-            .map((item) => (
-              <div key={`${server.id}/${item.session_id}`} className={styles.historyRow}>
-                <button
-                  type="button"
-                  className={styles.historyRowMain}
-                  onClick={() => openSelected(item.session_id, server.id)}
-                >
-                  <span className={styles.historyTitle}>{item.title}</span>
-                  <span className={styles.historyMeta}>
-                    {}
-                    {server.name} · {sessionMetaFirstLabel(item)} · {item.active_turn ? "…" : ""}
-                  </span>
+        {items.map((item) => (
+          <div key={item.session_id} className={styles.historyRow}>
+            <button type="button" className={styles.historyRowMain} onClick={() => openSelected(item.session_id)}>
+              <span className={styles.historyTitle}>{item.title}</span>
+              <span className={styles.historyMeta}>
+                {sessionMetaFirstLabel(item)} · {item.active_turn ? "…" : ""}
+              </span>
+            </button>
+            <button
+              type="button"
+              className={styles.historyDelete}
+              aria-label={`Delete ${item.title}`}
+              onClick={() => setConfirmingDelete(confirmingDelete === item.session_id ? null : item.session_id)}
+            >
+              ✕
+            </button>
+            {confirmingDelete === item.session_id ? (
+              <div className={styles.historyConfirm}>
+                Delete permanently?
+                <button type="button" className={styles.historyConfirmYes} onClick={() => removeMutation.mutate(item.session_id)}>
+                  DELETE
                 </button>
-                <button
-                  type="button"
-                  className={styles.historyDelete}
-                  aria-label={`Delete ${item.title}`}
-                  onClick={() => setConfirmingDelete(confirmingDelete === item.session_id ? null : item.session_id)}
-                >
-                  ✕
+                <button type="button" className={styles.historyConfirmNo} onClick={() => setConfirmingDelete(null)}>
+                  cancel
                 </button>
-                {confirmingDelete === item.session_id ? (
-                  <div className={styles.historyConfirm}>
-                    Delete permanently on the server?
-                    <button
-                      type="button"
-                      className={styles.historyConfirmYes}
-                      onClick={() => removeMutation.mutate({ serverId: server.id, sid: item.session_id })}
-                    >
-                      DELETE
-                    </button>
-                    <button type="button" className={styles.historyConfirmNo} onClick={() => setConfirmingDelete(null)}>
-                      cancel
-                    </button>
-                  </div>
-                ) : null}
               </div>
-            )),
-        )}
+            ) : null}
+          </div>
+        ))}
       </div>
-      <button
-        type="button"
-        className={styles.openSelectedBtn}
-        onClick={() => {
-          const first = queries.find((query) => query.items.length > 0);
-          if (first) {
-            openSelected(first.items[0].session_id, first.server.id);
-          }
-        }}
-      >
+      <button type="button" className={styles.openSelectedBtn} disabled={items.length === 0} onClick={() => items[0] && openSelected(items[0].session_id)}>
         OPEN SELECTED ⏎
       </button>
-      <div className={styles.sheetNote}>✕ deletes permanently on the server (409 if a turn is running) · sessions already open are not listed</div>
+      <div className={styles.sheetNote}>✕ deletes permanently (409 if a turn is running) · sessions already open are not listed</div>
     </div>
   );
-}
-
-
-function useQueriesWrapper(
-  servers: ReturnType<typeof useServersStore.getState>["servers"],
-  q: string,
-): { server: (typeof servers)[number]; items: ReturnType<typeof listSessions> extends Promise<{ items: infer T }> ? T : never }[] {
-  const queries = useQueries({
-    queries: servers.map((server) => ({
-      queryKey: [server.id, "sessions", q],
-      retry: 0,
-      queryFn: () => listSessions(server, { q: q || undefined, limit: 5 }),
-    })),
-  });
-  return servers.map((server, index) => ({
-    server,
-    items: (queries[index]?.data?.items ?? []) as never,
-  }));
 }

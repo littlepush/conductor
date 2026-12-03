@@ -1,55 +1,31 @@
 import { useEffect, useMemo, useState } from "react";
-import { useQueries } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { useLocation, useNavigate } from "react-router";
 
 import { IconButton } from "../../components/IconButton";
 import { Icon } from "../../components/icons";
-import { useServersHealth } from "../settings/hooks";
 import { listSessions } from "../../lib/api/sessions";
-import type { SessionItem as SessionItemData } from "../../lib/api/types";
 import { useFixture } from "../../lib/fixture";
 import { queryKeys } from "../../lib/query";
 import { DRAFT_KEY_BLANK, EMPTY_DRAFT, useDraftStore } from "../../stores/draft";
 import { useOpenedSessionsStore } from "../../stores/openedSessions";
-import { useServersStore } from "../../stores/servers";
-import { usePanelsStore, selectPanels } from "../../stores/panels";
 import { useOpenSessionStore } from "../../stores/openSession";
+import { usePanelsStore, selectPanels } from "../../stores/panels";
+import { selectActiveServer, useServersStore } from "../../stores/servers";
 import { isUnread, unreadItemKey, useUnreadSessionsStore } from "../../stores/unreadSessions";
 import type { UnreadSnapshotItem } from "../../stores/unreadSessions";
-import { isBlankDraftVisible } from "./sendLogic";
 import { closeInstance, currentInstanceFromLocation } from "./closeInstance";
 import type { ConsoleFixture } from "./consoleFixture";
-import { sortByLastInputDesc } from "./sidebarOrder";
+import { isBlankDraftVisible } from "./sendLogic";
 import { SessionItem } from "./SessionItem";
 import { sessionDot, sessionMetaFirstLabel } from "./sessionStatus";
+import { sortByLastInputDesc } from "./sidebarOrder";
 import styles from "./Sidebar.module.css";
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-//
-
-
-
-
-function useOpenSessionRef(): { sid: string | null; serverId: string | null } {
+function useOpenSessionId(): string | null {
   const location = useLocation();
   const match = /^\/session\/([^/]+)$/.exec(location.pathname);
-  const serverId = useServersStore((state) => state.activeServerId);
-  return { sid: match ? decodeURIComponent(match[1]) : null, serverId };
+  return match ? decodeURIComponent(match[1]) : null;
 }
 
 export function Sidebar({
@@ -57,135 +33,71 @@ export function Sidebar({
   onAfterToggleCollapse,
 }: {
   forceExpanded?: boolean;
-
-
   onAfterToggleCollapse?: () => void;
 }) {
-  const servers = useServersStore((s) => s.servers);
-  const activeServerId = useServersStore((s) => s.activeServerId);
-  const sidebarCollapsed = usePanelsStore((s) => selectPanels(s, activeServerId).sidebarCollapsed);
-
-
-
+  const server = useServersStore(selectActiveServer);
+  const serverId = server?.id ?? null;
+  const sidebarCollapsed = usePanelsStore((state) => selectPanels(state, serverId).sidebarCollapsed);
   const collapsed = sidebarCollapsed && !forceExpanded;
-  const toggleSidebar = usePanelsStore((s) => s.toggleSidebar);
-  const openModal = useOpenSessionStore((s) => s.openModal);
+  const toggleSidebar = usePanelsStore((state) => state.toggleSidebar);
+  const openModal = useOpenSessionStore((state) => state.openModal);
   const navigate = useNavigate();
   const location = useLocation();
-  const openRef = useOpenSessionRef();
+  const openSid = useOpenSessionId();
 
-  const draft = useDraftStore((s) => s.drafts[DRAFT_KEY_BLANK]) ?? EMPTY_DRAFT;
-  const updateDraft = useDraftStore((s) => s.updateDraft);
+  const draft = useDraftStore((state) => state.drafts[DRAFT_KEY_BLANK]) ?? EMPTY_DRAFT;
+  const updateDraft = useDraftStore((state) => state.updateDraft);
 
-  const fx = useFixture<ConsoleFixture>();
-  const fixtureHealth = fx.kind === "on" ? (fx.data.health ?? null) : null;
-  const fixtureSessions = fx.kind === "on" ? (fx.data.sessionsByServer ?? null) : null;
-  const health = useServersHealth(servers, fixtureHealth);
-
-
-
-
-
-
-
-
-  const openedItems = useOpenedSessionsStore((s) => s.items);
-  const opened = useMemo(() => {
-    if (fixtureSessions !== null) {
-      const flattened: { serverId: string; sid: string; openedAt: string }[] = [];
-      for (const [serverId, sessions] of Object.entries(fixtureSessions)) {
-        for (const session of sessions) {
-          flattened.push({ serverId, sid: session.session_id, openedAt: session.updated_at });
-        }
-      }
-      return flattened;
-    }
-    return openedItems.map((item) => ({ serverId: item.serverId, sid: item.sid, openedAt: item.openedAt }));
-  }, [fixtureSessions, openedItems]);
-
-
-
-  const sessionsQueries = useQueries({
-    queries: servers.map((server) => ({
-      queryKey: queryKeys.sessions(server.id),
-      enabled: fixtureSessions === null,
-      retry: 0,
-      refetchInterval: 15_000,
-      queryFn: () => listSessions(server),
-    })),
+  const fixture = useFixture<ConsoleFixture>();
+  const fixtureSessions = fixture.kind === "on" ? (fixture.data.sessionsByServer ?? null) : null;
+  const sessionsQuery = useQuery({
+    queryKey: queryKeys.sessions(serverId ?? ""),
+    enabled: fixtureSessions === null && server !== null,
+    retry: 0,
+    refetchInterval: 15_000,
+    queryFn: () => listSessions(server!),
   });
+  const sessionMetadata = useMemo(
+    () => (serverId ? (fixtureSessions?.[serverId] ?? sessionsQuery.data?.items ?? []) : []),
+    [fixtureSessions, serverId, sessionsQuery.data?.items],
+  );
 
-  const sessionsByServer = useMemo(() => {
-    const map: Record<string, SessionItemData[]> = {};
-    servers.forEach((server, index) => {
-      map[server.id] =
-        fixtureSessions?.[server.id] ?? sessionsQueries[index]?.data?.items ?? [];
-    });
-    return map;
-  }, [servers, fixtureSessions, sessionsQueries]);
-
-
-
-
-
-
-  const seenAt = useUnreadSessionsStore((s) => s.seenAt);
-  const syncUnread = useUnreadSessionsStore((s) => s.sync);
-  const openServerId = openRef.serverId ?? activeServerId;
-  const openKey =
-    openRef.sid !== null && openServerId !== null
-      ? unreadItemKey(openServerId, openRef.sid)
-      : null;
-  useEffect(() => {
-    const snapshots: Record<string, UnreadSnapshotItem[]> = {};
-    for (const [serverId, sessions] of Object.entries(sessionsByServer)) {
-      snapshots[serverId] = sessions.map((session) => ({
-        sessionId: session.session_id,
-        updatedAt: session.updated_at,
+  const openedItems = useOpenedSessionsStore((state) => state.items);
+  const opened = useMemo(() => {
+    if (!serverId) return [];
+    if (fixtureSessions !== null) {
+      return sessionMetadata.map((session) => ({
+        serverId,
+        sid: session.session_id,
+        openedAt: session.updated_at,
       }));
     }
-    syncUnread(snapshots, openKey);
-  }, [sessionsByServer, openKey, syncUnread]);
+    return openedItems.filter((item) => item.serverId === serverId);
+  }, [fixtureSessions, openedItems, serverId, sessionMetadata]);
 
+  const seenAt = useUnreadSessionsStore((state) => state.seenAt);
+  const syncUnread = useUnreadSessionsStore((state) => state.sync);
+  const openKey = openSid !== null && serverId !== null ? unreadItemKey(serverId, openSid) : null;
+  useEffect(() => {
+    if (!serverId) return;
+    const snapshots: Record<string, UnreadSnapshotItem[]> = {
+      [serverId]: sessionMetadata.map((session) => ({
+        sessionId: session.session_id,
+        updatedAt: session.updated_at,
+      })),
+    };
+    syncUnread(snapshots, openKey);
+  }, [serverId, sessionMetadata, openKey, syncUnread]);
 
   const [searchOpen, setSearchOpen] = useState(false);
   const [search, setSearch] = useState("");
   const searchQuery = search.trim().toLowerCase();
 
-
-  const [expandOverride, setExpandOverride] = useState<Record<string, boolean>>({});
-  const isExpanded = (index: number) => {
-    const server = servers[index];
-    const online = health[index]?.kind === "ok";
-    return expandOverride[server.id] ?? online;
-  };
-
-  const closeTab = (serverId: string, sid: string | null) => {
-    if (sid) {
-
-
-
-      closeInstance({ serverId, sessionId: sid }, currentInstanceFromLocation(location), navigate);
-    } else {
-      updateDraft(DRAFT_KEY_BLANK, { text: "", attachments: [], workdir: "", provider: null, agent: null, thoughtLevel: null, template: null });
-      if (location.pathname === "/") {
-        navigate("/");
-      }
-    }
-  };
-
-
-
-
-
-
-  const itemsOf = (serverId: string) => {
-    const metadata = sessionsByServer[serverId] ?? [];
+  const items = useMemo(() => {
     const filtered = opened
-      .filter((item) => item.serverId === serverId)
-      .map((item) => ({
-        entry: item,
-        meta: metadata.find((session) => session.session_id === item.sid) ?? null,
+      .map((entry) => ({
+        entry,
+        meta: sessionMetadata.find((session) => session.session_id === entry.sid) ?? null,
       }))
       .filter(({ entry, meta }) => {
         if (!searchQuery) return true;
@@ -193,59 +105,51 @@ export function Sidebar({
         return title.toLowerCase().includes(searchQuery) || entry.sid.toLowerCase().includes(searchQuery);
       });
     return fixtureSessions !== null ? filtered : sortByLastInputDesc(filtered);
+  }, [fixtureSessions, opened, searchQuery, sessionMetadata]);
+
+  const closeTab = (sid: string | null) => {
+    if (!serverId) return;
+    if (sid) {
+      closeInstance({ serverId, sessionId: sid }, currentInstanceFromLocation(location), navigate);
+      return;
+    }
+    updateDraft(DRAFT_KEY_BLANK, {
+      text: "",
+      attachments: [],
+      workdir: "",
+      provider: null,
+      agent: null,
+      thoughtLevel: null,
+      template: null,
+    });
+    if (location.pathname === "/") navigate("/");
+  };
+
+  const toggle = () => {
+    if (serverId) toggleSidebar(serverId);
+    onAfterToggleCollapse?.();
   };
 
   if (collapsed) {
     return (
       <div className={styles.rail} data-layout="sidebar-rail">
         <div className={styles.railHead}>
-          <IconButton
-            icon="chevrons-right"
-            size={14}
-            label="Expand sidebar"
-            onClick={() => {
-              if (activeServerId) {
-                toggleSidebar(activeServerId);
-              }
-              onAfterToggleCollapse?.();
-            }}
-          />
+          <IconButton icon="chevrons-right" size={14} label="Expand sidebar" onClick={toggle} />
         </div>
-        <button
-          type="button"
-          className={styles.railNew}
-          aria-label="New session"
-          onClick={() => openModal()}
-        >
+        <button type="button" className={styles.railNew} aria-label="New session" onClick={() => openModal()}>
           <Icon name="plus" size={14} />
         </button>
         <div className={styles.railGroups}>
-          {servers.map((server, index) => {
-            const online = health[index]?.kind === "ok";
-            const count = itemsOf(server.id).length;
-            return (
-              <span
-                key={server.id}
-                className={`${styles.railGroup} ${online ? "" : styles.railGroupOffline}`}
-                title={`${server.name} · ${count} open sessions`}
-              >
-                <span className={`${styles.railGroupDot} ${online ? "" : styles.railGroupDotOffline}`} />
-                <span className={styles.railGroupCount}>{count}</span>
-              </span>
-            );
-          })}
+          <span className={styles.railGroup} title={`${opened.length} open sessions`}>
+            <span className={styles.railGroupCount}>{opened.length}</span>
+          </span>
         </div>
       </div>
     );
   }
 
-  const blankOnTop = (serverId: string) =>
-    serverId === activeServerId && isBlankDraftVisible(draft);
-
-
-  const totalOpened = opened.length;
-  const anyDraft = servers.some((server) => blankOnTop(server.id));
-  const showEmpty = totalOpened === 0 && !anyDraft && !searchQuery;
+  const showDraft = isBlankDraftVisible(draft) && !searchQuery;
+  const showEmpty = items.length === 0 && !showDraft && !searchQuery;
 
   return (
     <div className={styles.side}>
@@ -281,21 +185,11 @@ export function Sidebar({
           <>
             <div className={styles.headTitle}>
               <span className={styles.sessionsLabel}>SESSIONS</span>
-              <span className={styles.sessionsCount}>{totalOpened}</span>
+              <span className={styles.sessionsCount}>{opened.length}</span>
             </div>
             <div className={styles.headActions}>
               <IconButton icon="search" size={14} label="Filter sessions" onClick={() => setSearchOpen(true)} />
-              <IconButton
-                icon="chevrons-left"
-                size={14}
-                label="Collapse sidebar"
-                onClick={() => {
-                  if (activeServerId) {
-                    toggleSidebar(activeServerId);
-                  }
-                  onAfterToggleCollapse?.();
-                }}
-              />
+              <IconButton icon="chevrons-left" size={14} label="Collapse sidebar" onClick={toggle} />
             </div>
           </>
         )}
@@ -311,103 +205,46 @@ export function Sidebar({
           <Icon name="folder-open" size={28} className={styles.emptyIcon} />
           <div className={styles.emptyTitle}>NO OPEN SESSIONS</div>
           <div className={styles.emptyNote}>
-            The sidebar lists only open sessions (kept on the server · survive refresh or switching devices) · click × to remove one from the list · see OPEN HISTORY for all sessions on the server
+            The sidebar lists only open sessions · click × to close one · see OPEN HISTORY for all sessions
           </div>
         </div>
       ) : (
         <div className={`${styles.groups} overlay-scroll`}>
-          {servers.map((server, index) => {
-            const state = health[index];
-            const online = state?.kind === "ok";
-            const expanded = isExpanded(index);
-            const items = itemsOf(server.id);
-            const showDraft = blankOnTop(server.id) && !searchQuery;
-            if (!expanded) {
+          <div className={styles.items}>
+            {showDraft && (
+              <SessionItem
+                dot={sessionDot(null, true)}
+                title="(blank draft)"
+                provider="draft"
+                workdir={draft.workdir}
+                updatedAt={new Date(draft.updatedAt).toISOString()}
+                selected={location.pathname === "/"}
+                draft
+                onClick={() => navigate("/")}
+                onClose={() => closeTab(null)}
+              />
+            )}
+            {items.map(({ entry, meta }) => {
+              const isOpen = openSid === entry.sid;
+              const unread =
+                serverId !== null &&
+                meta !== null &&
+                isUnread(seenAt, unreadItemKey(serverId, entry.sid), meta.updated_at);
               return (
-                <div className={styles.group} key={server.id}>
-                  <button
-                    type="button"
-                    className={`${styles.groupHead} ${online ? "" : styles.offlineGroup}`}
-                    onClick={() => setExpandOverride((v) => ({ ...v, [server.id]: true }))}
-                  >
-                    <span className={styles.chevron}>
-                      <Icon name="chevron-right" size={12} />
-                    </span>
-                    <span className={styles.serverIcon}>
-                      <Icon name="server" size={14} />
-                    </span>
-                    <span className={styles.groupName}>{server.name.toLowerCase()}</span>
-                    <span className={`${styles.groupDot} ${online ? "" : styles.offline}`} />
-                    <span className={styles.groupCount}>{items.length}</span>
-                    <span className={`${styles.groupMeta} ${online ? "" : styles.offline}`}>
-                      {online ? `${state.latencyMs}ms` : "offline"}
-                    </span>
-                  </button>
-                </div>
+                <SessionItem
+                  key={entry.sid}
+                  dot={sessionDot(meta, false, unread)}
+                  title={meta?.title || entry.sid}
+                  provider={sessionMetaFirstLabel(meta)}
+                  workdir={meta?.default_workdir ?? ""}
+                  updatedAt={meta?.updated_at ?? entry.openedAt}
+                  selected={isOpen}
+                  onClick={() => navigate(`/session/${encodeURIComponent(entry.sid)}`)}
+                  onClose={() => closeTab(entry.sid)}
+                />
               );
-            }
-            return (
-              <div className={styles.group} key={server.id}>
-                <button
-                  type="button"
-                  className={`${styles.groupHead} ${online ? "" : styles.offlineGroup}`}
-                  onClick={() => setExpandOverride((v) => ({ ...v, [server.id]: false }))}
-                >
-                  <span className={styles.chevron}>
-                    <Icon name="chevron-down" size={12} />
-                  </span>
-                  <span className={styles.serverIcon}>
-                    <Icon name="server" size={14} />
-                  </span>
-                  <span className={styles.groupName}>{server.name.toLowerCase()}</span>
-                  <span className={`${styles.groupDot} ${online ? "" : styles.offline}`} />
-                  <span className={styles.groupCount}>{items.length}</span>
-                  <span className={`${styles.groupMeta} ${online ? "" : styles.offline}`}>
-                    {online ? `${state.latencyMs}ms` : "offline"}
-                  </span>
-                </button>
-                <div className={styles.items}>
-                  {showDraft && (
-                    <SessionItem
-                      dot={sessionDot(null, true)}
-                      title="(blank draft)"
-                      provider="draft"
-                      workdir={draft.workdir}
-                      updatedAt={new Date(draft.updatedAt).toISOString()}
-                      selected={location.pathname === "/"}
-                      draft
-                      onClick={() => navigate("/")}
-                      onClose={() => closeTab(server.id, null)}
-                    />
-                  )}
-                  {items.map(({ entry, meta }) => {
-                    const isOpen =
-                      openRef.sid === entry.sid &&
-                      (openRef.serverId ?? activeServerId) === server.id;
-
-                    const unread =
-                      meta !== null &&
-                      isUnread(seenAt, unreadItemKey(server.id, entry.sid), meta.updated_at);
-                    return (
-                      <SessionItem
-                        key={entry.sid}
-                        dot={sessionDot(meta, false, unread)}
-                        title={meta?.title || entry.sid}
-
-                        provider={sessionMetaFirstLabel(meta)}
-                        workdir={meta?.default_workdir ?? ""}
-                        updatedAt={meta?.updated_at ?? entry.openedAt}
-                        selected={isOpen}
-                        offline={!online}
-                        onClick={() => navigate(`/session/${encodeURIComponent(entry.sid)}`)}
-                        onClose={() => closeTab(server.id, entry.sid)}
-                      />
-                    );
-                  })}
-                </div>
-              </div>
-            );
-          })}
+            })}
+          </div>
         </div>
       )}
     </div>

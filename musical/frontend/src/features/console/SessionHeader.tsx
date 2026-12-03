@@ -287,13 +287,6 @@ export function SessionHeader({
     <div className={styles.header}>
       <span className={`${styles.title} ${session ? "" : styles.titleDraft}`}>{title}</span>
 
-      <span className={styles.serverTag}>
-        <Icon name="server" size={12} />
-        {server.name.toLowerCase()}
-      </span>
-
-      {
-}
       <button
         type="button"
         className={styles.workdirChip}
@@ -345,7 +338,7 @@ export function SessionHeader({
           <span className={`${styles.statusText} ${statusClass}`}>
             {status?.wait ? <span className={styles.statusWaitDot} aria-hidden="true" /> : null}
             {status?.text ?? "idle"}
-            {!online ? " · server offline" : ""}
+            {!online ? " · podium offline" : ""}
           </span>
         )}
         <div className={styles.menuTrigger} ref={menuRef}>

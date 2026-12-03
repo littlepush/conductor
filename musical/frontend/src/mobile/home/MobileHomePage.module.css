@@ -81,10 +81,6 @@
   color: var(--err);
 }
 
-.badgeSeparator {
-  color: var(--text-secondary);
-}
-
 .iconBtn {
   display: inline-flex;
   align-items: center;
@@ -207,40 +203,6 @@
   min-height: 0;
   overflow-y: auto;
   padding: 24px 16px 24px;
-}
-
-.groupHead {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  height: 20px;
-  color: var(--text-secondary);
-  font-family: var(--font-mono);
-  font-size: 9.5px;
-}
-
-.groupHead .dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 99px;
-}
-
-.groupHead .count {
-  color: var(--text-dim);
-}
-
-.groupHead .caret {
-  margin-left: auto;
-  color: var(--text-dim);
-  font-size: 8px;
-}
-
-.groupHeadOffline {
-  color: var(--err);
-}
-
-.groupHeadOffline .caret {
-  color: var(--err);
 }
 
 

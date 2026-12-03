@@ -390,7 +390,6 @@ function SessionConsoleInstance({
               <EmptyState />
             ) : !serverOnline && fixtureHealth === null ? (
               <OfflineNotice
-                serverName={server.name}
                 onRetry={() => {
                   void queryClient.invalidateQueries({ queryKey: queryKeys.health(server.id) });
                   void sessionQuery.refetch();

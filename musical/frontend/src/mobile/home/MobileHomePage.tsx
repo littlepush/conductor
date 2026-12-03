@@ -1,34 +1,22 @@
 import { useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router";
-import { useQueries, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { Icon } from "../../components/icons";
 import { LogoMark17 } from "../../components/logo/LogoMark17";
-import { sessionDot, sessionMetaFirstLabel } from "../../features/console/sessionStatus";
-import { useServerStatus, type ServerStatus } from "../../features/settings/hooks";
 import type { ConsoleFixture } from "../../features/console/consoleFixture";
-import { formatRelativeDay, workdirName } from "../../lib/format";
-import { useFixture } from "../../lib/fixture";
+import { sessionDot, sessionMetaFirstLabel } from "../../features/console/sessionStatus";
+import { useServerStatus } from "../../features/settings/hooks";
 import { listSessions } from "../../lib/api/sessions";
-import type { ServerEntry, SessionItem } from "../../lib/api/types";
+import type { SessionItem } from "../../lib/api/types";
+import { useFixture } from "../../lib/fixture";
+import { formatRelativeDay, workdirName } from "../../lib/format";
 import { queryKeys } from "../../lib/query";
-import { useServersStore } from "../../stores/servers";
 import { useOpenedSessionsStore } from "../../stores/openedSessions";
 import { useOpenSessionStore } from "../../stores/openSession";
+import { selectActiveServer, useServersStore } from "../../stores/servers";
 import { applySkin, SKINS, useUiStore } from "../../stores/ui";
-
 import styles from "./MobileHomePage.module.css";
-
-// Mobile session list at /m/home.
-// - Each server polls GET /api/sessions every 15 seconds.
-// - HOME lists all sessions while the web sidebar lists opened sessions.
-// - Active rows show RUNNING or WAITING HUMAN, and the most recently opened
-//   session is highlighted.
-// - Selecting a row opens /m/console/:sid.
-// - The header provides appearance and settings actions.
-// Visual test data is deterministic and does not send requests.
-
-
 
 function statusLine(session: SessionItem): { text: string; color: string; wait: boolean } | null {
   const status = session.active_turn?.status ?? null;
@@ -41,78 +29,53 @@ function statusLine(session: SessionItem): { text: string; color: string; wait: 
   return null;
 }
 
-
-
-function groupDotColor(state: ServerStatus["kind"]): string {
-  if (state === "reconnecting") {
-    return "var(--warn)";
-  }
-  return state === "online" ? "var(--ok)" : "var(--err)";
-}
+const STATUS_LABELS = {
+  online: "ONLINE",
+  reconnecting: "RECONNECTING",
+  offline: "OFFLINE",
+};
 
 export function MobileHomePage() {
   const navigate = useNavigate();
-  const servers = useServersStore((s) => s.servers);
+  const server = useServersStore(selectActiveServer);
   const queryClient = useQueryClient();
   const [search, setSearch] = useState("");
   const [skinOpen, setSkinOpen] = useState(false);
   const skinAnchorRef = useRef<HTMLDivElement>(null);
 
-  const fx = useFixture<ConsoleFixture>("m-home");
-  const fixtureSessions = fx.kind === "on" ? (fx.data.sessionsByServer ?? null) : null;
-  const fixtureHealth = fx.kind === "on" ? (fx.data.health ?? null) : null;
-  const status = useServerStatus(servers, fixtureHealth);
-
-  const sessionsQueries = useQueries({
-    queries: servers.map((server) => ({
-      queryKey: queryKeys.sessions(server.id),
-      enabled: fixtureSessions === null,
-      retry: 0,
-      refetchInterval: 15_000,
-      queryFn: () => listSessions(server),
-    })),
+  const fixture = useFixture<ConsoleFixture>("m-home");
+  const fixtureSessions = fixture.kind === "on" ? (fixture.data.sessionsByServer ?? null) : null;
+  const fixtureHealth = fixture.kind === "on" ? (fixture.data.health ?? null) : null;
+  const state = useServerStatus(server ? [server] : [], fixtureHealth)[0]?.kind ?? "offline";
+  const sessionsQuery = useQuery({
+    queryKey: queryKeys.sessions(server?.id ?? ""),
+    enabled: fixtureSessions === null && server !== null,
+    retry: 0,
+    refetchInterval: 15_000,
+    queryFn: () => listSessions(server!),
   });
 
-  const groups = useMemo(() => {
-    return servers.map((server, index) => {
-      const state = status[index]?.kind ?? "offline";
-      const items = (fixtureSessions?.[server.id] ?? sessionsQueries[index]?.data?.items ?? [])
-        .slice()
-        .sort((a, b) => (a.updated_at < b.updated_at ? 1 : -1));
-      const filtered = search
-        ? items.filter((item) => {
-            const hay = `${item.title} ${item.default_provider ?? ""} ${item.default_workdir ?? ""}`.toLowerCase();
-            return hay.includes(search.toLowerCase());
-          })
-        : items;
-      return { server, state, items: filtered, total: items.length };
-    });
-  }, [servers, status, fixtureSessions, sessionsQueries, search]);
+  const sessions = useMemo(() => {
+    if (!server) return [];
+    const items = (fixtureSessions?.[server.id] ?? sessionsQuery.data?.items ?? [])
+      .slice()
+      .sort((a, b) => (a.updated_at < b.updated_at ? 1 : -1));
+    if (!search) return items;
+    const needle = search.toLowerCase();
+    return items.filter((item) =>
+      `${item.title} ${item.default_provider ?? ""} ${item.default_workdir ?? ""}`
+        .toLowerCase()
+        .includes(needle),
+    );
+  }, [fixtureSessions, search, server, sessionsQuery.data]);
 
-
-
-  const badgeSegments = (
-    [
-      { kind: "online", label: "ONLINE" },
-      { kind: "reconnecting", label: "RECONNECTING" },
-      { kind: "offline", label: "OFFLINE" },
-    ] as Array<{ kind: ServerStatus["kind"]; label: string }>
-  )
-    .map((segment) => ({
-      ...segment,
-      count: groups.filter((group) => group.state === segment.kind).length,
-    }))
-    .filter((segment) => segment.count > 0);
-  const totalSessions = groups.reduce((sum, g) => sum + g.total, 0);
-  const isEmpty = fixtureSessions !== null ? totalSessions === 0 : groups.every((g) => g.items.length === 0);
-  // Highlight the most recently opened session.
-  const openedItems = useOpenedSessionsStore((s) => s.items);
-  const activeSid = openedItems.length > 0 ? openedItems[0].sid : null;
+  const openedItems = useOpenedSessionsStore((store) => store.items);
+  const activeSid = server
+    ? (openedItems.find((item) => item.serverId === server.id)?.sid ?? null)
+    : null;
 
   const refresh = () => {
-    for (const server of servers) {
-      void queryClient.invalidateQueries({ queryKey: queryKeys.sessions(server.id) });
-    }
+    if (server) void queryClient.invalidateQueries({ queryKey: queryKeys.sessions(server.id) });
   };
 
   return (
@@ -126,26 +89,21 @@ export function MobileHomePage() {
           </span>
         </div>
         <span className={styles.spacer} />
-        {}
-        <span className={styles.onlineBadge}>
-          {badgeSegments.map((segment, index) => (
-            <span
-              key={segment.kind}
-              className={
-                segment.kind === "online"
-                  ? styles.segOnline
-                  : segment.kind === "reconnecting"
-                    ? styles.segReconnecting
-                    : styles.segOffline
-              }
-            >
-              {index > 0 ? ", " : ""}
-              {segment.count} {segment.label}
-            </span>
-          ))}
+        <span className={styles.onlineBadge} role="status">
+          <span
+            className={
+              state === "online"
+                ? styles.segOnline
+                : state === "reconnecting"
+                  ? styles.segReconnecting
+                  : styles.segOffline
+            }
+          >
+            {STATUS_LABELS[state]}
+          </span>
         </span>
         <div className={styles.skinMenuAnchor} ref={skinAnchorRef}>
-          <button type="button" className={styles.iconBtn} aria-label="skin" onClick={() => setSkinOpen((v) => !v)}>
+          <button type="button" className={styles.iconBtn} aria-label="skin" onClick={() => setSkinOpen((value) => !value)}>
             <Icon name="palette" size={15} />
           </button>
           {skinOpen ? <SkinMenu onClose={() => setSkinOpen(false)} /> : null}
@@ -168,71 +126,37 @@ export function MobileHomePage() {
             spellCheck={false}
           />
         </label>
-        <button
-          type="button"
-          className={styles.newBtn}
-          onClick={() => useOpenSessionStore.getState().openModal("blank")}
-        >
+        <button type="button" className={styles.newBtn} onClick={() => useOpenSessionStore.getState().openModal("blank")}>
           <Icon name="plus" size={11} />
           NEW SESSION
         </button>
       </div>
 
-      {isEmpty ? (
+      {sessions.length === 0 ? (
         <div className={styles.empty}>
           <Icon name="activity" size={40} />
           <span className={styles.emptyTitle}>NO SESSIONS</span>
           <span className={styles.emptyDesc}>
-            {"No sessions yet"}
+            No sessions yet
             <br />
-            {"Create a blank session to get started"}
+            Create a blank session to get started
           </span>
         </div>
       ) : (
         <div className={`${styles.list} overlay-scroll`}>
-          {groups.map((group) => (
-            <GroupBlock key={group.server.id} group={group} activeSid={activeSid} />
-          ))}
+          {state !== "offline" && server
+            ? sessions.map((item) => (
+                <HomeSessionRow
+                  key={item.session_id}
+                  item={item}
+                  active={item.session_id === activeSid}
+                  serverId={server.id}
+                />
+              ))
+            : null}
         </div>
       )}
     </div>
-  );
-}
-
-function GroupBlock({
-  group,
-  activeSid,
-}: {
-  group: { server: ServerEntry; state: ServerStatus["kind"]; items: SessionItem[]; total: number };
-  activeSid: string | null;
-}) {
-  if (group.items.length === 0 && group.total === 0) {
-    return null;
-  }
-  const listable = group.state !== "offline";
-  return (
-    <section>
-      <div className={listable ? styles.groupHead : `${styles.groupHead} ${styles.groupHeadOffline}`}>
-        <span className={styles.dot} style={{ background: groupDotColor(group.state) }} />
-        {group.server.name}
-        <span className={styles.count}>· {group.total}</span>
-        {group.state === "reconnecting" ? <span className={styles.count}>reconnecting</span> : null}
-        {group.state === "offline" ? <span className={styles.count}>offline</span> : null}
-        <span className={styles.caret}>▾</span>
-      </div>
-      {/* Offline groups stay collapsed. Reconnecting servers remain reachable,
-          so their session rows stay expanded. */}
-      {listable
-        ? group.items.map((item) => (
-            <HomeSessionRow
-              key={item.session_id}
-              item={item}
-              active={item.session_id === activeSid}
-              serverId={group.server.id}
-            />
-          ))
-        : null}
-    </section>
   );
 }
 
@@ -249,7 +173,6 @@ function HomeSessionRow({
   const status = statusLine(item);
   const dot = sessionDot(item, false);
   const sub = [
-
     sessionMetaFirstLabel(item),
     item.default_workdir ? workdirName(item.default_workdir) : null,
     formatRelativeDay(item.updated_at),
@@ -262,7 +185,6 @@ function HomeSessionRow({
       role="button"
       tabIndex={-1}
       onClick={() => {
-
         useOpenedSessionsStore.getState().register(serverId, item.session_id);
         navigate(`/m/console/${encodeURIComponent(item.session_id)}`);
       }}
@@ -283,9 +205,8 @@ function HomeSessionRow({
   );
 }
 
-
 function SkinMenu({ onClose }: { onClose: () => void }) {
-  const skin = useUiStore((s) => s.skin);
+  const skin = useUiStore((state) => state.skin);
   return (
     <div className={styles.skinMenu} onClick={onClose}>
       {SKINS.map((option) => (

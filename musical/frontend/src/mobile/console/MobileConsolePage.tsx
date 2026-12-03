@@ -239,7 +239,6 @@ function MobileConsoleInstance({ server, sid }: { server: ServerEntry; sid: stri
   return (
     <div className={styles.page}>
       <MobileSessionHeader
-        server={server}
         session={session}
         draftTemplate={draft.template}
         draftWorkdir={draft.workdir}
@@ -325,7 +324,7 @@ function MobileConsoleInstance({ server, sid }: { server: ServerEntry; sid: stri
                 <div className={styles.emptyWorkdir}>WORKDIR · {draft.workdir || "—"}</div>
               </>
             ) : (
-              <div className={styles.emptyHint}>offline · {server.name} unreachable</div>
+              <div className={styles.emptyHint}>Podium offline</div>
             )}
           </div>
         </div>

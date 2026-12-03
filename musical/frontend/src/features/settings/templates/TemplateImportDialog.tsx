@@ -605,9 +605,6 @@ export function TemplateImportDialog({
       >
         <div className={styles.wizardHeading}>
           <span className={styles.fileName}>{draft.fileName}</span>
-          <span className={styles.targetServer}>
-            Target server · {server?.name ?? "—"}
-          </span>
           <span className={styles.progressLabel}>Review</span>
         </div>
         <div className={styles.progressTrack}>
@@ -765,9 +762,6 @@ export function TemplateImportDialog({
     >
       <div className={styles.wizardHeading}>
         <span className={styles.fileName}>{draft.fileName}</span>
-        <span className={styles.targetServer}>
-          Target server · {server?.name ?? "—"}
-        </span>
         <span className={styles.progressLabel}>
           Provider {pageIndex + 1} of {requirements.length}
         </span>
@@ -789,8 +783,7 @@ export function TemplateImportDialog({
                 : `Choose providers for step “${currentRequirement.step_id}”`}
             </h2>
             <p className={styles.pageHelp}>
-              Candidate providers run in order. Each target provider must be
-              available on {server?.name ?? "the target server"}.
+              Candidate providers run in order. Each target provider must be available on this Podium.
             </p>
 
             {currentRequirement.kind === "step" &&

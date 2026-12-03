@@ -94,34 +94,6 @@
   color: var(--text-dim);
 }
 
-.chipRow {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.chip {
-  height: 28px;
-  padding: 0 12px;
-  border: 1px solid var(--border-subtle);
-  border-radius: 99px;
-  background: var(--bg-inset);
-  color: var(--text-secondary);
-  font-family: var(--font-mono);
-  font-size: 9.5px;
-  cursor: pointer;
-}
-
-.chipActive {
-  border-color: var(--accent);
-  color: var(--accent);
-  background: var(--accent-soft);
-}
-
-.chip:disabled {
-  opacity: 0.4;
-}
-
 /* ---------- NEW BLANK ---------- */
 
 .workdirRow {

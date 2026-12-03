@@ -76,16 +76,10 @@
   border-bottom: 1px solid var(--border-subtle);
 }
 
-.metaLabel,
 .range,
 .updated {
   font: 9px/13px var(--font-mono);
   color: var(--text-dim);
-}
-
-.metaLabel {
-  font-family: var(--font-body);
-  font-weight: 700;
 }
 
 .refreshError {

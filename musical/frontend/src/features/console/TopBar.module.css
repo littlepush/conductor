@@ -18,7 +18,6 @@
   font-size: 10px;
   font-weight: 600;
   color: var(--accent);
-  cursor: pointer;
 }
 
 
@@ -33,20 +32,6 @@
 .segOffline {
   color: var(--err);
 }
-
-.badgeSeparator {
-  color: var(--text-secondary);
-}
-
-
-.rowDot.rowWarn {
-  background: var(--warn);
-}
-
-.rowMeta.rowWarn {
-  color: var(--warn);
-}
-
 
 .popover {
   position: absolute;
@@ -84,36 +69,6 @@
 .popoverRow:hover {
   background: var(--accent-soft);
 }
-
-.rowDot {
-  flex: none;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--ok);
-}
-
-.rowDot.offline {
-  background: var(--err);
-}
-
-.rowName {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
-.rowMeta {
-  color: var(--text-dim);
-  font-size: 10px;
-}
-
-.rowMeta.offline {
-  color: var(--err);
-}
-
 
 .skinRow {
   composes: popoverRow;
