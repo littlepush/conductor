@@ -48,7 +48,7 @@ import styles from "./Sidebar.module.css";
 function useOpenSessionRef(): { sid: string | null; serverId: string | null } {
   const location = useLocation();
   const match = /^\/session\/([^/]+)$/.exec(location.pathname);
-  const serverId = new URLSearchParams(location.search).get("server");
+  const serverId = useServersStore((state) => state.activeServerId);
   return { sid: match ? decodeURIComponent(match[1]) : null, serverId };
 }
 
@@ -399,7 +399,7 @@ export function Sidebar({
                         updatedAt={meta?.updated_at ?? entry.openedAt}
                         selected={isOpen}
                         offline={!online}
-                        onClick={() => navigate(`/session/${encodeURIComponent(entry.sid)}?server=${server.id}`)}
+                        onClick={() => navigate(`/session/${encodeURIComponent(entry.sid)}`)}
                         onClose={() => closeTab(server.id, entry.sid)}
                       />
                     );

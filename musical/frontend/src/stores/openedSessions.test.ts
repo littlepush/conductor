@@ -120,7 +120,7 @@ describe("openedSessions list order and server synchronize", () => {
 });
 
 describe("refreshOpenedSessions", () => {
-  it("success response server id id, openedAt", async () => {
+  it("loads opened sessions only from the current Podium", async () => {
     vi.mocked(listOpenedSessions).mockImplementation(async (server) => {
       if (server.id === "srv_a") {
         return {
@@ -136,12 +136,13 @@ describe("refreshOpenedSessions", () => {
     await refreshOpenedSessions();
     expect(items().map((item) => `${item.serverId}/${item.sid}`)).toEqual([
       "srv_a/cs_2",
-      "srv_b/cs_3",
       "srv_a/cs_1",
     ]);
+    expect(vi.mocked(listOpenedSessions)).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(listOpenedSessions)).toHaveBeenCalledWith(SERVER_A);
   });
 
-  it("failure of server other server", async () => {
+  it("does not fall through to another saved server when the current Podium is offline", async () => {
     vi.mocked(listOpenedSessions).mockImplementation(async (server) => {
       if (server.id === "srv_a") {
         throw new Error("offline");
@@ -149,7 +150,9 @@ describe("refreshOpenedSessions", () => {
       return { items: [{ session_id: "cs_3", opened_at: "2026-11-04T10:00:00.000Z" }], total: 1 };
     });
     await refreshOpenedSessions();
-    expect(items().map((item) => `${item.serverId}/${item.sid}`)).toEqual(["srv_b/cs_3"]);
+    expect(items()).toEqual([]);
+    expect(vi.mocked(listOpenedSessions)).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(listOpenedSessions)).toHaveBeenCalledWith(SERVER_A);
   });
 
   it("new response return, register success after", async () => {

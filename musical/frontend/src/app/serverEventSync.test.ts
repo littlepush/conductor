@@ -79,6 +79,13 @@ const SERVER: ServerEntry = {
   auth: { type: "none" },
   createdAt: "2026-11-08T00:00:00.000Z",
 };
+const REMOTE: ServerEntry = {
+  id: "srv_remote",
+  name: "remote",
+  baseUrl: "http://remote.invalid",
+  auth: { type: "none" },
+  createdAt: "2026-11-08T00:00:00.000Z",
+};
 
 let cleanup: (() => void) | null = null;
 
@@ -132,6 +139,19 @@ function sessionItem(sessionId: string, title: string): SessionItem {
 }
 
 describe("server event synchronization", () => {
+  it("subscribes only to the current Podium when stale servers are present", () => {
+    useServersStore.setState({
+      servers: [SERVER, REMOTE],
+      activeServerId: SERVER.id,
+    });
+
+    install();
+
+    expect(FakeWebSocket.instances).toHaveLength(1);
+    expect(FakeWebSocket.instances[0].url).toContain("ev.local");
+    expect(FakeWebSocket.instances[0].url).not.toContain("remote.invalid");
+  });
+
   it("sessions_changed(deleted): + list query 2s throttle expired", async () => {
     useOpenedSessionsStore.setState({
       items: [{ serverId: SERVER.id, sid: "cs_gone", openedAt: "2026-11-08T00:00:00.000Z" }],
@@ -307,15 +327,17 @@ describe("server event synchronization", () => {
 
     await vi.advanceTimersByTimeAsync(1_200);
     const second = FakeWebSocket.instances[1];
+    expect(second.url).toContain("ev.local");
     second.doOpen();
     expect(vi.mocked(listOpenedSessions)).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(2_000);
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: [SERVER.id, "sessions"] });
   });
 
-  it("server delete", () => {
+  it("cleanup closes the current Podium subscription", () => {
     const ws = install();
-    useServersStore.setState({ servers: [], activeServerId: null });
+    cleanup?.();
+    cleanup = null;
     expect(ws.closed).toBe(true);
     expect(connectionCount()).toBe(0);
   });

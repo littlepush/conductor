@@ -31,7 +31,7 @@ import {
   registerOpenedSession,
   removeOpenedSession,
 } from "../lib/api/openedSessions";
-import { useServersStore } from "./servers";
+import { selectActiveServer, useServersStore } from "./servers";
 
 
 export interface OpenedSession {
@@ -147,23 +147,24 @@ export const useOpenedSessionsStore = create<OpenedSessionsState>((set, get) => 
 
 
 export async function refreshOpenedSessions(): Promise<void> {
-  const servers = useServersStore.getState().servers;
-  const results = await Promise.all(
-    servers.map(async (server) => {
-      try {
-        const data = await listOpenedSessions(server);
-        return data.items.map((item) => ({
-          serverId: server.id,
-          sid: item.session_id,
-          openedAt: item.opened_at,
-        }));
-      } catch {
-        return null;
-      }
-    }),
-  );
+  const server = selectActiveServer(useServersStore.getState());
+  if (!server) {
+    useOpenedSessionsStore.setState({ items: [] });
+    return;
+  }
+  let items: OpenedSession[] = [];
+  try {
+    const data = await listOpenedSessions(server);
+    items = data.items.map((item) => ({
+      serverId: server.id,
+      sid: item.session_id,
+      openedAt: item.opened_at,
+    }));
+  } catch {
+    // Keep startup available while the current Podium is offline.
+  }
   useOpenedSessionsStore.setState({
-    items: sortByOpenedAtDesc(results.flatMap((items) => items ?? [])),
+    items: sortByOpenedAtDesc(items),
   });
 }
 

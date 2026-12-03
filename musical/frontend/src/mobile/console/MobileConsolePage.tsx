@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useLocation, useNavigate, useParams, useSearchParams } from "react-router";
+import { useLocation, useNavigate, useParams } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { Timeline } from "../../features/console/timeline/Timeline";
@@ -50,12 +50,9 @@ const TIMELINE_CACHE_LIMIT = 5;
 
 export function MobileConsolePage() {
   const { sid: sidParam } = useParams();
-  const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const location = useLocation();
-  const serverParam = searchParams.get("server");
-  const activeServerId = useServersStore((s) => s.activeServerId);
-  const serverId = serverParam ?? activeServerId;
+  const serverId = useServersStore((s) => s.activeServerId);
   const sid = sidParam ? decodeURIComponent(sidParam) : null;
 
 

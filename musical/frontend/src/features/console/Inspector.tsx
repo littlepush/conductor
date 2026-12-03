@@ -50,7 +50,7 @@ import styles from "./Inspector.module.css";
 function useRouteRef(): { sid: string | null; serverId: string | null } {
   const location = useLocation();
   const match = /^\/session\/([^/]+)$/.exec(location.pathname);
-  const serverId = new URLSearchParams(location.search).get("server");
+  const serverId = useServersStore((state) => state.activeServerId);
   return { sid: match ? decodeURIComponent(match[1]) : null, serverId };
 }
 

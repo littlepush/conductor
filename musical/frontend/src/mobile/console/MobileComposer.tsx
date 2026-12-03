@@ -315,7 +315,7 @@ export function MobileComposer({
       invalidateSessions();
       if (!session) {
         useTimelineStore.getState().requestFollow(server.id, result.session_id);
-        navigate(`/m/console/${encodeURIComponent(result.session_id)}?server=${server.id}`);
+        navigate(`/m/console/${encodeURIComponent(result.session_id)}`);
         // The memory was just refreshed by this creation: write the cache
         // directly from the creation parameters (Issue #72 root cause B —
         // invalidating alone makes the blank page read the pre-creation

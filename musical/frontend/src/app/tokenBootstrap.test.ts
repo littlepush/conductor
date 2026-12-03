@@ -57,7 +57,7 @@ describe("applyTokenBootstrap", () => {
     expect(window.location.search).toBe("");
   });
 
-  it("with?token= when override LOCAL old token", () => {
+  it("with?token= replaces a stale local address with the current origin", () => {
     window.localStorage.setItem(
       "conductor.servers",
       JSON.stringify({
@@ -69,6 +69,7 @@ describe("applyTokenBootstrap", () => {
     applyTokenBootstrap();
     const servers = loadServers();
     expect(servers).toHaveLength(1);
+    expect(servers[0].baseUrl).toBe(window.location.origin);
     expect(servers[0].auth).toEqual({ type: "token", token: "tok-new" });
     expect(window.location.search).toBe("");
   });

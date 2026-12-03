@@ -46,8 +46,7 @@ export function syncSessionRoute(location: RouteLocation): boolean {
   }
   const sessionId = decodeURIComponent(match[1]);
   const servers = useServersStore.getState();
-  const serverId =
-    new URLSearchParams(location.search).get("server") ?? servers.activeServerId;
+  const serverId = servers.activeServerId;
 
   if (!serverId || !servers.servers.some((item) => item.id === serverId)) {
     return false;
@@ -70,7 +69,6 @@ export function syncSessionRoute(location: RouteLocation): boolean {
       useFileViewerStore.getState().close();
     }
   }
-  servers.setActiveServer(serverId);
   return true;
 }
 
@@ -81,22 +79,18 @@ export function syncSessionRoute(location: RouteLocation): boolean {
 
 
 
-export function sessionRouteWithServerParam(location: RouteLocation): string | null {
+export function sessionRouteWithoutServerParam(location: RouteLocation): string | null {
   const match = SESSION_PATH.exec(location.pathname);
   if (!match) {
     return null;
   }
   const search = new URLSearchParams(location.search);
-  if (search.get("server")) {
+  if (!search.has("server")) {
     return null;
   }
-  const servers = useServersStore.getState();
-  if (!servers.activeServerId || !servers.servers.some((item) => item.id === servers.activeServerId)) {
-
-    return null;
-  }
-  search.set("server", servers.activeServerId);
-  return `${location.pathname}?${search.toString()}`;
+  search.delete("server");
+  const query = search.toString();
+  return `${location.pathname}${query ? `?${query}` : ""}`;
 }
 
 
@@ -119,7 +113,7 @@ export function installSessionRouteSync(router: {
   navigate: (to: string, options?: { replace?: boolean }) => unknown;
 }): void {
   const normalize = (location: RouteLocation) => {
-    const target = sessionRouteWithServerParam(location);
+    const target = sessionRouteWithoutServerParam(location);
     if (target) {
       void router.navigate(target, { replace: true });
     }

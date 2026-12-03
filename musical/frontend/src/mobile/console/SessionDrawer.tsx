@@ -96,7 +96,7 @@ export function SessionDrawer({
               currentServerId={currentServerId}
               onOpen={(server, item) => {
                 useOpenedSessionsStore.getState().register(server.id, item.session_id);
-                navigate(`/m/console/${encodeURIComponent(item.session_id)}?server=${server.id}`);
+                navigate(`/m/console/${encodeURIComponent(item.session_id)}`);
                 onClose();
               }}
               onCloseItem={(server, item) => {

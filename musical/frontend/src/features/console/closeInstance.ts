@@ -13,7 +13,6 @@ import { useFileViewerStore } from "../../stores/fileViewer";
 import { useOpenedSessionsStore } from "../../stores/openedSessions";
 import { useServersStore } from "../../stores/servers";
 import { useSessionInstancesStore, type SessionInstanceRef } from "../../stores/sessionInstances";
-import { useTerminalSessionsStore } from "../../stores/terminalSessions";
 
 
 
@@ -36,8 +35,7 @@ export function currentInstanceFromLocation(location: {
   if (!match) {
     return null;
   }
-  const serverId =
-    new URLSearchParams(location.search).get("server") ?? useServersStore.getState().activeServerId;
+  const serverId = useServersStore.getState().activeServerId;
   return serverId ? { serverId, sessionId: decodeURIComponent(match[1]) } : null;
 }
 
@@ -58,7 +56,7 @@ function purgeInstance(ref: SessionInstanceRef): void {
 function navigateToNext(excluding: SessionInstanceRef, navigate: CloseNavigate): void {
   const next = useSessionInstancesStore.getState().nextActivate(excluding);
   if (next) {
-    navigate(`/session/${encodeURIComponent(next.sessionId)}?server=${next.serverId}`);
+    navigate(`/session/${encodeURIComponent(next.sessionId)}`);
   } else {
     navigate("/");
   }
@@ -75,40 +73,5 @@ export function closeInstance(
   purgeInstance(ref);
   if (wasCurrent) {
     navigateToNext(ref, navigate);
-  }
-}
-
-
-
-
-
-
-
-
-export function closeServerInstances(
-  serverId: string,
-  current: CurrentInstanceRef | null,
-  navigate: CloseNavigate,
-): void {
-
-
-  useTerminalSessionsStore.getState().hangupServer(serverId);
-
-  useOpenedSessionsStore.getState().removeServer(serverId);
-  const instances = useSessionInstancesStore
-    .getState()
-    .instances.filter((item) => item.serverId === serverId);
-  for (const ref of instances) {
-    purgeInstance(ref);
-  }
-
-  if (current && current.serverId === serverId) {
-    const last = instances[instances.length - 1] ?? null;
-
-    if (last) {
-      navigateToNext(last, navigate);
-    } else {
-      navigate("/");
-    }
   }
 }

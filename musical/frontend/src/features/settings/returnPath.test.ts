@@ -26,10 +26,10 @@ describe("settings returnPath(close settings)", () => {
     window.sessionStorage.clear();
   });
 
-  it("record session route after close → session (contain?server=)", async () => {
+  it("drops the obsolete server parameter from the return path", async () => {
     const { rememberConsoleLocation, settingsReturnPath } = await loadModule();
     rememberConsoleLocation({ pathname: "/session/s1", search: "?server=srv_local" });
-    expect(settingsReturnPath()).toBe("/session/s1?server=srv_local");
+    expect(settingsReturnPath()).toBe("/session/s1");
   });
 
   it("with record (directly open in settings)→ close /", async () => {
@@ -43,7 +43,7 @@ describe("settings returnPath(close settings)", () => {
     rememberConsoleLocation({ pathname: "/settings", search: "" });
     rememberConsoleLocation({ pathname: "/settings/appearance", search: "" });
     rememberConsoleLocation({ pathname: "/settings/storage", search: "" });
-    expect(settingsReturnPath()).toBe("/session/s1?server=x");
+    expect(settingsReturnPath()).toBe("/session/s1");
   });
 
   it("settings before of last (session)", async () => {
@@ -52,7 +52,7 @@ describe("settings returnPath(close settings)", () => {
     rememberConsoleLocation({ pathname: "/session/s2", search: "?server=x" });
     rememberConsoleLocation({ pathname: "/settings/servers", search: "" });
     rememberConsoleLocation({ pathname: "/session/s3", search: "?server=x" });
-    expect(settingsReturnPath()).toBe("/session/s3?server=x");
+    expect(settingsReturnPath()).toBe("/session/s3");
   });
 
   it("does not treat a /settingsX prefix as the settings route", async () => {
@@ -66,14 +66,14 @@ describe("settings returnPath(close settings)", () => {
     first.rememberConsoleLocation({ pathname: "/session/s9", search: "?server=x" });
 
     const second = await loadModule();
-    expect(second.settingsReturnPath()).toBe("/session/s9?server=x");
+    expect(second.settingsReturnPath()).toBe("/session/s9");
   });
 
   it("sessionStorage(under load)", async () => {
     const { rememberConsoleLocation } = await loadModule();
     rememberConsoleLocation({ pathname: "/session/s1", search: "?server=x" });
     expect(window.sessionStorage.getItem("conductor.settingsReturnPath")).toBe(
-      "/session/s1?server=x",
+      "/session/s1",
     );
   });
 });

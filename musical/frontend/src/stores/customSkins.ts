@@ -105,8 +105,10 @@ export function reconcileCustomSkinSelection(): void {
 
 
 export async function refreshCustomSkins(): Promise<void> {
-  const servers = useServersStore.getState().servers;
-  await Promise.allSettled(servers.map((server) => refreshCustomSkinsFor(server.id)));
+  const server = selectActiveServer(useServersStore.getState());
+  if (server) {
+    await refreshCustomSkinsFor(server.id);
+  }
 }
 
 

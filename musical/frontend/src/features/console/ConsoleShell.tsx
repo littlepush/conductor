@@ -100,7 +100,7 @@ export function InspectorSlot() {
   const location = useLocation();
   const match = /^\/session\/([^/]+)$/.exec(location.pathname);
   const sid = match ? decodeURIComponent(match[1]) : null;
-  const serverId = new URLSearchParams(location.search).get("server") ?? activeServerId;
+  const serverId = activeServerId;
 
 
   const collapsed = useUiStore((s) => s.inspectorCollapsed);

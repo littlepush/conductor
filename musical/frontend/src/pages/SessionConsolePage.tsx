@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useLocation, useSearchParams } from "react-router";
+import { useLocation } from "react-router";
 
 import { Composer } from "../features/console/Composer";
 import { EmptyState } from "../features/console/EmptyState";
@@ -53,10 +53,7 @@ const INVALIDATE_THROTTLE_MS = 2_000;
 
 export function SessionConsolePage() {
   const location = useLocation();
-  const [searchParams] = useSearchParams();
-  const serverParam = searchParams.get("server");
-  const activeServerId = useServersStore((s) => s.activeServerId);
-  const serverId = serverParam ?? activeServerId;
+  const serverId = useServersStore((s) => s.activeServerId);
 
 
 

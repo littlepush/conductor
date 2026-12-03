@@ -472,7 +472,7 @@ export function Composer({ server, session, draftKey }: ComposerProps) {
 
         useTimelineStore.getState().requestFollow(server.id, result.session_id);
         navigate(
-          `/session/${encodeURIComponent(result.session_id)}?server=${server.id}`,
+          `/session/${encodeURIComponent(result.session_id)}`,
         );
 
 

@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from "react";
-import { useNavigate, useParams, useSearchParams } from "react-router";
+import { useNavigate, useParams } from "react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { Icon } from "../../components/icons";
@@ -43,7 +43,6 @@ import styles from "./MobileTemplateCanvasPage.module.css";
 
 export function MobileTemplateCanvasPage() {
   const { name } = useParams();
-  const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>("basic");
@@ -51,10 +50,9 @@ export function MobileTemplateCanvasPage() {
   const [selectedBranchId, setSelectedBranchId] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [openTarget, setOpenTarget] = useState<string | null>(null);
-  const servers = useServersStore((s) => s.servers);
-  const activeServerId = useServersStore((s) => s.activeServerId);
-  const serverId = searchParams.get("server") ?? activeServerId;
-  const server = servers.find((item) => item.id === serverId) ?? null;
+  const server = useServersStore((state) =>
+    state.servers.find((item) => item.id === state.activeServerId) ?? null,
+  );
 
 
   const fx = useFixture<TemplateCanvasFixture>();
@@ -110,7 +108,7 @@ export function MobileTemplateCanvasPage() {
     onSuccess: (saved) => {
       if (saved.current === false) {
         void queryClient.invalidateQueries({ queryKey: queryKeys.templates(server?.id ?? "") });
-        navigate(`/m/settings/templates?server=${encodeURIComponent(server?.id ?? "")}`, { replace: true });
+        navigate("/m/settings/templates", { replace: true });
         return;
       }
       setBaseline(draft ? { ...draft } : null);
@@ -279,7 +277,7 @@ export function MobileTemplateCanvasPage() {
                 tab={inspectorTab}
                 onTabChange={setInspectorTab}
                 server={server}
-                onOpenTemplate={(target) => { if (dirty) setOpenTarget(target); else navigate(`/m/settings/templates/${encodeURIComponent(target)}?server=${encodeURIComponent(server.id)}`); }}
+                onOpenTemplate={(target) => { if (dirty) setOpenTarget(target); else navigate(`/m/settings/templates/${encodeURIComponent(target)}`); }}
                 metadata={(fixtureMetadata ?? metadataQuery.data ?? null) as MetadataEnvelope | null}
                 validationIssues={hasErrors
                   ? (report?.issues ?? []).filter((issue) => issue.severity !== "warning" && issue.step_id === inspectorStep.id)
@@ -335,8 +333,8 @@ export function MobileTemplateCanvasPage() {
       </Modal>
       <Modal open={openTarget !== null} title="Open template" onClose={() => setOpenTarget(null)} footer={<>
         <Button variant="ghost" onClick={() => setOpenTarget(null)}>Cancel</Button>
-        <Button variant="danger" onClick={() => { if (openTarget) navigate(`/m/settings/templates/${encodeURIComponent(openTarget)}?server=${encodeURIComponent(server.id)}`); setOpenTarget(null); }}>Discard and open</Button>
-        <Button disabled={saveMutation.isPending} onClick={() => { const target = openTarget; void saveMutation.mutateAsync().then(() => { if (target) { setOpenTarget(null); navigate(`/m/settings/templates/${encodeURIComponent(target)}?server=${encodeURIComponent(server.id)}`); } }).catch(() => undefined); }}>Save and open</Button>
+        <Button variant="danger" onClick={() => { if (openTarget) navigate(`/m/settings/templates/${encodeURIComponent(openTarget)}`); setOpenTarget(null); }}>Discard and open</Button>
+        <Button disabled={saveMutation.isPending} onClick={() => { const target = openTarget; void saveMutation.mutateAsync().then(() => { if (target) { setOpenTarget(null); navigate(`/m/settings/templates/${encodeURIComponent(target)}`); } }).catch(() => undefined); }}>Save and open</Button>
       </>}>Save your changes before opening another template?{saveMutation.error && <p role="alert">{saveMutation.error.message}</p>}</Modal>
     </div>
   );

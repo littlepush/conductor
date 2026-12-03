@@ -36,11 +36,6 @@ export function detectProxyEntry(pathname: string): ProxyEntry | null {
   return SERVICE_ID_PATTERN.test(serviceId) ? { serviceId } : null;
 }
 
-/** Stable server-entry id prefix for a proxied service: srv_p_ + service_id. */
-export function proxyServerId(serviceId: string): string {
-  return `srv_p_${serviceId}`;
-}
-
 /** The proxied server's baseUrl: current origin + /p/{service_id} (design doc §8). */
 export function proxyBaseUrl(origin: string, serviceId: string): string {
   return `${origin}/p/${serviceId}`;

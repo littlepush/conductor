@@ -1,159 +1,106 @@
-
-
-
 import { beforeEach, describe, expect, it } from "vitest";
 
-import { sessionRouteWithServerParam, syncSessionRoute } from "./sessionRouteSync";
+import { sessionRouteWithoutServerParam, syncSessionRoute } from "./sessionRouteSync";
 import type { ServerEntry } from "../lib/api/types";
 import { useFileViewerStore } from "../stores/fileViewer";
 import { useServersStore } from "../stores/servers";
 import { MAX_SESSION_INSTANCES, useSessionInstancesStore } from "../stores/sessionInstances";
 
-const SERVER_A: ServerEntry = {
-  id: "srv_a",
-  name: "A",
-  baseUrl: "http://a.local",
+const LOCAL: ServerEntry = {
+  id: "srv_local",
+  name: "LOCAL",
+  baseUrl: "http://local.test",
   auth: { type: "none" },
   createdAt: "2026-10-29T00:00:00.000Z",
 };
-const SERVER_B: ServerEntry = {
-  id: "srv_b",
-  name: "B",
-  baseUrl: "http://b.local",
+const REMOTE: ServerEntry = {
+  id: "srv_remote",
+  name: "REMOTE",
+  baseUrl: "http://remote.invalid",
   auth: { type: "none" },
   createdAt: "2026-10-29T00:00:00.000Z",
 };
 
 describe("session route synchronization", () => {
   beforeEach(() => {
-    useServersStore.setState({ servers: [SERVER_A, SERVER_B], activeServerId: "srv_a" });
+    useServersStore.setState({ servers: [LOCAL, REMOTE], activeServerId: LOCAL.id });
     useSessionInstancesStore.setState({ instances: [] });
     useFileViewerStore.setState({ target: null });
   });
 
-  it("/session/:sid?server= trigger touch + current server follow (D2)", () => {
-    const hit = syncSessionRoute({ pathname: "/session/cs_1", search: "?server=srv_b" });
+  it("ignores a saved remote server in the route", () => {
+    const hit = syncSessionRoute({
+      pathname: "/session/cs_1",
+      search: "?server=srv_remote",
+    });
+
     expect(hit).toBe(true);
     expect(useSessionInstancesStore.getState().instances).toEqual([
-      { serverId: "srv_b", sessionId: "cs_1" },
+      { serverId: LOCAL.id, sessionId: "cs_1" },
     ]);
-    expect(useServersStore.getState().activeServerId).toBe("srv_b");
+    expect(useServersStore.getState().activeServerId).toBe(LOCAL.id);
   });
 
-  it("default server current server,activeServer unchanged (not-found)", () => {
-    const hit = syncSessionRoute({ pathname: "/session/cs_unknown", search: "" });
-    expect(hit).toBe(true);
-
-    expect(useSessionInstancesStore.getState().instances).toEqual([
-      { serverId: "srv_a", sessionId: "cs_unknown" },
-    ]);
-    expect(useServersStore.getState().activeServerId).toBe("srv_a");
+  it("leaves non-session routes unchanged", () => {
+    expect(syncSessionRoute({ pathname: "/", search: "?server=srv_remote" })).toBe(false);
+    expect(useSessionInstancesStore.getState().instances).toEqual([]);
   });
 
-  it("empty (/) touch, server", () => {
-    useSessionInstancesStore.getState().touch({ serverId: "srv_a", sessionId: "cs_1" });
-    const hit = syncSessionRoute({ pathname: "/", search: "" });
-    expect(hit).toBe(false);
-    expect(useSessionInstancesStore.getState().instances).toHaveLength(1);
-    expect(useServersStore.getState().activeServerId).toBe("srv_a");
-  });
+  it("keeps the existing session instance order", () => {
+    syncSessionRoute({ pathname: "/session/cs_1", search: "" });
+    syncSessionRoute({ pathname: "/session/cs_2", search: "" });
+    syncSessionRoute({ pathname: "/session/cs_1", search: "" });
 
-  it("settings during path touch", () => {
-    const hit = syncSessionRoute({ pathname: "/settings/servers", search: "" });
-    expect(hit).toBe(false);
-    expect(useSessionInstancesStore.getState().instances).toHaveLength(0);
-  });
-
-  it("server () server", () => {
-    const hit = syncSessionRoute({ pathname: "/session/cs_1", search: "?server=srv_fake" });
-    expect(hit).toBe(false);
-    expect(useSessionInstancesStore.getState().instances).toHaveLength(0);
-    expect(useServersStore.getState().activeServerId).toBe("srv_a");
-  });
-
-  it("during same session:touch", () => {
-    syncSessionRoute({ pathname: "/session/cs_1", search: "?server=srv_a" });
-    syncSessionRoute({ pathname: "/session/cs_2", search: "?server=srv_a" });
-    syncSessionRoute({ pathname: "/session/cs_1", search: "?server=srv_a" });
-    expect(useSessionInstancesStore.getState().instances.map((i) => i.sessionId)).toEqual([
+    expect(useSessionInstancesStore.getState().instances.map((item) => item.sessionId)).toEqual([
       "cs_2",
       "cs_1",
     ]);
   });
 
-  it("LRU evict: when return (draft preserve)", () => {
-
+  it("evicts the oldest session without changing the current Podium", () => {
     useFileViewerStore.getState().open({
       kind: "path",
-      serverId: "srv_a",
+      serverId: LOCAL.id,
       sessionId: "cs_0",
       path: "src/a.py",
       workdir: "/repo",
       diff: null,
     });
-    for (let i = 0; i < MAX_SESSION_INSTANCES; i += 1) {
-      syncSessionRoute({ pathname: `/session/cs_${i}`, search: "?server=srv_a" });
+    for (let index = 0; index < MAX_SESSION_INSTANCES; index += 1) {
+      syncSessionRoute({ pathname: `/session/cs_${index}`, search: "" });
     }
 
-    syncSessionRoute({ pathname: "/session/cs_new", search: "?server=srv_a" });
-    expect(useSessionInstancesStore.getState().instances.map((i) => i.sessionId)[0]).toBe("cs_1");
-    expect(useFileViewerStore.getState().target).toBeNull();
-  });
+    syncSessionRoute({ pathname: "/session/cs_new", search: "" });
 
-  it("LRU evict: when", () => {
-    useFileViewerStore.getState().open({
-      kind: "path",
-      serverId: "srv_a",
-      sessionId: "cs_kept",
-      path: "src/b.py",
-      workdir: "/repo",
-      diff: null,
+    expect(useSessionInstancesStore.getState().instances[0]).toEqual({
+      serverId: LOCAL.id,
+      sessionId: "cs_1",
     });
-    for (let i = 0; i < MAX_SESSION_INSTANCES; i += 1) {
-      syncSessionRoute({ pathname: `/session/cs_${i}`, search: "?server=srv_a" });
-    }
-    syncSessionRoute({ pathname: "/session/cs_kept", search: "?server=srv_a" });
-    syncSessionRoute({ pathname: "/session/cs_new", search: "?server=srv_a" });
-
-    expect(useFileViewerStore.getState().target?.sessionId).toBe("cs_kept");
+    expect(useFileViewerStore.getState().target).toBeNull();
   });
 });
 
-describe("sessionRouteWithServerParam(without URL phase 2 review P2 fix)", () => {
-  beforeEach(() => {
-    useServersStore.setState({ servers: [SERVER_A, SERVER_B], activeServerId: "srv_a" });
-    useSessionInstancesStore.setState({ instances: [] });
+describe("sessionRouteWithoutServerParam", () => {
+  it("removes only the obsolete server parameter", () => {
+    expect(
+      sessionRouteWithoutServerParam({
+        pathname: "/session/cs_1",
+        search: "?server=srv_remote&view=visual",
+      }),
+    ).toBe("/session/cs_1?view=visual");
   });
 
-  it("without server session route: current server return replace path", () => {
-    expect(sessionRouteWithServerParam({ pathname: "/session/cs_1", search: "" })).toBe(
-      "/session/cs_1?server=srv_a",
-    );
+  it("returns the session path when server is the only parameter", () => {
+    expect(
+      sessionRouteWithoutServerParam({
+        pathname: "/session/cs_1",
+        search: "?server=srv_remote",
+      }),
+    ).toBe("/session/cs_1");
   });
 
-  it("with server leave unchanged (null)", () => {
-    expect(sessionRouteWithServerParam({ pathname: "/session/cs_1", search: "?server=srv_b" })).toBeNull();
-  });
-
-  it("non- session route / empty leave unchanged (null)", () => {
-    expect(sessionRouteWithServerParam({ pathname: "/", search: "" })).toBeNull();
-    expect(sessionRouteWithServerParam({ pathname: "/settings/servers", search: "" })).toBeNull();
-  });
-
-  it("current server (not-found rule,)", () => {
-    useServersStore.setState({ activeServerId: "srv_fake" });
-    expect(sessionRouteWithServerParam({ pathname: "/session/cs_1", search: "" })).toBeNull();
-    useServersStore.setState({ activeServerId: null });
-    expect(sessionRouteWithServerParam({ pathname: "/session/cs_1", search: "" })).toBeNull();
-  });
-
-  it("server and syncSessionRoute", () => {
-    const target = sessionRouteWithServerParam({ pathname: "/session/cs_1", search: "" });
-    expect(target).toBe("/session/cs_1?server=srv_a");
-
-    syncSessionRoute({ pathname: "/session/cs_1", search: "?server=srv_a" });
-    expect(useSessionInstancesStore.getState().instances).toEqual([
-      { serverId: "srv_a", sessionId: "cs_1" },
-    ]);
+  it("does not rewrite routes without an obsolete server parameter", () => {
+    expect(sessionRouteWithoutServerParam({ pathname: "/session/cs_1", search: "" })).toBeNull();
+    expect(sessionRouteWithoutServerParam({ pathname: "/", search: "?server=srv_remote" })).toBeNull();
   });
 });

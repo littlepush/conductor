@@ -1315,7 +1315,7 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
       pendingSaveRef.current = null;
       if (updated.current === false) {
         await queryClient.invalidateQueries({ queryKey: queryKeys.templates(server.id) });
-        navigate(`/settings/templates?server=${encodeURIComponent(server.id)}`, { replace: true });
+        navigate("/settings/templates", { replace: true });
         return true;
       }
       setBaselineOriginal({ body: updated.body, canvas: updated.canvas ?? null });
@@ -1340,7 +1340,7 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
         setBaselineDraft(draft);
         setBaselineCanvas(aligned);
         setPrevSourceKey(savedKey);
-        navigate(`/settings/templates/${encodeURIComponent(updated.name)}?server=${encodeURIComponent(server.id)}`, {
+        navigate(`/settings/templates/${encodeURIComponent(updated.name)}`, {
           replace: true,
         });
         return true;
@@ -1372,7 +1372,7 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
   }, [saving, report, reportBody, serializedBody, validation, draft, canvasDraft, derivedDirty, isNew, routeName, server, navigate, queryClient, reactFlow, baselineOriginal]);
 
   const [openTarget, setOpenTarget] = useState<string | null>(null);
-  const openTemplate = (name: string) => navigate(`/settings/templates/${encodeURIComponent(name)}?server=${encodeURIComponent(server.id)}`);
+  const openTemplate = (name: string) => navigate(`/settings/templates/${encodeURIComponent(name)}`);
   const requestOpenTemplate = (name: string) => {
     if (dirty) setOpenTarget(name);
     else openTemplate(name);

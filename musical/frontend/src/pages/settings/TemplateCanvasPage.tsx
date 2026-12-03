@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useNavigate, useParams, useSearchParams } from "react-router";
+import { useNavigate, useParams } from "react-router";
 
 import { Button } from "../../components/Button";
 import {
@@ -35,18 +35,15 @@ export interface TemplateCanvasFixture {
 
 export function TemplateCanvasPage() {
   const { name } = useParams();
-  const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const servers = useServersStore((s) => s.servers);
   const activeServer = useServersStore(selectActiveServer);
 
   const fx = useFixture<TemplateCanvasFixture>();
   const fixtureCanvas = fx.kind === "on" ? (fx.data.canvas ?? null) : null;
   const fixtureHealth = fx.kind === "on" ? (fx.data.health ?? null) : null;
 
-  const serverId = searchParams.get("server");
-  const server = servers.find((item) => item.id === serverId) ?? activeServer;
+  const server = activeServer;
   const routeName = name ?? NEW_TEMPLATE_ROUTE;
   const isNew = routeName === NEW_TEMPLATE_ROUTE;
 

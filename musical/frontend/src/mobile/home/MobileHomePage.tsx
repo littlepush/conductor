@@ -264,7 +264,7 @@ function HomeSessionRow({
       onClick={() => {
 
         useOpenedSessionsStore.getState().register(serverId, item.session_id);
-        navigate(`/m/console/${encodeURIComponent(item.session_id)}?server=${serverId}`);
+        navigate(`/m/console/${encodeURIComponent(item.session_id)}`);
       }}
     >
       <div className={styles.itemTitleRow}>

@@ -24,10 +24,13 @@ export function readTokenParam(search: string): string | null {
 export function applyTokenToLocalServer(token: string): void {
   const servers = loadServers();
   const index = servers.findIndex((server) => server.id === LOCAL_SERVER_ID);
+  const local = { ...makeLocalServer(window.location.origin), auth: { type: "token", token } as const };
   if (index >= 0) {
-    servers[index] = { ...servers[index], auth: { type: "token", token } };
+    servers[index] = servers[index].baseUrl === window.location.origin
+      ? { ...servers[index], auth: local.auth }
+      : local;
   } else {
-    servers.push({ ...makeLocalServer(window.location.origin), auth: { type: "token", token } });
+    servers.push(local);
   }
   saveServers(servers);
 }

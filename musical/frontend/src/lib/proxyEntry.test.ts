@@ -1,9 +1,9 @@
 // Vitest for the proxied-entry detection: path shapes, service id check,
-// entry id and baseUrl assembly.
+// and baseUrl assembly.
 
 import { describe, expect, it } from "vitest";
 
-import { detectProxyEntry, proxyBaseUrl, proxyServerId } from "./proxyEntry";
+import { detectProxyEntry, proxyBaseUrl } from "./proxyEntry";
 
 const SERVICE_ID = "0f4c9b2e-8a31-4d6f-9a52-1b7c3e5d4a10";
 
@@ -36,11 +36,7 @@ describe("detectProxyEntry", () => {
   });
 });
 
-describe("proxyServerId / proxyBaseUrl", () => {
-  it("entry id is stable and carries the service id", () => {
-    expect(proxyServerId(SERVICE_ID)).toBe(`srv_p_${SERVICE_ID}`);
-  });
-
+describe("proxyBaseUrl", () => {
   it("baseUrl = origin + /p/{service_id}", () => {
     expect(proxyBaseUrl("http://127.0.0.1:8420", SERVICE_ID)).toBe(
       `http://127.0.0.1:8420/p/${SERVICE_ID}`,

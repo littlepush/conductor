@@ -280,8 +280,8 @@ export function ServersPage() {
 
   const turnStatusLabel = (status: string): string => status.toUpperCase().replace(/_/g, " ");
 
-  const openSession = (serverId: string, sessionId: string) => {
-    navigate(`/session/${sessionId}?server=${serverId}`);
+  const openSession = (sessionId: string) => {
+    navigate(`/session/${sessionId}`);
   };
 
   const latencyOf = (index: number): number | null => {
@@ -492,7 +492,7 @@ export function ServersPage() {
                 key={`${row.serverId}:${row.sessionId}`}
                 type="button"
                 className={styles.turnRow}
-                onClick={() => openSession(row.serverId, row.sessionId)}
+                onClick={() => openSession(row.sessionId)}
               >
                 <span className={styles.turnChip}>{row.serverName.toLowerCase()}</span>
                 <span className={styles.turnTitleText}>{row.title}</span>

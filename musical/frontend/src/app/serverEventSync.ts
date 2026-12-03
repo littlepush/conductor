@@ -23,17 +23,13 @@ import { subscribeServerEvents } from "../lib/ws/client";
 import type { ServerListFrame } from "../lib/ws/frames";
 import { refreshCustomSkinsFor } from "../stores/customSkins";
 import { refreshOpenedSessionsFor, useOpenedSessionsStore } from "../stores/openedSessions";
-import { useServersStore } from "../stores/servers";
-import type { ServerEntry } from "../lib/api/types";
+import { selectActiveServer, useServersStore } from "../stores/servers";
 
 
 const INVALIDATE_THROTTLE_MS = 2_000;
 
 
 export function installServerEventSync(): () => void {
-
-  const unsubscribes = new Map<string, () => void>();
-
   const throttleTimers = new Map<string, number | null>();
 
   const invalidateSessionsSoon = (serverId: string): void => {
@@ -112,52 +108,24 @@ export function installServerEventSync(): () => void {
     }
   };
 
-  const subscribeServer = (server: ServerEntry): void => {
-    if (unsubscribes.has(server.id)) {
-      return;
-    }
-    const serverId = server.id;
-    unsubscribes.set(
-      serverId,
-      subscribeServerEvents(
-        server,
-        (frame) => handleEvent(serverId, frame),
-      () => {
-
-        invalidateSessionsSoon(serverId);
-        invalidateMetadataSoon(serverId);
-        void refreshOpenedSessionsFor(serverId);
-        void refreshCustomSkinsFor(serverId);
-      },
-      ),
-    );
-  };
-
-  const syncWithServersStore = (): void => {
-    const servers = useServersStore.getState().servers;
-    const aliveIds = new Set(servers.map((server) => server.id));
-    for (const server of servers) {
-      subscribeServer(server);
-    }
-    for (const [serverId, unsubscribe] of [...unsubscribes]) {
-      if (!aliveIds.has(serverId)) {
-        unsubscribe();
-        unsubscribes.delete(serverId);
-        clearThrottle(serverId);
-        clearThrottle(`metadata:${serverId}`);
-      }
-    }
-  };
-
-  syncWithServersStore();
-  const unsubscribeStore = useServersStore.subscribe(syncWithServersStore);
+  const server = selectActiveServer(useServersStore.getState());
+  if (!server) {
+    return () => undefined;
+  }
+  const serverId = server.id;
+  const unsubscribe = subscribeServerEvents(
+    server,
+    (frame) => handleEvent(serverId, frame),
+    () => {
+      invalidateSessionsSoon(serverId);
+      invalidateMetadataSoon(serverId);
+      void refreshOpenedSessionsFor(serverId);
+      void refreshCustomSkinsFor(serverId);
+    },
+  );
   return () => {
-    unsubscribeStore();
-    for (const [serverId, unsubscribe] of [...unsubscribes]) {
-      unsubscribe();
-      clearThrottle(serverId);
-      clearThrottle(`metadata:${serverId}`);
-    }
-    unsubscribes.clear();
+    unsubscribe();
+    clearThrottle(serverId);
+    clearThrottle(`metadata:${serverId}`);
   };
 }

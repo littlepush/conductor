@@ -47,7 +47,7 @@ interface SessionHeaderProps {
 function useRouteSession(): { sid: string | null; serverId: string | null } {
   const location = useLocation();
   const match = /^\/session\/([^/]+)$/.exec(location.pathname);
-  const serverId = new URLSearchParams(location.search).get("server");
+  const serverId = useServersStore((state) => state.activeServerId);
   return { sid: match ? decodeURIComponent(match[1]) : null, serverId };
 }
 
@@ -310,7 +310,7 @@ export function SessionHeader({
           className={`${styles.templateChip} ${!session ? styles.templateChipActive : ""}`}
           title={`Open template ${templateName}`}
           onClick={() =>
-            navigate(`/settings/templates/${encodeURIComponent(templateName as string)}?server=${server.id}`)
+            navigate(`/settings/templates/${encodeURIComponent(templateName as string)}`)
           }
         >
           <Icon name="workflow" size={12} />

@@ -167,9 +167,9 @@ export function OpenSessionModal() {
     navigate("/");
   };
 
-  const openSelected = (sid: string, server: ServerEntry) => {
+  const openSelected = (sid: string) => {
     closeModal();
-    navigate(`/session/${sid}?server=${server.id}`);
+    navigate(`/session/${sid}`);
   };
 
 
@@ -205,7 +205,7 @@ export function OpenSessionModal() {
     if (!selectedServer) return;
     const target = selectedSessionId ?? historyItems[0]?.session_id ?? null;
     if (target) {
-      openSelected(target, selectedServer);
+      openSelected(target);
     }
   };
 
@@ -332,7 +332,7 @@ export function OpenSessionModal() {
             onClick={() => {
               if (!selectedServer) return;
               const target = selectedSessionId ?? historyItems[0]?.session_id;
-              if (target) openSelected(target, selectedServer);
+              if (target) openSelected(target);
             }}
           >
             OPEN SELECTED ↵
@@ -465,7 +465,7 @@ export function OpenSessionModal() {
             onSearchChange={setSearch}
             selectedSessionId={selectedSessionId}
             onSelectSession={setSelectedSessionId}
-            onOpen={(sid) => openSelected(sid, selectedServer)}
+            onOpen={openSelected}
             onDelete={(sid) => deleteMutation.mutate({ sid, server: selectedServer })}
           />
         )}

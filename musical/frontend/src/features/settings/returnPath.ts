@@ -29,11 +29,13 @@ export interface ReturnPathLocation {
 
 
 export function rememberConsoleLocation(location: ReturnPathLocation): void {
-  const path = `${location.pathname}${location.search}`;
-
   if (location.pathname === "/settings" || location.pathname.startsWith("/settings/")) {
     return;
   }
+  const search = new URLSearchParams(location.search);
+  search.delete("server");
+  const query = search.toString();
+  const path = `${location.pathname}${query ? `?${query}` : ""}`;
   returnPath = path;
   window.sessionStorage.setItem(SETTINGS_RETURN_PATH_KEY, path);
 }

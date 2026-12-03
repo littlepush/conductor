@@ -212,7 +212,7 @@ function HistoryTab() {
   const openSelected = (sid: string, serverId: string) => {
     useOpenedSessionsStore.getState().register(serverId, sid);
     closeModal();
-    navigate(`/m/console/${encodeURIComponent(sid)}?server=${serverId}`);
+    navigate(`/m/console/${encodeURIComponent(sid)}`);
   };
 
   const removeMutation = useMutation({
