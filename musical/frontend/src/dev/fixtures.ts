@@ -81,26 +81,10 @@ const FIXTURE_SERVERS: ServerEntry[] = [
     auth: { type: "none" },
     createdAt: "2026-10-18T08:00:00.000Z",
   },
-  {
-    id: "srv_devbox",
-    name: "devbox",
-    baseUrl: "http://devbox.local:4099",
-    auth: { type: "none" },
-    createdAt: "2026-10-19T08:00:00.000Z",
-  },
-  {
-    id: "srv_gpu01",
-    name: "gpu-01",
-    baseUrl: "http://gpu-01.local:4099",
-    auth: { type: "none" },
-    createdAt: "2026-10-19T09:00:00.000Z",
-  },
 ];
 
 const FIXTURE_HEALTH: Record<string, FixtureHealth> = {
   srv_local: { ok: true, info: { ...FIXTURE_ABOUT } },
-  srv_devbox: { ok: true, info: { ...FIXTURE_ABOUT } },
-  srv_gpu01: { ok: false },
 };
 
 
@@ -125,7 +109,7 @@ function seedRecentWorkdirs(): void {
       usedAt: "2026-10-24T15:30:00.000Z",
     },
     {
-      serverId: "srv_devbox",
+      serverId: "srv_local",
       workdir: "~/workspace/infra",
       usedAt: "2026-10-20T09:12:00.000Z",
     },
@@ -292,26 +276,10 @@ const FIXTURE_SERVERS_U4: ServerEntry[] = [
     auth: { type: "token", token: "fx-local-0" },
     createdAt: "2026-10-18T08:00:00.000Z",
   },
-  {
-    id: "srv_devbox",
-    name: "devbox",
-    baseUrl: "http://devbox.lan:4099",
-    auth: { type: "basic", username: "fixture-user", password: "fixture-pass" },
-    createdAt: "2026-10-19T08:00:00.000Z",
-  },
-  {
-    id: "srv_gpu01",
-    name: "gpu-01",
-    baseUrl: "http://gpu-01.lan:4099",
-    auth: { type: "token", token: "fx-gpu-01" },
-    createdAt: "2026-10-19T09:00:00.000Z",
-  },
 ];
 
 const FIXTURE_HEALTH_U4: Record<string, FixtureHealth> = {
   srv_local: { ok: true, info: { ...FIXTURE_ABOUT }, latencyMs: 12 },
-  srv_devbox: { ok: true, info: { ...FIXTURE_ABOUT }, latencyMs: 48 },
-  srv_gpu01: { ok: false },
 };
 
 
@@ -331,7 +299,7 @@ function seedRecentWorkdirsU4(): void {
       usedAt: "2026-10-27T09:00:00.000Z",
     },
     {
-      serverId: "srv_devbox",
+      serverId: "srv_local",
       workdir: "~/Projects/baton",
       usedAt: "2026-10-26T14:30:00.000Z",
     },
@@ -832,8 +800,6 @@ const FIXTURE_S2_SESSIONS: Record<
       isoYesterdayNoon(),
       null,
     ),
-  ],
-  srv_devbox: [
     fixtureSession(
       "cs_acp",
       "research ACP elicitation state",
@@ -850,11 +816,9 @@ const FIXTURE_S2_SESSIONS: Record<
       isoLastMondayNoon(),
       null,
     ),
-  ],
-  srv_gpu01: [
     fixtureSession(
       "cs_gpu_a",
-      "gpu-01 cached session A",
+      "GPU load-test task A",
       "opencode",
       "~/work/gpu",
       isoYesterdayNoon(),
@@ -862,7 +826,7 @@ const FIXTURE_S2_SESSIONS: Record<
     ),
     fixtureSession(
       "cs_gpu_b",
-      "gpu-01 cached session B",
+      "GPU load-test task B",
       "opencode",
       "~/work/gpu",
       isoLastMondayNoon(),
@@ -1083,9 +1047,8 @@ const S2_ACTIVE_FAILED = makeTurn({
   finished_at: "2026-10-25T14:02:32",
 });
 
-// Mobile HOME test data: three server groups with stable row counts.
-// The fourth local row is below the viewport and only affects the group count.
-// The offline group stays collapsed, and relative time labels remain dynamic.
+// Mobile HOME test data for the current Podium. The fourth row is below the
+// viewport, and relative time labels remain dynamic.
 const M_HOME_SESSIONS: Record<
   string,
   import("../lib/api/types").SessionItem[]
@@ -1139,8 +1102,6 @@ const M_HOME_SESSIONS: Record<
       ),
       last_turn_status: "cancelled",
     },
-  ],
-  srv_devbox: [
     {
       ...fixtureSession(
         "cs_podium_doc",
@@ -1163,8 +1124,6 @@ const M_HOME_SESSIONS: Record<
       ),
       last_turn_status: "cancelled",
     },
-  ],
-  srv_gpu01: [
     {
       ...fixtureSession(
         "cs_gpu_train",
@@ -1507,7 +1466,7 @@ const FIXTURES: Record<FixtureName, () => FixtureEntry<unknown>> = {
       seedPanelsCollapsed();
     },
   }),
-  // The mobile HOME test data lists all sessions in three server groups.
+  // The mobile HOME test data lists sessions from the current Podium.
   // HOME does not use the remaining fields; fixed values keep the object complete.
   "m-home": () => ({
     data: {

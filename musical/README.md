@@ -28,8 +28,24 @@ npm ci
 npm run dev
 ```
 
-The development server prints its local URL. Configure it to use the intended
-Podium instance when testing API-backed behavior.
+The development server prints its local URL. The Vite configuration sends
+`/api` and `/ws` requests to Podium on `127.0.0.1:4099`, so run the local Podium
+there before testing behavior that uses its APIs.
+
+## Podium target
+
+Musical always uses the Podium that serves the current page. It does not list,
+add, edit, or switch between Podium servers.
+
+- A direct `/web/` URL sends API and WebSocket requests to the same origin.
+- A Site URL under `/p/<service_id>/web/` retains the `/p/<service_id>` prefix,
+  so its requests continue to reach the Podium selected in Site.
+- To use another Podium, return to Site and select that service. A `server`
+  query parameter does not select a different Podium.
+
+Direct entry continues to read the local credential saved for the current
+origin. Site entry uses the Site session and redirects to Site login only after
+the Site identity endpoint confirms that the session has expired.
 
 ## Checks
 

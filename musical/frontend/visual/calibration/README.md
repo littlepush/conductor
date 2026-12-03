@@ -29,9 +29,6 @@ this table preserves the measurement and reason that justify each value.
 | `S1` | budget 1%; deviation 2.7%; bbox 60 px | Measured 2.493% after CREATE moved into the workdir row. The old footer moves the lower bound by about 51 px. |
 | `S1.1` | budget 1%; deviation 4.4%; bbox 60 px | Measured 4.115% after removing the workdir row, limiting the list, and adding delete buttons; the old footer explains the geometry difference. |
 | `S1.2` | budget 1%; deviation 2.8%; bbox 60 px | Measured 1.213%; the old reference footer explains the lower-bound difference. |
-| `S3.1` | budget 1%; deviation 2.8%; bbox 6 px | Measured 1.919% after removing the server description and changing the filter chips; renderer geometry differs by 6 px. |
-| `S3.1.1` | budget 1%; deviation 3.5%; bbox 10 px | Measured 1.748% after the server-add board export; the add-panel bounds differ by 10 px. |
-| `S3.1.2` | budget 1%; deviation 3.1%; bbox 13 px | Measured 1.817% after adding the WebSocket row; the edit-panel bounds differ by 13 px. |
 | `C-Skin_Preview` | budget 9.47%; bbox 2 px | Measured an 8.47% antialiasing difference on graphic edges; the budget adds one percentage point. |
 | `C-Logo_Conductor` | budget 1.04%; bbox 2 px | Measured a 0.037% renderer difference; the budget adds approximately one percentage point. |
 | `C-Field_Row` | budget 6%; bbox 4 px | Measured about 5.1% text antialiasing and a 3 px caret-edge difference. |
@@ -88,8 +85,20 @@ npm run visual
 Select individual targets with a comma-separated list:
 
 ```sh
-VISUAL_TARGETS=S2,S3.1 npm run visual
+VISUAL_TARGETS=S2,S3.2 npm run visual
 ```
+
+For changes to the current-Podium behavior, review this checklist before
+accepting the comparison:
+
+- Session and template routes in `visual/manifest.mjs` do not use a `server`
+  query parameter.
+- Active visual data contains only `srv_local`; session and recent-workdir data
+  do not contain entries for another Podium.
+- The removed Settings server targets `S3.1`, `S3.1.1`, and `S3.1.2` are absent
+  from the manifest and this current-target table.
+- `npm run visual:layout` and the affected `npm run visual` targets pass without
+  increasing a threshold.
 
 Archive temporary comparison output outside the repository:
 

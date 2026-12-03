@@ -99,7 +99,7 @@ async function main() {
 
     // ---------- U7: file drawer 720 / terminal dock 294 ----------
     const u7 = await (await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 })).newPage();
-    await u7.goto("http://127.0.0.1:5199/?fixture=s2-6#/session/cs_dev_pipeline?server=srv_local", { waitUntil: "networkidle" });
+    await u7.goto("http://127.0.0.1:5199/?fixture=s2-6#/session/cs_dev_pipeline", { waitUntil: "networkidle" });
     await u7.evaluate(async () => {
       await document.fonts.ready;
       await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
@@ -118,7 +118,7 @@ async function main() {
     await u7.close();
 
     const u7t = await (await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 })).newPage();
-    await u7t.goto("http://127.0.0.1:5199/?fixture=s2-7#/session/cs_dev_pipeline?server=srv_local", { waitUntil: "networkidle" });
+    await u7t.goto("http://127.0.0.1:5199/?fixture=s2-7#/session/cs_dev_pipeline", { waitUntil: "networkidle" });
     await u7t.evaluate(async () => {
       await document.fonts.ready;
       await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));

@@ -226,7 +226,7 @@ export const TARGETS = [
   {
     name: "S2",
     kind: "page",
-    hash: "/session/cs_dev_pipeline?server=srv_local",
+    hash: "/session/cs_dev_pipeline",
     fixture: "s2",
     benchmark: "designs/web/screens/S2-console-waiting-human.png",
     budget: 0.01,
@@ -238,7 +238,7 @@ export const TARGETS = [
   {
     name: "S2.1",
     kind: "page",
-    hash: "/session/cs_dev_pipeline?server=srv_local",
+    hash: "/session/cs_dev_pipeline",
     fixture: "s2-1",
     benchmark: "designs/web/screens/S2.1-console-running.png",
     budget: 0.01,
@@ -250,7 +250,7 @@ export const TARGETS = [
   {
     name: "S2.2",
     kind: "page",
-    hash: "/session/cs_dev_pipeline?server=srv_local",
+    hash: "/session/cs_dev_pipeline",
     fixture: "s2-2",
     benchmark: "designs/web/screens/S2.2-console-completed.png",
     budget: 0.01,
@@ -263,7 +263,7 @@ export const TARGETS = [
   {
     name: "S2.3",
     kind: "page",
-    hash: "/session/cs_dev_pipeline?server=srv_local",
+    hash: "/session/cs_dev_pipeline",
     fixture: "s2-3",
     benchmark: "designs/web/screens/S2.3-console-failed.png",
     budget: 0.01,
@@ -276,7 +276,7 @@ export const TARGETS = [
   {
     name: "S2.5",
     kind: "page",
-    hash: "/session/cs_dev_pipeline?server=srv_local",
+    hash: "/session/cs_dev_pipeline",
     fixture: "s2-5",
     benchmark: "designs/web/screens/S2.5-console-collapsed.png",
     bands: [
@@ -400,7 +400,7 @@ export const TARGETS = [
   {
     name: "S2.6",
     kind: "page",
-    hash: "/session/cs_dev_pipeline?server=srv_local",
+    hash: "/session/cs_dev_pipeline",
     fixture: "s2-6",
     benchmark: "designs/web/screens/S2.6-console-file-viewer.png",
     budget: 0.01,
@@ -413,7 +413,7 @@ export const TARGETS = [
   {
     name: "S2.7",
     kind: "page",
-    hash: "/session/cs_dev_pipeline?server=srv_local",
+    hash: "/session/cs_dev_pipeline",
     fixture: "s2-7",
     benchmark: "designs/web/screens/S2.7-console-terminal.png",
     budget: 0.01,
@@ -425,7 +425,7 @@ export const TARGETS = [
   {
     name: "S2.8",
     kind: "page",
-    hash: "/session/cs_dev_pipeline?server=srv_local",
+    hash: "/session/cs_dev_pipeline",
     fixture: "s2-8",
     benchmark: "designs/web/screens/S2.8-console-markdown-preview.png",
     budget: 0.01,
@@ -450,7 +450,7 @@ export const TARGETS = [
   {
     name: "S3.3",
     kind: "page",
-    hash: "/settings/templates/dev-pipeline?server=srv_local",
+    hash: "/settings/templates/dev-pipeline",
     fixture: "s3-3",
     benchmark: "designs/web/screens/S3.3-template-editor.png",
     budget: 0.01,
