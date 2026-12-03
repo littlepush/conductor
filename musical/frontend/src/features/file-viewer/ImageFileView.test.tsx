@@ -112,7 +112,7 @@ function renderBody(fixtureFs: FileViewerFixtureData | null) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
-      <DrawerBody target={pathTarget()} serverName="alpha" fixtureFs={fixtureFs} />
+      <DrawerBody target={pathTarget()} fixtureFs={fixtureFs} />
     </QueryClientProvider>,
   );
 }
@@ -139,6 +139,12 @@ describe("(and podium raw)", () => {
 });
 
 describe("image preview drawer", () => {
+  it("shows the workdir without a server label", () => {
+    renderBody(fixtureData());
+    expect(screen.getByTitle("~/Projects/conductor")).not.toBeNull();
+    expect(screen.queryByText("devbox · ~/Projects/conductor")).toBeNull();
+  });
+
   it("fixture state:blobs of dataURL directly render, do not send request, binary", async () => {
     renderBody(fixtureData());
     const img = await screen.findByRole("img");
@@ -197,7 +203,7 @@ describe("Original file download", () => {
     const path = "archive.zip";
     fx.contents[path] = { ...fx.contents["docs/bands.png"], name: path, path };
     const client = new QueryClient();
-    render(<QueryClientProvider client={client}><DrawerBody target={{ ...pathTarget(), sessionId, path }} serverName="alpha" fixtureFs={fx} /></QueryClientProvider>);
+    render(<QueryClientProvider client={client}><DrawerBody target={{ ...pathTarget(), sessionId, path }} fixtureFs={fx} /></QueryClientProvider>);
     await screen.findByText(/binary file/);
     const save = vi.spyOn(URL, "createObjectURL");
     const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);

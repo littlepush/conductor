@@ -90,7 +90,6 @@ export function MobileFileViewer() {
         <DrawerBody
           key={`${target.kind}:${target.kind === "path" ? target.path : target.name}:${target.sessionId}`}
           target={target}
-          serverName={target.serverId}
           fixtureFs={null}
         />
       </div>

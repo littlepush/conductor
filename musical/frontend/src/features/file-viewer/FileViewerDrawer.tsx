@@ -569,7 +569,6 @@ async function dataUrlToBlob(dataUrl: string): Promise<Blob> {
 
 interface DrawerBodyProps {
   target: PathTarget | ArtifactTarget | AttachmentTarget;
-  serverName: string;
   fixtureFs: ConsoleFixture["fileViewer"];
 }
 
@@ -612,7 +611,7 @@ function AttachmentView({ target }: { target: AttachmentTarget }) {
 }
 
 
-export function DrawerBody({ target, serverName, fixtureFs }: DrawerBodyProps) {
+export function DrawerBody({ target, fixtureFs }: DrawerBodyProps) {
 
   const [selectedPath, setSelectedPath] = useState(target.kind === "path" ? target.path : null);
 
@@ -638,12 +637,7 @@ export function DrawerBody({ target, serverName, fixtureFs }: DrawerBodyProps) {
 
 
 
-  const chip =
-    target.kind === "attachment"
-      ? `${serverName} · ${target.name}`
-      : fixtureFs && target.kind === "path"
-        ? fixtureFs.chip
-        : `${serverName} · ${target.workdir}`;
+  const chip = target.kind === "attachment" ? target.name : target.workdir;
 
   return (
     <div className={styles.drawerBody}>
@@ -740,14 +734,11 @@ export function DrawerBody({ target, serverName, fixtureFs }: DrawerBodyProps) {
 export function FileViewerDrawer() {
   const target = useFileViewerStore((s) => s.target);
   const close = useFileViewerStore((s) => s.close);
-  const servers = useServersStore((s) => s.servers);
   const fx = useFixture<ConsoleFixture>();
   const fixtureFs = fx.kind === "on" ? (fx.data.fileViewer ?? null) : null;
 
 
   const [width, setWidth] = useState(loadDrawerWidth);
-
-  const server = target ? (servers.find((item) => item.id === target.serverId) ?? null) : null;
 
   if (!target) {
     return null;
@@ -767,7 +758,6 @@ export function FileViewerDrawer() {
       <DrawerBody
         key={`${target.kind}:${target.kind === "path" ? target.path : target.name}:${target.sessionId}`}
         target={target}
-        serverName={server?.name ?? target.serverId}
         fixtureFs={fixtureFs}
       />
     </Drawer>
