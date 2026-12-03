@@ -69,6 +69,20 @@ describe("settings returnPath(close settings)", () => {
     expect(second.settingsReturnPath()).toBe("/session/s9");
   });
 
+  it("removes a saved server parameter when the module loads", async () => {
+    window.sessionStorage.setItem(
+      "conductor.settingsReturnPath",
+      "/settings/templates/example?server=srv_remote&tab=steps",
+    );
+
+    const { settingsReturnPath } = await loadModule();
+
+    expect(settingsReturnPath()).toBe("/settings/templates/example?tab=steps");
+    expect(window.sessionStorage.getItem("conductor.settingsReturnPath")).toBe(
+      "/settings/templates/example?tab=steps",
+    );
+  });
+
   it("sessionStorage(under load)", async () => {
     const { rememberConsoleLocation } = await loadModule();
     rememberConsoleLocation({ pathname: "/session/s1", search: "?server=x" });
