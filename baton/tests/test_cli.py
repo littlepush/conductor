@@ -5,7 +5,9 @@ from pathlib import Path
 
 import pytest
 
+from baton import app
 from baton.cli import COMMANDS, main
+from baton.providers.registry import InstallProbe
 
 
 def test_help_exits_zero(capsys: pytest.CaptureFixture[str]) -> None:
@@ -25,8 +27,11 @@ def test_version_exits_zero() -> None:
     assert excinfo.value.code == 0
 
 
-def test_unimplemented_commands_are_placeholder() -> None:
+def test_unimplemented_commands_are_placeholder(monkeypatch: pytest.MonkeyPatch) -> None:
     """Test that unimplemented commands are placeholder."""
+    # doctor probes every provider on the real machine; the zcode credential
+    # probe reads the system credential store interactively, so stub it out.
+    monkeypatch.setattr(app, "probe_install", lambda entry: InstallProbe(ok=True, detail="test"))
     assert main(["doctor"]) in (0, 1)
 
 
@@ -167,8 +172,14 @@ def test_metadata_command_registered() -> None:
     assert args_default.json is False
 
 
-def test_providers_list(capsys: pytest.CaptureFixture[str]) -> None:
+def test_providers_list(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     """Test that providers list."""
+    # The providers command probes every provider on the real machine; the
+    # zcode credential probe reads the system credential store interactively,
+    # so stub it out.
+    monkeypatch.setattr(app, "probe_install", lambda entry: InstallProbe(ok=True, detail="test"))
     assert main(["providers", "list"]) == 0
     output = capsys.readouterr().out
     assert "opencode" in output

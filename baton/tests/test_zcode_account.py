@@ -1,15 +1,29 @@
 """Test zcode account module."""
 
+import base64
+import hashlib
 import json
 import logging
+import os
 from pathlib import Path
 
 import pytest
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
+from baton.providers.zcode import os_keychain
 from baton.providers.zcode.account import (
     _individual_plan_context,
     coding_plan_request_auth,
+    decrypt_credential,
     probe_credential_availability,
+    read_credential_store,
+)
+from baton.providers.zcode.credential_key import (
+    CredentialKey,
+    CredentialKeyError,
+    clear_credential_key_cache,
+    key_fingerprint,
+    keychain_account,
 )
 
 BUILTIN_TABLE = {
@@ -330,3 +344,177 @@ async def test_push_account_config_no_payload_skips(
     rpc = FakeRpc([])
     assert await push_account_config(rpc, None, home) is False
     assert rpc.calls == []
+
+
+# ---- enc:v2 credential store (zcode 4.x) ----
+
+V2_TEST_KEY = bytes(range(32))
+V2_TEST_KEY_B64 = base64.urlsafe_b64encode(V2_TEST_KEY).decode("ascii").rstrip("=")
+
+
+def encrypt_v2(plaintext: str, key: bytes = V2_TEST_KEY, source: str = "os") -> str:
+    """Build one enc:v2 value the way the zcode 4.x CLI writes it."""
+    iv = os.urandom(12)
+    sealed = AESGCM(key).encrypt(iv, plaintext.encode("utf-8"), None)
+    segments = [
+        base64.urlsafe_b64encode(part).decode("ascii").rstrip("=")
+        for part in (iv, sealed[-16:], sealed[:-16])
+    ]
+    return f"enc:v2:{source}:{key_fingerprint(key)}:{'.'.join(segments)}"
+
+
+def write_v2_store(home: Path, values: dict[str, str]) -> None:
+    (home / "v2" / "credentials.json").write_text(json.dumps(values), encoding="utf-8")
+
+
+def fake_keychain(monkeypatch: pytest.MonkeyPatch, encoded: str = V2_TEST_KEY_B64) -> None:
+    monkeypatch.setattr(os_keychain, "read_generic_password", lambda service, account: encoded)
+    clear_credential_key_cache()
+
+
+def test_probe_available_via_oauth_login_enc_v2(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test that probe passes with an enc:v2 OAuth login."""
+    table_path = write_table(tmp_path)
+    home = make_home(tmp_path)
+    write_v2_store(
+        home,
+        {
+            "oauth:active_provider": encrypt_v2("bigmodel"),
+            "oauth:bigmodel:access_token": encrypt_v2("jwt-token"),
+        },
+    )
+    fake_keychain(monkeypatch)
+    ok, detail = probe_credential_availability(table_path, home)
+    assert ok is True
+    assert "the OAuth login (bigmodel) can mint a project token" in detail
+
+
+def test_probe_reports_keychain_denial(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Test that a keychain denial becomes an actionable probe failure."""
+    table_path = write_table(tmp_path)
+    home = make_home(tmp_path)
+    write_v2_store(home, {"oauth:active_provider": encrypt_v2("bigmodel")})
+
+    def denied(service: str, account: str) -> str:
+        raise os_keychain.KeychainAccessDenied("macOS refused keychain access")
+
+    monkeypatch.setattr(os_keychain, "read_generic_password", denied)
+    clear_credential_key_cache()
+    ok, detail = probe_credential_availability(table_path, home)
+    assert ok is False
+    assert "refused keychain access" in detail
+
+
+def test_probe_unavailable_when_key_id_mismatch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test that values encrypted with another key do not count as evidence."""
+    table_path = write_table(tmp_path)
+    home = make_home(tmp_path)
+    write_v2_store(home, {"oauth:active_provider": encrypt_v2("bigmodel")})
+    other_key = bytes(reversed(range(32)))
+    fake_keychain(monkeypatch, encoded=base64.urlsafe_b64encode(other_key).decode("ascii"))
+    ok, detail = probe_credential_availability(table_path, home)
+    assert ok is False
+    assert "no usable model credentials" in detail
+
+
+def test_probe_available_via_selection_and_store_key_enc_v2(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test that probe passes with the 4.x plan selection and an enc:v2 plan key."""
+    table_path = write_table(tmp_path)
+    home = make_home(tmp_path)
+    (home / "v2" / "setting.json").write_text(
+        json.dumps(
+            {"providerFamilyConnectionSelections": {"bigmodel": {"kind": "individual-coding-plan"}}}
+        ),
+        encoding="utf-8",
+    )
+    store_key = (
+        "account-provider:coding-plan:account:bigmodel-individual-coding-plan:account:u123:api-key"
+    )
+    write_v2_store(home, {store_key: encrypt_v2("sk-store-v2")})
+    fake_keychain(monkeypatch)
+    ok, detail = probe_credential_availability(table_path, home)
+    assert ok is True
+    assert "account:bigmodel-individual-coding-plan" in detail
+
+    auth = coding_plan_request_auth("account:bigmodel-individual-coding-plan", table_path, home)
+    assert auth == {"apiKey": "sk-store-v2"}
+
+
+def test_entitled_via_provider_family_connection_selections(tmp_path: Path) -> None:
+    """Test that the 4.x selection record marks the builtin provider entitled."""
+    from baton.providers.zcode.account import entitled_builtin_providers
+
+    home = make_home(tmp_path)
+    (home / "v2" / "setting.json").write_text(
+        json.dumps(
+            {"providerFamilyConnectionSelections": {"bigmodel": {"kind": "individual-coding-plan"}}}
+        ),
+        encoding="utf-8",
+    )
+    entitled = entitled_builtin_providers(home, BUILTIN_TABLE)
+    assert "builtin:bigmodel-coding-plan" in entitled
+
+
+def test_read_credential_store_raises_when_key_unavailable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test that read_credential_store raises when the 4.x key is unavailable."""
+    home = make_home(tmp_path)
+    write_v2_store(home, {"oauth:active_provider": encrypt_v2("bigmodel")})
+
+    def denied(service: str, account: str) -> str:
+        raise os_keychain.KeychainAccessDenied("macOS refused keychain access")
+
+    monkeypatch.setattr(os_keychain, "read_generic_password", denied)
+    clear_credential_key_cache()
+    with pytest.raises(CredentialKeyError, match="refused keychain access"):
+        read_credential_store(home)
+
+
+def test_request_auth_with_enc_v2_oauth(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Test that runtime credentials work with an enc:v2 OAuth login."""
+    from baton.providers.zcode import project_token
+
+    table_path = write_table(tmp_path)
+    home = make_home(tmp_path)
+    write_v2_store(
+        home,
+        {
+            "oauth:active_provider": encrypt_v2("bigmodel"),
+            "oauth:bigmodel:access_token": encrypt_v2("jwt-token"),
+        },
+    )
+    fake_keychain(monkeypatch)
+    monkeypatch.setattr(project_token, "mint_project_token", lambda home, family: "proj-token")
+    auth = coding_plan_request_auth("account:bigmodel-individual-coding-plan", table_path, home)
+    assert auth == {"apiKey": "proj-token"}
+
+
+def test_decrypt_credential_unknown_enc_prefix_returns_empty() -> None:
+    """Test that an unknown enc prefix is not mistaken for plaintext."""
+    assert decrypt_credential("enc:v9:whatever", "secret") == ""
+
+
+def test_decrypt_credential_plaintext_passthrough() -> None:
+    """Test that plaintext values still pass through unchanged."""
+    assert decrypt_credential("bigmodel", "secret") == "bigmodel"
+
+
+def test_decrypt_v2_wrong_source_returns_empty() -> None:
+    """Test that an enc:v2 value from another source does not decrypt."""
+    value = encrypt_v2("bigmodel", source="env")
+    key = CredentialKey(key=V2_TEST_KEY, source="os")
+    assert decrypt_credential(value, "secret", key) == ""
+
+
+def test_keychain_account_uses_credentials_file(tmp_path: Path) -> None:
+    """Test that the keychain account hashes the store path."""
+    credentials_file = tmp_path / "zhome" / "v2" / "credentials.json"
+    expected = hashlib.sha256(os.path.abspath(str(credentials_file)).encode("utf-8")).hexdigest()
+    assert keychain_account(credentials_file) == expected

@@ -15,12 +15,20 @@ from pathlib import Path
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from baton.providers.acp.rpc import RpcConnection, RpcError
+from baton.providers.zcode.credential_key import (
+    CredentialKey,
+    CredentialKeyError,
+    key_fingerprint,
+    resolve_credential_key,
+)
 from baton.providers.zcode.disk_models import _read_json
 
 logger = logging.getLogger("baton.zcode.account")
 
 
 _ENCRYPTED_PREFIX = "enc:v1:"
+
+_ENCRYPTED_V2_PREFIX = "enc:v2:"
 
 
 _PROVIDER_CONFIG_NAME = "zcode-builtin.json"
@@ -36,8 +44,20 @@ def credential_secret(env: dict[str, str] | None = None) -> str:
     return f"zcode-credential-fallback:{sys.platform}:{Path.home()}:{username}"
 
 
-def decrypt_credential(value: str, secret: str) -> str:
-    """Decrypt credential."""
+def decrypt_credential(value: str, secret: str, v2_key: CredentialKey | None = None) -> str:
+    """Decrypt one credential value.
+
+    Plaintext values pass through unchanged. ``enc:v1`` values use the legacy
+    secret; ``enc:v2`` values use the resolved 4.x key. Values that cannot be
+    decrypted return an empty string.
+
+    Example:
+        decrypt_credential("enc:v1:...", secret)
+    """
+    if value.startswith(_ENCRYPTED_V2_PREFIX):
+        return _decrypt_v2_credential(value, v2_key)
+    if value.startswith("enc:") and not value.startswith(_ENCRYPTED_PREFIX):
+        return ""
     if not value.startswith(_ENCRYPTED_PREFIX):
         return value
     try:
@@ -53,24 +73,64 @@ def decrypt_credential(value: str, secret: str) -> str:
         return ""
 
 
-def credentials_path(home: Path) -> Path:
+def _decrypt_v2_credential(value: str, v2_key: CredentialKey | None) -> str:
+    """Decrypt one enc:v2 value with the resolved 4.x key."""
+    if v2_key is None:
+        return ""
+    parts = value.split(":")
+    if len(parts) != 5:
+        return ""
+    _, _, source, key_id, triple = parts
+    if source != v2_key.source or key_id != key_fingerprint(v2_key.key):
+        return ""
+    segments = triple.split(".")
+    if len(segments) != 3:
+        return ""
+    try:
+        iv, auth_tag, ciphertext = (
+            base64.urlsafe_b64decode(segment + "=" * (-len(segment) % 4)) for segment in segments
+        )
+        if len(iv) != 12 or len(auth_tag) != 16:
+            return ""
+        plain = AESGCM(v2_key.key).decrypt(iv, ciphertext + auth_tag, None)
+        return plain.decode("utf-8")
+    except Exception:
+        return ""
+
+
+def credentials_path(home: Path, env: dict[str, str] | None = None) -> Path:
+    """Return the credentials file path, honoring ZCODE_CREDENTIALS_FILE."""
+    env = env if env is not None else os.environ
+    override = env.get("ZCODE_CREDENTIALS_FILE", "").strip()
+    if override:
+        return Path(override)
     return home / "v2" / "credentials.json"
 
 
 def read_credential_store(home: Path, env: dict[str, str] | None = None) -> dict[str, str]:
-    """Read credential store."""
+    """Read credential store.
+
+    Raises CredentialKeyError when the store holds enc:v2 values but the 4.x
+    key cannot be resolved (for example when keychain access was denied).
+    """
     secret = credential_secret(env)
     out: dict[str, str] = {}
     try:
-        parsed = json.loads(credentials_path(home).read_text(encoding="utf-8"))
+        parsed = json.loads(credentials_path(home, env).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return out
     if not isinstance(parsed, dict):
         return out
-    for key, value in parsed.items():
-        if not isinstance(key, str) or not isinstance(value, str):
-            continue
-        out[key] = decrypt_credential(value, secret)
+    raw = {
+        key: value
+        for key, value in parsed.items()
+        if isinstance(key, str) and isinstance(value, str)
+    }
+    v2_key = None
+    if any(value.startswith(_ENCRYPTED_V2_PREFIX) for value in raw.values()):
+        v2_key = resolve_credential_key(home, env, values=raw)
+    for key, value in raw.items():
+        out[key] = decrypt_credential(value, secret, v2_key)
     return out
 
 
@@ -207,7 +267,11 @@ def entitled_builtin_providers(home: Path, table: dict | None) -> set[str]:
             pass
 
     if not out and not saw_verdict:
-        store = read_credential_store(home)
+        try:
+            store = read_credential_store(home)
+        except CredentialKeyError as exc:
+            logger.warning("the credential store cannot be decrypted: %s", exc)
+            store = {}
         for rule in zhipu_account_rules(table or {}):
             access = rule.get("config", {}).get("access", {})
             if access.get("mode") != "individual-coding-plan":
@@ -219,7 +283,11 @@ def entitled_builtin_providers(home: Path, table: dict | None) -> set[str]:
     if not out:
         from baton.providers.zcode import project_token
 
-        family = project_token.active_oauth_family(home)
+        try:
+            family = project_token.active_oauth_family(home)
+        except CredentialKeyError as exc:
+            logger.warning("the OAuth login state cannot be read: %s", exc)
+            family = None
         if family:
             out.add(f"builtin:{family}-coding-plan")
 
@@ -231,6 +299,13 @@ def entitled_builtin_providers(home: Path, table: dict | None) -> set[str]:
                 match = re.search(r"(builtin:[a-z0-9-]+)", str(value))
                 if match:
                     out.add(match.group(1))
+            selections = setting.get("providerFamilyConnectionSelections", {})
+            if isinstance(selections, dict):
+                for family, selection in selections.items():
+                    kind = selection.get("kind") if isinstance(selection, dict) else None
+                    if isinstance(family, str) and family and isinstance(kind, str) and kind:
+                        plan = "coding-plan" if kind == "individual-coding-plan" else kind
+                        out.add(f"builtin:{family}-{plan}")
         except (OSError, ValueError, AttributeError):
             pass
     return out
@@ -320,7 +395,14 @@ def coding_plan_request_auth(
         )
         return None
     family, table = context
-    key_auth = coding_plan_key_auth(provider_id, table, home)
+    try:
+        key_auth = coding_plan_key_auth(provider_id, table, home)
+    except CredentialKeyError as exc:
+        logger.warning(
+            "runtime credentials: the credential store key cannot be resolved: %s",
+            exc,
+        )
+        key_auth = None
     if key_auth is not None:
         return key_auth
 
@@ -422,7 +504,19 @@ def coding_plan_key_auth(provider_id: str, table: dict | None, home: Path) -> di
 
 
 def probe_credential_availability(injected_path: str | None, home: Path) -> tuple[bool, str]:
-    """Probe credential availability."""
+    """Probe credential availability.
+
+    Returns (False, reason) instead of raising when the 4.x credential key
+    cannot be resolved, so the caller can show the corrective action.
+    """
+    try:
+        return _probe_credential_availability(injected_path, home)
+    except CredentialKeyError as exc:
+        return False, str(exc)
+
+
+def _probe_credential_availability(injected_path: str | None, home: Path) -> tuple[bool, str]:
+    """Run every credential evidence check in order."""
 
     found = read_builtin_table(injected_path)
     if found is not None:
