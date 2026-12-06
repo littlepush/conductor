@@ -228,6 +228,7 @@ class PiSession:
         self._continuations: asyncio.Queue[str] = asyncio.Queue()
         self._continuation_active = False
         self._continuation_reasks = 0
+        self._continuation_question: tuple[str, str, str, tuple[str, ...]] | None = None
         self._commands: list[dict] = []
         self._state: dict[str, Any] = {}
         self._last_title: str | None = None
@@ -410,6 +411,7 @@ class PiSession:
         self._human_gate.bind_session(turn.session_id)
         self._continuation_active = False
         self._continuation_reasks = 0
+        self._continuation_question = None
         skills, native_commands = command_inventory(self._commands)
         content, warnings = render_prompt(blocks, skills, native_commands)
         yield make_event(
@@ -444,6 +446,7 @@ class PiSession:
                     break
                 if self._continuations.empty():
                     self._continuation_active = False
+                    self._continuation_question = None
                     stop_reason = "error" if translator.terminal_error else "end_turn"
                     break
                 content = self._continuations.get_nowait()
@@ -456,6 +459,7 @@ class PiSession:
             self._turn_active = False
             self._continuation_active = False
             self._continuation_reasks = 0
+            self._continuation_question = None
             await self._close_pending_dialogs()
             self._human_gate.release_all()
 
@@ -631,21 +635,28 @@ class PiSession:
             if native_id in self._native_dialog_ids:
                 return []
             self._native_dialog_ids.add(native_id)
-            if self._continuation_active and self._continuation_reasks < 2:
-                self._continuation_reasks += 1
-                task = asyncio.create_task(
-                    self._rpc.send_extension_response(native_id, cancelled=True)
-                )
-                self._dialog_tasks.add(task)
-                task.add_done_callback(
-                    lambda completed, dialog_id=native_id: self._dialog_done(dialog_id, completed)
-                )
-                return []
             try:
                 request = normalize_dialog(record, self._human_gate.next_request_id())
             except ValueError as exc:
                 task = asyncio.create_task(self._reject_malformed_dialog(native_id, exc))
             else:
+                question = _dialog_question(str(method), request)
+                if (
+                    self._continuation_active
+                    and question == self._continuation_question
+                    and self._continuation_reasks < 2
+                ):
+                    self._continuation_reasks += 1
+                    task = asyncio.create_task(
+                        self._rpc.send_extension_response(native_id, cancelled=True)
+                    )
+                    self._dialog_tasks.add(task)
+                    task.add_done_callback(
+                        lambda completed, dialog_id=native_id: self._dialog_done(
+                            dialog_id, completed
+                        )
+                    )
+                    return []
                 deadline = _dialog_deadline(record)
                 if deadline is not None:
                     self._dialog_deadlines[request.request_id] = deadline
@@ -727,23 +738,28 @@ class PiSession:
                 decision: HumanRequestDecision = await future
             else:
                 try:
-                    if future.done():
-                        decision = await future
-                    else:
-                        remaining = deadline - time.monotonic()
-                        if remaining <= 0:
-                            raise TimeoutError
-                        decision = await asyncio.wait_for(asyncio.shield(future), timeout=remaining)
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise TimeoutError
+                    decision = await asyncio.wait_for(asyncio.shield(future), timeout=remaining)
                 except TimeoutError:
                     closed = self._human_gate.close_self_resolved(request.request_id)
                     if closed is not None:
                         await self._closed_requests.put(closed)
+                    elif future.done() and not future.cancelled():
+                        resolved = future.result()
+                        if resolved.action != DECISION_CLOSED:
+                            await self._closed_requests.put(request)
                     return
         except asyncio.CancelledError:
             raise
         finally:
             self._human_gate.unregister(request.request_id)
             self._dialog_deadlines.pop(request.request_id, None)
+        if deadline is not None and time.monotonic() >= deadline:
+            if decision.action != DECISION_CLOSED:
+                await self._closed_requests.put(request)
+            return
         if decision.action in ("terminate", DECISION_CLOSED):
             if decision.action == "terminate":
                 with contextlib.suppress(ConnectionError):
@@ -766,6 +782,7 @@ class PiSession:
         if not text:
             await self._dialog_failures.put(ValueError("the Pi dialog answer is empty"))
             return
+        self._continuation_question = _dialog_question(str(record.get("method")), request)
         await self._rpc.send_extension_response(native_id, cancelled=True)
         await self._continuations.put(text)
         await self._abort_native()
@@ -880,6 +897,11 @@ def _dialog_deadline(record: dict) -> float | None:
     if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or timeout <= 0:
         return None
     return time.monotonic() + float(timeout) / 1000
+
+
+def _dialog_question(method: str, request: HumanRequest) -> tuple[str, str, str, tuple[str, ...]]:
+    """Return the fields that identify a repeated Pi dialog question."""
+    return method, request.title, request.description, request.options
 
 
 def _validate_args(args: list[str]) -> None:

@@ -146,7 +146,11 @@ async def test_pi_continuation_auto_dismisses_only_two_repeated_questions(tmp_pa
     await session.close()
 
     human_requests = [event for event in events if event.event == "human_request"]
-    assert len(human_requests) == 2
+    assert [event.data["title"] for event in human_requests] == [
+        "Continue?",
+        "Choose target?",
+        "Continue?",
+    ]
     user_chunks = [
         event for event in events if event.event == "message_chunk" and event.data["role"] == "user"
     ]
@@ -180,6 +184,42 @@ async def test_pi_dialog_timeout_starts_when_record_is_received(tmp_path: Path):
     closed = session._closed_requests.get_nowait()
     assert closed.title == "Continue?"
     assert not session.resolve_human_request(closed.request_id, "answer", "Yes", "")
+    await session.close()
+
+
+@pytest.mark.asyncio
+async def test_pi_dialog_does_not_send_answer_after_native_deadline(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    provider = PiProvider(fake_entry())
+    await provider.start()
+    session = await provider.open_session(str(tmp_path), Binding(None))
+    responses: list[tuple[str, dict]] = []
+
+    async def record_response(request_id: str, **fields: object) -> None:
+        responses.append((request_id, fields))
+
+    monkeypatch.setattr(session._rpc, "send_extension_response", record_response)
+    session._handle_ui_record(
+        {
+            "type": "extension_ui_request",
+            "id": "native-late-answer",
+            "method": "confirm",
+            "title": "Continue?",
+            "timeout": 100,
+        },
+        TurnContext(session_id="turn-late-answer", provider="pi"),
+        None,
+    )
+    await asyncio.sleep(0)
+    request = session._human_gate.pending_questions()[0]
+    assert session.resolve_human_request(request.request_id, "answer", "Yes", "")
+
+    time.sleep(0.15)
+    await asyncio.sleep(0.01)
+
+    assert responses == []
+    assert session._closed_requests.get_nowait() == request
     await session.close()
 
 

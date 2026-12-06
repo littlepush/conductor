@@ -118,13 +118,19 @@ def finish_prompt(text: str = "hello from pi") -> None:
     emit({"type": "agent_settled", "aborted": False})
 
 
-def emit_confirm(request_id: str | None, *, timeout: int | None = None) -> None:
+def emit_confirm(
+    request_id: str | None,
+    *,
+    title: str = "Continue?",
+    message: str = "Choose explicitly",
+    timeout: int | None = None,
+) -> None:
     """Emit one native confirmation request."""
     record = {
         "type": "extension_ui_request",
         "method": "confirm",
-        "title": "Continue?",
-        "message": "Choose explicitly",
+        "title": title,
+        "message": message,
     }
     if request_id is not None:
         record["id"] = request_id
@@ -171,6 +177,11 @@ for line in sys.stdin:
             response(command, {"disposition": "started"})
         elif message == "Yes\nadditional instructions":
             emit_confirm("continuation-repeat-1")
+            emit_confirm(
+                "continuation-new-question",
+                title="Choose target?",
+                message="Select the new target",
+            )
             emit_confirm("continuation-repeat-2")
             emit_confirm("continuation-repeat-3")
             response(command, {"disposition": "started"})
