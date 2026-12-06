@@ -45,7 +45,7 @@ Local debug mode without connecting to the server: all output is sent to the con
 baton providers list
 ```
 
-Internal troubleshooting: Check the status of the built-in catalog and local installation. The current built-in entries are opencode / traex / zcode / kimi / cursor / codex. traex is accessed through the native `traex acp serve`, and the login state is detected using `traex login status`.
+Internal troubleshooting: Check the status of the built-in catalog and local installation. The current built-in entries are opencode / traex / zcode / kimi / cursor / codex / pi. traex is accessed through the native `traex acp serve`, and Pi is accessed through its native RPC mode.
 ### doctor
 
 ```bash
@@ -58,14 +58,23 @@ Internal troubleshooting: self-check server accessibility / installation status 
 baton metadata                     # Full mode: traverse all catalog entries (exit code always 0)
 baton metadata opencode            # Single provider mode (exit code reflects this collection: 0 / 2 / 4)
 baton metadata opencode --workdir . --json
+baton metadata pi --workdir . --json
 ```
 Read-only detection of a provider's supported **models / agents / skills / commands / thought_levels** five types of capabilities:
 - Default output is in a human-readable format (sectioned layout); `--json` outputs a stable contract for server/program consumption.
 - `--workdir` collects capability views under this directory (project-level configuration overlay); defaults to a neutral directory (`$BATON_HOME/baton/metadata-sandbox/`), loading only global configurations.
 - Dual-channel collection: ACP main channel, opencode dedicated supplementary channel (serve --stdio temporary instance), authoritative by category, unionly complemented, source annotated; if the supplementary channel fails, it automatically downgrades to a warning.
-- `thought_levels` only comes from the ACP main channel (default model reasoning strength selector during collection; differences after switching models can be seen in `models[].variants` — supplementary channel parses this field per model).
+- `thought_levels` describes the default model through each provider's main collection channel. Model-specific values are available in `models[].variants` when the provider can report them.
 - Output does not include large objects such as model vendor keys, SKILL.md content, or agent permission matrices.
 - Field contracts, exit code matrix, and timeout parameters are detailed in the [metadata protocol](docs/metadata.md).
+
+Pi must be installed separately and configured with a working model credential. Select a Pi model with its exact `provider/id` metadata value and optionally select one of that model's `variants` with `--thought-level`:
+
+```sh
+baton run --provider pi --session cs_t1 --workdir . --model kimi-coding/k3 --thought-level high
+```
+
+Baton uses the installed Pi launcher. It does not install Pi, manage Pi credentials, or update Pi.
 ### sync (extended configuration synchronization)
 ```bash
 baton sync --manifest staging/manifest.json [--provider opencode]... [--dry-run] [--json] [--home <dir>]

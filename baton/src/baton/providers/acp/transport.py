@@ -86,6 +86,15 @@ class AgentTransport:
             return None
         return await process.wait()
 
+    async def close_stdin(self) -> None:
+        """Close stdin so an agent can perform an orderly shutdown."""
+        process = self._process
+        if process is None or process.stdin is None or process.stdin.is_closing():
+            return
+        process.stdin.close()
+        with contextlib.suppress(BrokenPipeError, ConnectionResetError):
+            await process.stdin.wait_closed()
+
     async def stop(self) -> None:
         """Stop."""
         process = self._process

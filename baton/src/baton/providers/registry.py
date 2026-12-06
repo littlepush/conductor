@@ -105,6 +105,10 @@ def build_provider(
         from baton.providers.codex.session import CodexProvider
 
         return CodexProvider(entry, no_response=no_response)
+    if entry.mode == "pi":
+        from baton.providers.pi.session import PiProvider
+
+        return PiProvider(entry, no_response=no_response)
     from baton.catalog import StartupCheckError
 
     raise StartupCheckError(f"mode={entry.mode} for provider {entry.name} is not supported")

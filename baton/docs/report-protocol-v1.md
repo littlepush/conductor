@@ -516,7 +516,15 @@ After a chunk (`human_input` marker, §5.2) is reported, continue sending `turn/
 `turn_finished(cancelled)` for closing (no backward request can return -32001, different source from the error code path in §7.1.4);
 4. Do not report `turn_finished` at turn boundaries, merge one final one (`stop_reason` takes the last turn, usage is summed key by key according to the native increments, used / size takes the last turn’s usage_update, `duration_ms` spans throughout).
 An extreme combination where blocking questions pending and asynchronous question items arrive simultaneously, the asynchronous side yields (logging ignored) — blocking is the main path.
+
+#### 7.1.9 Pi native RPC mapping
+
+Pi does not change this protocol. Its private JSONL commands, responses, session events, and extension UI records are handled inside Baton. Clients continue to use protocol version 1 with the same commands, event fields, error codes, stop reasons, exit codes, human decisions, timeout ownership, replay behavior, and restart rules.
+
+Baton waits for Pi `agent_settled`, because `agent_end` can be followed by automatic retry or compaction recovery. Pi text, reasoning, tools, titles, and optional usage values map to existing event types. Native dialogs map to the existing `human_request` and `human_request_closed` events; a native expiry uses the existing `agent_self_resolved` reason and does not add a timeout field. A Pi process failure after prompt dispatch reports `agent_connection_lost` and does not replay the accepted prompt. The stored `agent_session_id` remains an opaque string to consumers even though the Pi adapter uses an absolute session-file path.
+
 ## 8. Implement Comparison
+
 | Protocol Element | Implementation Location |
 | --- | --- |
 | attach / command dispatch / reconnect | `baton/upstream/ws.py` |
@@ -536,4 +544,5 @@ An extreme combination where blocking questions pending and asynchronous questio
 | Automatic rejection of mode switch approval (--decline-mode-switch, §7.1.1 exception) | `baton/providers/human_request.py` (recognition) / `baton/providers/zcode/session.py` and `baton/providers/acp/session.py` (interception branch) |
 | Suspension and response of reverse requests | `baton/providers/acp/rpc.py` (ACP), `baton/providers/zcode/session.py` (zcode) |
 | Reception and distribution of decision commands | `baton/turn.py` |
+| Pi native RPC connection, conversion, and dialogs | `baton/providers/pi/` |
 Test anchor: `baton/tests/` (golden file: `fixtures/normalizer/`; fault drill: `test_hardening.py`; full-chain mock: `test_run_e2e.py`; opencode patch: `test_opencode_patch.py`; manual request: `test_human_request.py` and `test_reverse_request_capture.py`).

@@ -239,6 +239,8 @@ class Normalizer:
             memory["raw_input"] = update["rawInput"]
         if update.get("rawOutput") is not None:
             memory["raw_output"] = update["rawOutput"]
+        if update.get("background") is not None:
+            memory["background"] = bool(update["background"])
 
         workdir = self._workdir
         is_first_seen = memory["action"] is None

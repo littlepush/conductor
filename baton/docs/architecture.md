@@ -39,13 +39,14 @@ baton/src/baton/
 │   └── prompt.py          # Prompt write validation and text rendering
 ├── metadata/              # Capability detection (baton metadata, read-only, zero storage; contract see docs/metadata.md)
 │   ├── model.py           # Data model and JSON serialization authoritative definition; normalization/truncation common implementation
-│   ├── collector.py       # MetadataCollector protocol; route according to declaration (six channels); channel error types
+│   ├── collector.py       # MetadataCollector protocol; route according to catalog declarations; channel error types
 │   ├── acp_collector.py   # ACP main channel (reuses protocol layer three-piece set, bypass Provider/Session; declarative authenticate injection)
 │   ├── opencode_server.py # opencode supplementary channel (temporary serve instance; HTTP API)
 │   ├── zcode_rpc.py       # zcode main channel (spawn app-server, create response settings snapshot)
 │   ├── zcode_fs.py        # zcode supplementary channel (skills/commands disk discovery, models use shared layer; frontmatter parsing uses common layer)
 │   ├── kimi_fs.py         # kimi supplementary channel (skills disk discovery: user-level dual directories; enable plugins)
 │   ├── cursor_fs.py       # cursor supplementary channel (skills disk discovery: built-in CLI skills directory)
+│   ├── pi_rpc.py          # Pi native RPC models, skills, commands, and thinking levels
 │   ├── skill_md.py        # SKILL.md frontmatter parsing (including block scalars) and common implementation for skill directory scanning (shared by kimi-fs / zcode-fs / cursor-fs)
 │   ├── merge.py           # Pure functions for multi-channel synthesis rules (category authority, union completion, source annotation)
 │   └── render.py          # Human-readable / JSON dual-format rendering
@@ -80,6 +81,12 @@ baton/src/baton/
     ├── cursor/            # cursor print stream-json private dialect (see providers.md 'cursor provider')
     │   ├── events.py      # stream-json events → ACP form update translation layer (including usage five-category)
     │   └── session.py     # print process hosting (stdin prompt / --resume / cancel kill process)
+    ├── pi/                # Pi native JSONL RPC dialect
+    │   ├── rpc.py         # command correlation and independent session-event delivery
+    │   ├── session.py     # exact-file resume, settings, settlement, cancellation, and dialogs
+    │   ├── events.py      # text, reasoning, tool, title, retry, compaction, and usage conversion
+    │   ├── prompt.py      # accepted block rendering and confirmed skill expansion
+    │   └── human_request.py # extension dialog normalization and answer encoding
     └── exec_mode/
         ├── runner.py      # Stateless exception protection (subprocess, timeout, exit code mapping)
         └── parsers.py     # plain / jsonl
@@ -119,6 +126,7 @@ Distribute to collection channels according to the `metadata_collectors` declara
 and synthesize according to 'category authority, union completion, source annotation'. There are two types of access:
 - **opencode dual-channel**: The ACP main channel spawn `opencode acp` → initialize (agentInfo) → session/new (`available_commands_update` notification arrives before the response, collected independently; configOptions → models / primary agents / thought_levels, currentValue defaults to preset values); supplementary channel spawn temporary `opencode serve --stdio --port 0` (random password injected via environment variable). Kimi's command notifications arrive after the session/new response, the main channel has a 1.5-second wait window (see providers.md practical records); → first line URL → Basic auth pulls four endpoints (models polled until non-empty; agents / skills / commands). Models / commands are based on ACP, subagents and skills only come from the supplementary channel, thought_levels only trust the main channel when it's non-empty, hidden agents are removed; if the main channel model entry variants are empty, they are supplemented at the field level by entries with the same ID from the supplementary channel.
 - **zcode dual-channel**: The main channel zcode-rpc spawns app-server → push account snapshot (provider/updateAccountConfig, sharing the push helper in the account module with the run path) → session/create, parsing settings (models / tiers / mode vocabulary / slashCommands); model list is authoritative only from the main channel, empty and warns truthfully if the push is ineffective. Supplementary channel zcode-fs is purely disk-discovery: skills are scanned in four layers (user-level / shared agents directory / latest enabled plugin version / project-level), commands are projected from skills with `$` prefix, models are the union of two disk layers.
+- **Pi single channel**: `pi-rpc` starts the resolved launcher with `--mode rpc --approve --no-session`, reads state, models, commands, and model-specific thinking levels, then restores the initial model and level before closing. Runtime uses the same command correlation but keeps the process for the turn. It waits for `agent_settled`, because `agent_end` can precede automatic retry or compaction recovery. Pi records are converted inside Baton; consumers receive only the existing protocol version 1 events.
 (config.json / provider_config.json, both are third-party providers configured by the user);
 Built-in static package directories are not included in the list (Issue #38).
 scope has two perspectives: by default, it uses the neutral directory (only loading global configuration), `--workdir` overlays the project; spawn cwd and protocol location are always consistent. Exit codes: single provider 0/2/4, all always 0. Contract and timeout parameters are detailed in [metadata.md](metadata.md).

@@ -69,6 +69,10 @@ def _build_collector(entry: ProviderEntry, channel: str) -> MetadataCollector:
         from baton.metadata.codex_rpc import CodexRpcCollector
 
         return CodexRpcCollector(entry)
+    if channel == "pi-rpc":
+        from baton.metadata.pi_rpc import PiRpcCollector
+
+        return PiRpcCollector(entry)
     if channel == "traex-acp":
         from baton.metadata.traex_acp import TraexAcpCollector
 

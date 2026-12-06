@@ -4,6 +4,8 @@ This inventory records the disposition of every repository-owned Markdown docume
 
 Current repository documentation must be written in formal English. Historical commits are not rewritten solely to change language. External text, user input, and agent output may remain in their original language only when a repository test registers the exact value and explains why it must be preserved.
 
+The retained Baton README, provider reference, architecture, metadata protocol, and report protocol include the Pi native RPC provider. No additional repository document was created for that provider.
+
 ## Baseline disposition
 
 | Baseline path | Destination and treatment |

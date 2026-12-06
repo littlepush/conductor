@@ -150,6 +150,21 @@ CATALOG: dict[str, ProviderEntry] = {
             "~/.codex/bin/codex",
         ),
     ),
+    "pi": ProviderEntry(
+        name="pi",
+        mode="pi",
+        command="pi",
+        args=["--mode", "rpc", "--approve"],
+        compat_patch="none",
+        missing=("image_prompt", "subagent_attribution", "terminal_extension_ui"),
+        metadata_collectors=("pi-rpc",),
+        builtin_candidates=(
+            "~/.local/bin/pi",
+            "~/.pi/agent/bin/pi",
+            "/opt/homebrew/bin/pi",
+            "/usr/local/bin/pi",
+        ),
+    ),
 }
 
 
@@ -290,6 +305,25 @@ def apply_override(entry: ProviderEntry, override: dict) -> ProviderEntry:
         updates["command"] = str(override["command"])
     if "extra_args" in override:
         extra = [str(a) for a in override["extra_args"]]
+        if entry.name == "pi":
+            owned = {
+                "--mode",
+                "--session",
+                "--session-id",
+                "--resume",
+                "--continue",
+                "--fork",
+                "--no-session",
+                "--session-dir",
+            }
+            conflict = next(
+                (value.split("=", 1)[0] for value in extra if value.split("=", 1)[0] in owned),
+                None,
+            )
+            if conflict is not None:
+                raise StartupCheckError(
+                    f"Pi option {conflict} is managed by Baton and cannot be set in extra_args"
+                )
         updates["args"] = [*entry.args, *extra]
     if "output_mode" in override:
         mode = str(override["output_mode"])

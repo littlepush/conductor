@@ -6,6 +6,7 @@
 baton metadata                                  # Full mode: traverse all catalog entries, exit code always 0
 baton metadata opencode                         # Single provider mode: exit code 0 / 2 / 4
 baton metadata opencode --workdir /path/to/x    # Project perspective (overlay project-level configuration of this directory)
+baton metadata pi --workdir /path/to/x --json   # Pi native RPC inventory
 baton metadata opencode --json                  # JSON envelope (default is human-readable)
 ```
 ## 2. JSON Contract (`--json`)
@@ -113,8 +114,10 @@ auxiliary channel kimi-fs is responsible for producing skills—scanning kimi's 
 `~/.agents/skills/` (both directory and flat forms), and parsing skills that enable plugins (id has
 `<plugin id>:` prefix, aligned with the scoped name within the kimi session); main channel acp continues to produce models / agents / commands / thought_levels.
 traex dual-channel annotation (0.216.0): The main channel `traex-acp` multiplexes ACP initialize/session/new, but TraeX puts the already loaded skills together with built-in commands in `available_commands_update`; the collector classifies them according to the input hint `Optional skill instructions`, so this main channel can produce both skills and commands simultaneously. The supplementary channel `traex-models` executes the read-only `traex debug models`, aligns the ACP model id with `config_name`, and fills in the reasoning variants for each model.
+
+Pi single-channel annotation (1.8.0): `pi-rpc` starts the installed launcher with `--mode rpc --approve --no-session`. It reads `get_state`, `get_available_models`, and `get_commands`, then switches through each exact model to query its available thinking levels. The initial model and thinking level are restored before the process closes. `models[].variants` therefore contains measured model-specific values, `thought_levels` describes the initial model, `agents` is empty, and native paths, endpoint addresses, settings, credentials, and skill bodies are not published.
 ## 5. Scope Semantics (Global / Project)
-- **No `--workdir` provided**: Both channels use a **neutral directory** as their location—`$BATON_HOME/baton/metadata-sandbox/` (automatically created and kept empty; "neutral" = an empty directory not belonging to any project, the agent only loads global configurations). Output: `scope.mode = "global"`, `scope.workdir = null`.
+- **No `--workdir` provided**: Every declared channel uses a **neutral directory** as its location—`$BATON_HOME/baton/metadata-sandbox/` (automatically created and kept empty; "neutral" = an empty directory not belonging to any project, the agent only loads global configurations). Output: `scope.mode = "global"`, `scope.workdir = null`.
 - **`--workdir` provided**: **First `Path.resolve()` to an absolute path** before collection (relative to cwd may cause parameter parsing ambiguity after child process directory change). Output: `scope.mode = "project"`, `scope.workdir = absolute path`.
 - **spawn cwd is the same as protocol location**: ACP channel spawn's cwd = `cwd` parameter of `session/new`; supplementary channel spawn serve's cwd = location — both are always the collection perspective directory.
 - Assumption: Project-level configuration of opencode is discovered by searching upward from cwd for `.opencode` to the project root; neutral directories are not inside any project. Confirmed by experiment: project-level `.opencode/agent|skill` stack and take effect (1 agent / 1 skill experiment see providers.md §experiment).
@@ -144,6 +147,7 @@ error.code mapping (division of two paths, easy to confuse, hereby clarified):
 | `codex-rpc` | `metadata/codex_rpc.py` | Main channel | `"codex-rpc"` (`model/list` and `skills/list`) |
 | `traex-acp` | `metadata/traex_acp.py` | Main channel | `"traex-acp"` (ACP settings, commands, and the loaded-skills category) |
 | `traex-models` | `metadata/traex_models.py` | Supplementary channel | `"traex-models"` (debug models supplement model variants) |
+| `pi-rpc` | `metadata/pi_rpc.py` | Main channel | `"pi-rpc"` (native models, model-specific thinking levels, commands, and skills) |
 Unknown / unimplemented channel name in `build_metadata_collectors` causes StartupCheckError (exit code 2).
 Note: The `config_layout` field does not come from any channel—it is a static output of the layout table (CONFIG_LAYOUTS in `provision.py`) and is uniformly attached to each entry at the app level (including entries with ok=false), independent of the collection channels listed above.
 ## 8. Timeout Parameter Table

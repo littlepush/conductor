@@ -9,6 +9,9 @@
 | kimi | acp | `kimi` | `["acp"]` | auto | full |
 | cursor | cursor | `cursor-agent` | `["-p", "--trust", "-f", "--output-format", "stream-json", "--stream-partial-output"]` (print-mode arguments for the run channel; the session layer appends `--resume`, `--mode`, and `--model`, and sends the prompt through standard input) | none | full |
 | codex | codex | `codex` | `["app-server"]` | none | full |
+| pi | pi | `pi` | `["--mode", "rpc", "--approve"]` | none | partial (missing input images, subagent attribution, and terminal-only extension UI) |
+
+The Pi entry uses `metadata_collectors=("pi-rpc",)` and checks these launcher candidates after PATH lookup: `~/.local/bin/pi`, `~/.pi/agent/bin/pi`, `/opt/homebrew/bin/pi`, and `/usr/local/bin/pi`. It does not use an authentication-file probe because Pi supports more than one authentication method; model authentication failures are reported during execution.
 Extended fields of codex entries (selection and practical testing are detailed in the following section "codex provider"): `metadata_collectors=("codex-rpc",)` (single channel, i.e., main channel: model/list skills/list, same-source collection), `auth_probe=codex` (existence of `auth.json` under `$CODEX_HOME`).
 Two extended fields of the kimi entry (for acp entries only, definitions see the `catalog.py` module description):
 `default_mode=yolo` (the permission mode switched after each session creation when there is no `--agent`),
@@ -32,6 +35,7 @@ The musical input box supports using `/skill_name` (the user's original input) a
 | provider | Processing | Description |
 | --- | --- | --- |
 | zcode | `/name` → `$name` | The `$` prefix is a skill syntax within the zcode session (see the header of the metadata/zcode_fs.py module) |
+| pi | Expand confirmed `/name` tokens | Baton reads the live Pi command inventory and expands each confirmed skill file once in the first text block. Native extension and prompt commands keep precedence. A leading `/skill:name` remains native Pi input. |
 | opencode / kimi / traex / codex / exec | Pass through as is | Currently no in-session skill syntax needs rewriting; Traex's ACP command notifications use the input hint to indicate the skill has been loaded; Codex has a `skills/list` inventory but the in-session invocation syntax is not confirmed (pending verification; the missing condition is "confirming the input form that triggers the skill within a real Codex session"); once mapping is confirmed, register in `skill_token.TRANSLATIONS`, the front end and Podium do not need to change anymore |
 Non-skill names (such as `/etc/hosts`) do not hit validation and are passed through as-is. Translation only affects the content sent to the agent for invocation, **it does not write back to events or storage** — the timeline `user_input` and the podium database always contain the user's original text.
 ## Parsing and Deployment Requirements of Executable Files
@@ -49,9 +53,10 @@ Built-in candidates for each item (official default installation location, relea
 | kimi | `~/.kimi-code/bin/kimi` (official installation does not add to PATH, practical records see the kimi section) |
 | cursor | `~/.local/bin/cursor-agent`, `~/.local/bin/agent` (symlink locations created by the official installation script) |
 | traex | `~/.local/bin/traex` |
+| pi | `~/.local/bin/pi`, `~/.pi/agent/bin/pi`, `/opt/homebrew/bin/pi`, `/usr/local/bin/pi` |
 | opencode | `~/.opencode/bin/opencode` (official installation script), `/opt/homebrew/bin/opencode`, `/usr/local/bin/opencode` |
 | zcode | — (uses its own startup chain for resolution, already includes built-in candidates within the installation package, this mechanism is the model example) |
-**zcode does not apply to these four layers**: zcode has its own startup chain resolution (see the “Startup Chain” table in the “zcode provider” section below — the CLI entry is `ZCODE_BIN` environment variable → zcode on the PATH → built-in location in the installation package, while the node interpreter has a separate set of candidates). The four layers in the above table apply to acp entries (opencode / kimi) and print / app-server private dialect entries (cursor / codex); zcode's executable resolves according to its own chain, and `BATON_PROVIDER_BIN_ZCODE` does not take effect.
+**zcode does not apply to these four layers**: zcode has its own startup chain resolution (see the “Startup Chain” table in the “zcode provider” section below — the CLI entry is `ZCODE_BIN` environment variable → zcode on the PATH → built-in location in the installation package, while the node interpreter has a separate set of candidates). The four layers in the above table apply to ACP entries (opencode / kimi) and private dialect entries (cursor / codex / pi); zcode's executable resolves according to its own chain, and `BATON_PROVIDER_BIN_ZCODE` does not take effect.
 When all four layers fail and an error is reported (exit code 2), it will specify: the provider name and the commands tried, the four layers attempted, and the fix (confirm installation / set environment variable / write local override), and it indicates that if the built-in candidate layers are not hit, it usually means they are not installed or installed in a custom directory.
 `baton doctor` outputs the hit layer and absolute path of the executable file for each provider (`local override` / `environment variable` / `PATH search` / `built-in candidate`), and if not found, lists the fix methods as well — the problem can be seen at the deployment check stage, no need to wait until the turn fails.
 **Deployment Requirements (Issue #174 Final Version: Zero Configuration)**: After DMG installation, users do not perform any configuration—baton automatically scans the official default installation location (the fourth-layer built-in candidate) and does not rely on user-configured PATH/environment variables/local overrides; these three are only means for troubleshooting and customizing the installation directory. zcode resolves according to its own chain (see the zcode exception note above).
@@ -438,6 +443,22 @@ macOS: `security find-generic-password -s cursor-access-token` without `-w` (onl
 5. Skills directory: layout of '~/.cursor/skills-cursor/' (.sync-manifest.json
    whether the synchronization mechanism has changed; whether the CLI skill source list has been added or deleted from the directory (accessed 2026-11-13).
    On 2026.11.11-b912975, the list was accessed with six source scans, and cursor-fs listed sources and CLI skill source definitions are item-by-item comparison).
+## Pi provider (native RPC dialect)
+
+Pi uses its native RPC mode. Baton starts one `pi --mode rpc --approve` process per session and waits for `agent_settled` before completing a turn because `agent_end` can be followed by automatic retry or compaction recovery. Pi command responses are correlated by ID while session events and extension dialogs continue to be read independently.
+
+Install Pi separately and configure a working model credential in Pi. Baton uses the installed launcher and does not manage credentials or upgrades. `--approve` trusts Pi resources in the task working directory. Native tools and extensions execute with the host user's privileges; Pi RPC is not a sandbox.
+
+Pi session bindings contain an absolute session-file path. A later turn passes that exact path through `--session`. The adapter checks the session header working directory and the path returned by `get_state`; a missing, unreadable, or mismatched file produces a startup error instead of silently starting a new conversation. Adapter-owned session arguments are rejected in `extra_args`. Pi has no agent-mode list, so a nonempty `--agent` value is also rejected.
+
+Model IDs use the exact `provider/id` returned by metadata. Baton applies the model before querying and applying the requested thinking level. The `pi-rpc` metadata collector queries every model in a temporary `--no-session` process and publishes the measured levels as `models[].variants`. It publishes extension and prompt commands without native paths, and publishes `skill:` commands as skills.
+
+Text and reasoning deltas retain Pi content indexes. Tool execution records reuse the standard Baton tool events. Pi reasoning token counts are optional. When a response lacks a reasoning breakdown, Baton reports partial token usage and no complete total. A complete response converts native `output` into exclusive text output and reasoning categories and checks the native total before reporting a complete value.
+
+Pi reuses Baton's existing human-request controls, timeout policies, error codes, and restart behavior. Native `select`, `confirm`, `input`, and `editor` dialogs become ordinary question requests. Exact choices are returned to Pi directly; supplementary text continues the same Baton turn after aborting the native dialog run. Native dialog expiry becomes `human_request_closed` with reason `agent_self_resolved`. Terminal-only extension interfaces and subagent attribution are not supported by this adapter.
+
+The adapter was checked against installed Pi 1.8.0 on 2026-12-07. Read-only metadata collection and session establishment succeeded. Live model prompts and real tool execution were not accepted because the configured Kimi OAuth refresh was unauthorized, so those cases remain unverified on a real model and are covered by the deterministic RPC process in the test suite.
+
 ## codex provider (app-server private dialect)
 OpenAI Codex CLI does not have native ACP; the CLI provides a protocol through the `app-server` subcommand that features "line-separated JSON-RPC 2.0, with responses and notifications omitting the jsonrpc field" (requests with the jsonrpc field are accepted). The protocol comes with an official JSON Schema generation command (`codex app-server generate-json-schema --out <dir>`, 0.167.0-alpha.4.1 tested with 39 files) and official documentation. All of the following points have been verified through local testing (macOS arm64, Codex CLI 0.167.0-alpha.4.1 embedded in ChatGPT.app, logged in to a ChatGPT account / pro plan), with multiple rounds of direct detection and full-chain testing through baton.
 ### Channel Selection (Finalized on 2026-11-13)

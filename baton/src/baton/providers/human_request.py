@@ -1054,6 +1054,16 @@ class HumanRequestGate:
             self._prune_pending_keys()
         return closed
 
+    def close_self_resolved(self, request_id: str) -> HumanRequest | None:
+        """Close one question that the agent resolved without a human answer."""
+        pending = self._pending.get(request_id)
+        if pending is None or pending.request.kind != KIND_QUESTION or pending.future.done():
+            return None
+        pending.future.set_result(HumanRequestDecision(action=DECISION_CLOSED))
+        self._pending.pop(request_id, None)
+        self._prune_pending_keys()
+        return pending.request
+
     def _prune_pending_keys(self) -> None:
         """Prune pending keys."""
         live = {id(pending.future) for pending in self._pending.values()}
