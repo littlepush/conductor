@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from baton.providers.pi.events import PiUsageAccumulator
+from baton.providers.base import TurnContext
+from baton.providers.pi.events import PiEventTranslator, PiUsageAccumulator
 
 
 def test_pi_usage_builds_five_exclusive_categories():
@@ -62,3 +63,54 @@ def test_pi_zero_auth_failure_usage_is_unavailable():
         failed=True,
     )
     assert usage.build()["usage_status"] == "unavailable"
+
+
+def test_pi_content_mismatch_remains_terminal_after_successful_message():
+    translator = PiEventTranslator(
+        provider="pi",
+        baton_instance="baton-test",
+        agent_session_id="session-test",
+    )
+    turn = TurnContext(session_id="turn-test", provider="pi")
+    translator.handle({"type": "message_start", "message": {"role": "assistant"}}, turn, None)
+    translator.handle(
+        {
+            "type": "message_update",
+            "assistantMessageEvent": {
+                "type": "text_delta",
+                "contentIndex": 0,
+                "delta": "streamed",
+            },
+        },
+        turn,
+        None,
+    )
+    translator.handle(
+        {
+            "type": "message_update",
+            "assistantMessageEvent": {
+                "type": "text_end",
+                "contentIndex": 0,
+                "content": "different",
+            },
+        },
+        turn,
+        None,
+    )
+    translator.handle(
+        {
+            "type": "message_end",
+            "message": {
+                "role": "assistant",
+                "content": [{"type": "text", "text": "streamed"}],
+                "stopReason": "stop",
+            },
+        },
+        turn,
+        None,
+    )
+
+    assert translator.last_error is None
+    assert translator.terminal_error == (
+        "Pi final message content does not extend its streamed content"
+    )

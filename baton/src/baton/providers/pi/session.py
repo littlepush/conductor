@@ -55,6 +55,26 @@ logger = logging.getLogger("baton.pi.session")
 
 SESSION_RESUME_PHASE = "session/resume"
 _SUMMARY_MAX = 50
+_ACTIVE_RUN_EVENTS = frozenset(
+    {
+        "agent_start",
+        "agent_end",
+        "message_start",
+        "message_update",
+        "message_end",
+        "tool_execution_start",
+        "tool_execution_update",
+        "tool_execution_end",
+        "auto_retry_start",
+        "auto_retry_end",
+        "summarization_retry_scheduled",
+        "summarization_retry_attempt_start",
+        "summarization_retry_finished",
+        "compaction_start",
+        "compaction_end",
+        "agent_settled",
+    }
+)
 _OWNED_OPTIONS = frozenset(
     {
         "--mode",
@@ -202,9 +222,12 @@ class PiSession:
         self._settled = asyncio.Event()
         self._dialog_tasks: set[asyncio.Task[None]] = set()
         self._native_dialog_ids: set[str] = set()
+        self._dialog_deadlines: dict[str, float] = {}
         self._closed_requests: asyncio.Queue[HumanRequest] = asyncio.Queue()
         self._dialog_failures: asyncio.Queue[Exception] = asyncio.Queue()
         self._continuations: asyncio.Queue[str] = asyncio.Queue()
+        self._continuation_active = False
+        self._continuation_reasks = 0
         self._commands: list[dict] = []
         self._state: dict[str, Any] = {}
         self._last_title: str | None = None
@@ -356,6 +379,13 @@ class PiSession:
         answers: object = None,
     ) -> bool:
         """Resolve one pending Pi dialog through the shared gate."""
+        if isinstance(request_id, str):
+            deadline = self._dialog_deadlines.get(request_id)
+            if deadline is not None and time.monotonic() >= deadline:
+                closed = self._human_gate.close_self_resolved(request_id)
+                if closed is not None:
+                    self._closed_requests.put_nowait(closed)
+                return False
         resolved = self._human_gate.resolve(request_id, action, choice, text, answers)
         if resolved and self._no_response_watch is not None:
             self._no_response_watch.note_activity()
@@ -378,6 +408,8 @@ class PiSession:
             agent_session_id=self.agent_session_id,
         )
         self._human_gate.bind_session(turn.session_id)
+        self._continuation_active = False
+        self._continuation_reasks = 0
         skills, native_commands = command_inventory(self._commands)
         content, warnings = render_prompt(blocks, skills, native_commands)
         yield make_event(
@@ -405,24 +437,34 @@ class PiSession:
                 failure = cycle.get("failure")
                 if failure is not None:
                     break
-                if self._cancel_requested.is_set() or cycle.get("aborted") is True:
+                if self._cancel_requested.is_set() or (
+                    cycle.get("aborted") is True and self._continuations.empty()
+                ):
                     stop_reason = "cancelled"
                     break
                 if self._continuations.empty():
-                    stop_reason = "error" if translator.last_error else "end_turn"
+                    self._continuation_active = False
+                    stop_reason = "error" if translator.terminal_error else "end_turn"
                     break
                 content = self._continuations.get_nowait()
+                self._continuation_active = True
+                self._continuation_reasks = 0
                 normalizer.end_turn()
                 for event in normalizer.synthetic_user_chunk(content, turn):
                     yield event
         finally:
             self._turn_active = False
+            self._continuation_active = False
+            self._continuation_reasks = 0
             await self._close_pending_dialogs()
             self._human_gate.release_all()
 
         if failure is not None:
             if isinstance(failure, NoResponseTimeout):
                 code = "agent_no_response"
+                recoverable = False
+            elif isinstance(failure, PiProtocolError):
+                code = "agent_error"
                 recoverable = False
             elif isinstance(failure, ConnectionError):
                 code = "agent_connection_lost"
@@ -432,11 +474,11 @@ class PiSession:
                 recoverable = False
             yield self._error(turn, code, str(failure), recoverable)
             stop_reason = "error"
-        elif translator.last_error and stop_reason == "error":
+        elif translator.terminal_error and stop_reason == "error":
             yield self._error(
                 turn,
                 "agent_error",
-                _sanitize_native_error(translator.last_error),
+                _sanitize_native_error(translator.terminal_error),
                 False,
             )
 
@@ -480,6 +522,8 @@ class PiSession:
         self._settled.clear()
         prompt_task = asyncio.create_task(self._rpc.request("prompt", message=content))
         disposition: str | None = None
+        observed_active_run = False
+        handled_idle = False
         failure: Exception | None = None
         aborted = False
         while failure is None:
@@ -514,14 +558,22 @@ class PiSession:
                         "Pi queued a prompt even though Baton opened an idle session"
                     )
                     break
+                if self._settled.is_set():
+                    break
                 if disposition == "handled":
                     state = await self._rpc.request("get_state")
                     if (
                         not state.get("isStreaming")
                         and not state.get("isCompacting")
                         and not state.get("pendingMessageCount")
+                        and not observed_active_run
                     ):
-                        break
+                        handled_idle = True
+                        await asyncio.sleep(0)
+                        if self._rpc.events.empty():
+                            break
+            if handled_idle and self._rpc.events.empty():
+                break
             try:
                 record = await asyncio.wait_for(self._rpc.events.get(), timeout=0.05)
             except TimeoutError:
@@ -530,6 +582,9 @@ class PiSession:
                     break
                 continue
             kind = record.get("type")
+            if kind in _ACTIVE_RUN_EVENTS:
+                observed_active_run = True
+                handled_idle = False
             if kind in ("_baton_eof", "_baton_protocol_error"):
                 cause = self._rpc.failure
                 failure = (
@@ -568,15 +623,33 @@ class PiSession:
         method = record.get("method")
         if is_dialog(record):
             native_id = record.get("id")
-            if not isinstance(native_id, str) or native_id in self._native_dialog_ids:
+            if not isinstance(native_id, str) or not native_id:
+                self._dialog_failures.put_nowait(
+                    PiProtocolError("Pi dialog request has no nonempty id")
+                )
+                return []
+            if native_id in self._native_dialog_ids:
                 return []
             self._native_dialog_ids.add(native_id)
+            if self._continuation_active and self._continuation_reasks < 2:
+                self._continuation_reasks += 1
+                task = asyncio.create_task(
+                    self._rpc.send_extension_response(native_id, cancelled=True)
+                )
+                self._dialog_tasks.add(task)
+                task.add_done_callback(
+                    lambda completed, dialog_id=native_id: self._dialog_done(dialog_id, completed)
+                )
+                return []
             try:
                 request = normalize_dialog(record, self._human_gate.next_request_id())
             except ValueError as exc:
                 task = asyncio.create_task(self._reject_malformed_dialog(native_id, exc))
             else:
-                task = asyncio.create_task(self._wait_dialog(record, request))
+                deadline = _dialog_deadline(record)
+                if deadline is not None:
+                    self._dialog_deadlines[request.request_id] = deadline
+                task = asyncio.create_task(self._wait_dialog(record, request, deadline))
             self._dialog_tasks.add(task)
             task.add_done_callback(
                 lambda completed, dialog_id=native_id: self._dialog_done(dialog_id, completed)
@@ -636,28 +709,31 @@ class PiSession:
             await self._rpc.send_extension_response(native_id, cancelled=True)
         await self._dialog_failures.put(PiProtocolError(str(error)))
 
-    async def _wait_dialog(self, record: dict, request: HumanRequest) -> None:
+    async def _wait_dialog(
+        self, record: dict, request: HumanRequest, deadline: float | None
+    ) -> None:
         native_id = str(record["id"])
         future = self._human_gate.register(request)
         if not self._human_gate.waiting:
             await asyncio.sleep(0)
             with contextlib.suppress(ConnectionError):
                 await self._rpc.send_extension_response(native_id, cancelled=True)
+            self._dialog_deadlines.pop(request.request_id, None)
             self._cancel_requested.set()
             await self._abort_native()
             return
-        timeout = record.get("timeout")
-        seconds = (
-            float(timeout) / 1000
-            if not isinstance(timeout, bool) and isinstance(timeout, (int, float)) and timeout > 0
-            else None
-        )
         try:
-            if seconds is None:
+            if deadline is None:
                 decision: HumanRequestDecision = await future
             else:
                 try:
-                    decision = await asyncio.wait_for(asyncio.shield(future), timeout=seconds)
+                    if future.done():
+                        decision = await future
+                    else:
+                        remaining = deadline - time.monotonic()
+                        if remaining <= 0:
+                            raise TimeoutError
+                        decision = await asyncio.wait_for(asyncio.shield(future), timeout=remaining)
                 except TimeoutError:
                     closed = self._human_gate.close_self_resolved(request.request_id)
                     if closed is not None:
@@ -667,6 +743,7 @@ class PiSession:
             raise
         finally:
             self._human_gate.unregister(request.request_id)
+            self._dialog_deadlines.pop(request.request_id, None)
         if decision.action in ("terminate", DECISION_CLOSED):
             if decision.action == "terminate":
                 with contextlib.suppress(ConnectionError):
@@ -795,6 +872,14 @@ _ACTIVITY_EVENTS = frozenset(
         "summarization_retry_finished",
     }
 )
+
+
+def _dialog_deadline(record: dict) -> float | None:
+    """Compute a native dialog expiry from the time its record is received."""
+    timeout = record.get("timeout")
+    if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or timeout <= 0:
+        return None
+    return time.monotonic() + float(timeout) / 1000
 
 
 def _validate_args(args: list[str]) -> None:

@@ -120,7 +120,13 @@ class PiEventTranslator:
         self._compactions_counted: set[int] = set()
         self.usage = PiUsageAccumulator()
         self.last_error: str | None = None
+        self.normalization_error: str | None = None
         self.retry_pending = False
+
+    @property
+    def terminal_error(self) -> str | None:
+        """Return an output error that must fail the external turn."""
+        return self.normalization_error or self.last_error
 
     def handle(
         self,
@@ -233,7 +239,9 @@ class PiEventTranslator:
         if not isinstance(content, str) or content == current:
             return []
         if not content.startswith(current):
-            self.last_error = "Pi final message content does not extend its streamed content"
+            self.normalization_error = (
+                "Pi final message content does not extend its streamed content"
+            )
             return []
         suffix = content[len(current) :]
         self._buffers[key] = content
@@ -291,7 +299,9 @@ class PiEventTranslator:
             if text == current:
                 continue
             if not text.startswith(current):
-                self.last_error = "Pi final message content does not extend its streamed content"
+                self.normalization_error = (
+                    "Pi final message content does not extend its streamed content"
+                )
                 continue
             suffix = text[len(current) :]
             self._buffers[key] = text

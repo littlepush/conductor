@@ -118,6 +118,21 @@ def finish_prompt(text: str = "hello from pi") -> None:
     emit({"type": "agent_settled", "aborted": False})
 
 
+def emit_confirm(request_id: str | None, *, timeout: int | None = None) -> None:
+    """Emit one native confirmation request."""
+    record = {
+        "type": "extension_ui_request",
+        "method": "confirm",
+        "title": "Continue?",
+        "message": "Choose explicitly",
+    }
+    if request_id is not None:
+        record["id"] = request_id
+    if timeout is not None:
+        record["timeout"] = timeout
+    emit(record)
+
+
 for line in sys.stdin:
     command = json.loads(line)
     command_type = command.get("type")
@@ -145,22 +160,30 @@ for line in sys.stdin:
             emit({"type": "agent_start"})
             response(command, {"disposition": "started"})
             finish_prompt()
+        elif message == "handled-work":
+            response(command, {"disposition": "handled"})
+            finish_prompt("handled output")
+        elif message == "missing-dialog-id":
+            emit_confirm(None)
+            response(command, {"disposition": "started"})
+        elif message == "continuation-start":
+            emit_confirm("continuation-initial")
+            response(command, {"disposition": "started"})
+        elif message == "Yes\nadditional instructions":
+            emit_confirm("continuation-repeat-1")
+            emit_confirm("continuation-repeat-2")
+            emit_confirm("continuation-repeat-3")
+            response(command, {"disposition": "started"})
         elif message == "ask":
-            emit(
-                {
-                    "type": "extension_ui_request",
-                    "id": "native-question",
-                    "method": "confirm",
-                    "title": "Continue?",
-                    "message": "Choose explicitly",
-                }
-            )
+            emit_confirm("native-question")
             response(command, {"disposition": "started"})
         else:
             response(command, {"disposition": "started"})
             finish_prompt()
     elif command_type == "extension_ui_response":
-        finish_prompt("answer accepted")
+        request_id = command.get("id")
+        if request_id in ("native-question", "continuation-repeat-3"):
+            finish_prompt("answer accepted")
     elif command_type == "clear_queue":
         response(command, {"steering": [], "followUp": []})
     elif command_type == "abort":

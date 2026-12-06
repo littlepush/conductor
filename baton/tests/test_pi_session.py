@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import time
 from dataclasses import replace
 from pathlib import Path
 
@@ -55,6 +57,50 @@ async def test_pi_session_streams_and_resumes_exact_file(tmp_path: Path):
 
 
 @pytest.mark.asyncio
+async def test_pi_handled_prompt_drains_events_through_settlement(tmp_path: Path):
+    provider = PiProvider(fake_entry())
+    await provider.start()
+    session = await provider.open_session(str(tmp_path), Binding(None))
+    events = [
+        event
+        async for event in session.prompt(
+            TurnContext(session_id="turn-handled", provider="pi"),
+            [{"type": "text", "text": "handled-work"}],
+        )
+    ]
+    await session.close()
+
+    assistant_text = "".join(
+        event.data["content"]["text"]
+        for event in events
+        if event.event == "message_chunk" and event.data["role"] == "assistant"
+    )
+    assert assistant_text == "handled output"
+    assert events[-1].data["stop_reason"] == "end_turn"
+
+
+@pytest.mark.asyncio
+async def test_pi_dialog_without_native_id_fails_the_turn(tmp_path: Path):
+    provider = PiProvider(fake_entry())
+    await provider.start()
+    session = await provider.open_session(str(tmp_path), Binding(None))
+    events = [
+        event
+        async for event in session.prompt(
+            TurnContext(session_id="turn-missing-dialog-id", provider="pi"),
+            [{"type": "text", "text": "missing-dialog-id"}],
+        )
+    ]
+    await session.close()
+
+    errors = [event for event in events if event.event == "error"]
+    assert len(errors) == 1
+    assert errors[0].data["code"] == "agent_error"
+    assert "no nonempty id" in errors[0].data["message"]
+    assert events[-1].data["stop_reason"] == "error"
+
+
+@pytest.mark.asyncio
 async def test_pi_session_forwards_dialog_and_accepts_exact_choice(tmp_path: Path):
     provider = PiProvider(fake_entry())
     await provider.start()
@@ -72,6 +118,69 @@ async def test_pi_session_forwards_dialog_and_accepts_exact_choice(tmp_path: Pat
 
     assert any(event.event == "human_request" for event in events)
     assert events[-1].data["stop_reason"] == "end_turn"
+
+
+@pytest.mark.asyncio
+async def test_pi_continuation_auto_dismisses_only_two_repeated_questions(tmp_path: Path):
+    provider = PiProvider(fake_entry())
+    await provider.start()
+    session = await provider.open_session(str(tmp_path), Binding(None))
+    events = []
+    async for event in session.prompt(
+        TurnContext(session_id="turn-continuation", provider="pi"),
+        [{"type": "text", "text": "continuation-start"}],
+    ):
+        events.append(event)
+        if event.event != "human_request":
+            continue
+        human_count = sum(item.event == "human_request" for item in events)
+        if human_count == 1:
+            assert session.resolve_human_request(
+                event.data["request_id"],
+                "answer",
+                "Yes",
+                "additional instructions",
+            )
+        else:
+            assert session.resolve_human_request(event.data["request_id"], "answer", "Yes", "")
+    await session.close()
+
+    human_requests = [event for event in events if event.event == "human_request"]
+    assert len(human_requests) == 2
+    user_chunks = [
+        event for event in events if event.event == "message_chunk" and event.data["role"] == "user"
+    ]
+    assert [event.data["content"]["text"] for event in user_chunks] == [
+        "Yes\nadditional instructions"
+    ]
+    assert events[-1].data["stop_reason"] == "end_turn"
+
+
+@pytest.mark.asyncio
+async def test_pi_dialog_timeout_starts_when_record_is_received(tmp_path: Path):
+    provider = PiProvider(fake_entry())
+    await provider.start()
+    session = await provider.open_session(str(tmp_path), Binding(None))
+    turn = TurnContext(session_id="turn-timeout", provider="pi")
+    session._handle_ui_record(
+        {
+            "type": "extension_ui_request",
+            "id": "native-timeout",
+            "method": "confirm",
+            "title": "Continue?",
+            "timeout": 5,
+        },
+        turn,
+        None,
+    )
+
+    time.sleep(0.02)
+    await asyncio.sleep(0.01)
+
+    closed = session._closed_requests.get_nowait()
+    assert closed.title == "Continue?"
+    assert not session.resolve_human_request(closed.request_id, "answer", "Yes", "")
+    await session.close()
 
 
 @pytest.mark.asyncio
