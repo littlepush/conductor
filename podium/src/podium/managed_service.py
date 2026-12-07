@@ -206,7 +206,7 @@ class ManagedService:
                 with contextlib.suppress(TimeoutError):
                     await asyncio.wait_for(asyncio.shield(task), timeout=min(remaining, 0.1))
             await task
-            await self.sync(operation_id)
+            await self.sync(operation_id, processes_reaped=True)
         except ManagedConflict:
             logger.info("managed operation %s stopped because its ownership changed", operation_id)
         except Exception as exc:
@@ -221,15 +221,19 @@ class ManagedService:
                     error_message=str(exc),
                 )
 
-    async def sync(self, operation_id: str) -> dict[str, Any] | None:
+    async def sync(
+        self, operation_id: str, *, processes_reaped: bool = False
+    ) -> dict[str, Any] | None:
         """Copy the current local execution state into the shared operation row."""
         row = await self.store.get(operation_id)
         if row is None or row["state"] in TERMINAL_STATES or not row.get("turn_id"):
             return row
         with runtime_owner_scope(row["site_session_id"], row["owner_epoch"]):
-            return await self._sync_owned(operation_id, row)
+            return await self._sync_owned(operation_id, row, processes_reaped=processes_reaped)
 
-    async def _sync_owned(self, operation_id: str, row: dict[str, Any]) -> dict[str, Any] | None:
+    async def _sync_owned(
+        self, operation_id: str, row: dict[str, Any], *, processes_reaped: bool
+    ) -> dict[str, Any] | None:
         """Read local execution state under its current managed owner."""
 
         from podium.appkeys import KEY_STORE
@@ -267,11 +271,12 @@ class ManagedService:
             "failed": "failed",
             "error": "failed",
         }
-        return await self.store.update_operation(
+        if not processes_reaped:
+            return await self.store.get(operation_id)
+        return await self.store.stage_result(
             operation_id,
             row["owner_epoch"],
             state=state_map.get(status, "failed"),
-            processes_reaped=True,
             response=turn.get("response_text"),
             error_code=(
                 "deadline_exceeded"
@@ -279,6 +284,7 @@ class ManagedService:
                 else turn.get("error_code")
             ),
             error_message=turn.get("error_message"),
+            finished_at=turn.get("finished_at"),
         )
 
     async def get(self, operation_id: str) -> dict[str, Any] | None:
@@ -296,7 +302,7 @@ class ManagedService:
                     ctx = manager.active_turn_by_id(row["turn_id"])
                     if ctx is not None:
                         await manager.cancel(ctx)
-                        synced = await self.sync(operation_id)
+                        synced = await self.sync(operation_id, processes_reaped=True)
                         if synced is not None:
                             row = synced
         return row

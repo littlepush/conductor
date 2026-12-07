@@ -671,15 +671,23 @@ BEGIN
      WHERE enterprise_id=NEW.enterprise_id
        AND turn_id=NEW.turn_id;
     UPDATE podium_runtime.managed_operations
-       SET state=managed_state,
-           phase=NULL,
-           processes_reaped=TRUE,
+       SET state='checkpointing',
+           phase='checkpointing',
            waiting_revision=NULL,
            waiting_answer_id=NULL,
            waiting=NULL,
-           response=NEW.response_text,
-           error_code=NEW.error_code,
-           error_message=NEW.error_message,
+           pending_result=jsonb_build_object(
+               'state', managed_state,
+               'response', NEW.response_text,
+               'error', CASE
+                   WHEN NEW.error_code IS NULL AND NEW.error_message IS NULL THEN NULL
+                   ELSE jsonb_build_object(
+                       'code', NEW.error_code,
+                       'message', NEW.error_message
+                   )
+               END,
+               'finished_at', COALESCE(NEW.finished_at, now()::text)
+           ),
            updated_at=now()
      WHERE enterprise_id=NEW.enterprise_id
        AND turn_id=NEW.turn_id

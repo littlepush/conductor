@@ -3,7 +3,11 @@
 from __future__ import annotations
 
 import re
+from uuid import uuid4
 
+import pytest
+
+from podium.managed_store import ManagedIdentity, ManagedStore
 from podium.postgres_store import (
     _POSTGRES_SCHEMA_SQL,
     _RUNTIME_TABLES,
@@ -42,6 +46,44 @@ def test_postgres_schema_forces_enterprise_policies_and_owner_triggers() -> None
     assert "UPDATE podium_runtime.managed_operations" in _POSTGRES_SCHEMA_SQL
     assert "UPDATE podium_runtime.jobs" in _POSTGRES_SCHEMA_SQL
     assert "UPDATE podium_runtime.events" in _POSTGRES_SCHEMA_SQL
+    terminal_function = _POSTGRES_SCHEMA_SQL.split(
+        "CREATE OR REPLACE FUNCTION podium_runtime.finalize_managed_turn()", 1
+    )[1].split("$$;", 1)[0]
+    assert "SET state='checkpointing'" in terminal_function
+    assert "pending_result=jsonb_build_object" in terminal_function
+    assert "processes_reaped=TRUE" not in terminal_function
+
+
+@pytest.mark.asyncio
+async def test_managed_store_locks_turn_before_operation() -> None:
+    class RecordingConnection:
+        def __init__(self) -> None:
+            self.queries: list[str] = []
+
+        async def fetchrow(self, query, *_values):
+            self.queries.append(query)
+            if "SELECT turn_id FROM podium_runtime.managed_operations" in query:
+                return {"turn_id": "tn_managed"}
+            if "SELECT turn_id FROM podium_runtime.turns" in query:
+                return {"turn_id": "tn_managed"}
+            return {"turn_id": "tn_managed", "state": "running"}
+
+    identity = ManagedIdentity(uuid4(), uuid4(), uuid4())
+    store = ManagedStore(None, identity, 1)  # type: ignore[arg-type]
+    connection = RecordingConnection()
+
+    row = await store._lock_turn_then_operation(  # noqa: SLF001
+        connection,  # type: ignore[arg-type]
+        uuid4(),
+    )
+
+    assert row is not None
+    assert "managed_operations" in connection.queries[0]
+    assert "FOR UPDATE" not in connection.queries[0]
+    assert "turns" in connection.queries[1]
+    assert "FOR UPDATE" in connection.queries[1]
+    assert "managed_operations" in connection.queries[2]
+    assert "FOR UPDATE" in connection.queries[2]
 
 
 def test_translate_sql_keeps_quoted_question_marks_and_numbers_parameters() -> None:

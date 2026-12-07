@@ -150,6 +150,27 @@ class FakeManagedStore:
         self.row.update(values)
         return dict(self.row)
 
+    async def stage_result(self, _operation_id, _owner_epoch, **values):
+        self.row.update(
+            state="checkpointing",
+            processes_reaped=True,
+            pending_result={
+                "state": values["state"],
+                "response": values.get("response"),
+                "error": (
+                    {
+                        "code": values.get("error_code"),
+                        "message": values.get("error_message"),
+                    }
+                    if values.get("error_code") is not None
+                    or values.get("error_message") is not None
+                    else None
+                ),
+                "finished_at": values.get("finished_at"),
+            },
+        )
+        return dict(self.row)
+
     async def cancel(self, _operation_id, reason):
         self.cancel_reasons.append(reason)
         changed = self.row["state"] not in ("cancelled", "completed", "failed", "incomplete")
@@ -270,7 +291,9 @@ async def test_cancel_cannot_finish_between_spawn_marker_and_start():
     await launch_task
 
     assert manager.start_calls == 1
-    assert managed_store.row["state"] == "cancelled"
+    assert managed_store.row["state"] == "checkpointing"
+    assert managed_store.row["processes_reaped"] is True
+    assert managed_store.row["pending_result"]["state"] == "cancelled"
 
 
 @pytest.mark.asyncio
@@ -284,6 +307,34 @@ async def test_confirmed_cancel_never_enters_turn_runner():
 
     assert manager.start_calls == 0
     assert manager.spawned is False
+
+
+@pytest.mark.asyncio
+async def test_terminal_turn_waits_for_process_reaping_before_staging_result():
+    deadline = (datetime.now(UTC) + timedelta(seconds=5)).isoformat()
+    managed_store = FakeManagedStore(deadline_at=deadline)
+    managed_store.row.update(state="running", ever_spawned=True)
+    service, local_store, _manager = make_service(managed_store)
+    local_store.turns[managed_store.row["turn_id"]] = {
+        "turn_id": managed_store.row["turn_id"],
+        "status": "completed",
+        "response_text": "done",
+        "finished_at": datetime.now(UTC).isoformat(),
+    }
+
+    observed = await service.sync(managed_store.row["operation_id"])
+
+    assert observed is not None
+    assert observed["state"] == "running"
+    assert observed["processes_reaped"] is False
+    assert "pending_result" not in observed
+
+    staged = await service.sync(managed_store.row["operation_id"], processes_reaped=True)
+
+    assert staged is not None
+    assert staged["state"] == "checkpointing"
+    assert staged["processes_reaped"] is True
+    assert staged["pending_result"]["state"] == "completed"
 
 
 @pytest.mark.asyncio
