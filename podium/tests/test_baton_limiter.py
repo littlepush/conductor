@@ -5,11 +5,17 @@ from __future__ import annotations
 import asyncio
 import os
 import sys
+from pathlib import Path
 
 import pytest
 
 import podium.baton_limiter as baton_limiter_module
-from podium.baton_limiter import BatonLimiterClosedError, BatonProcessLimiter
+from podium.baton_limiter import (
+    PROCESS_SCOPE_ENV,
+    BatonLimiterClosedError,
+    BatonProcessLimiter,
+    ProcessScopeUnavailableError,
+)
 from podium.bus import Bus
 from podium.conductor.jobs import ActiveTurn, JobRunner
 from podium.ids import now_ts
@@ -111,6 +117,66 @@ class _CallerOwnedProcess:
             return b"", b""
         finally:
             self.active_readers -= 1
+
+
+def test_linux_process_scope_finds_detached_descendants_by_environment(tmp_path: Path) -> None:
+    scope = baton_limiter_module._LinuxProcessScope(tmp_path)  # noqa: SLF001
+    matching_pid = 424242
+    unrelated_pid = 424243
+    (tmp_path / str(matching_pid)).mkdir()
+    (tmp_path / str(unrelated_pid)).mkdir()
+    (tmp_path / str(matching_pid) / "environ").write_bytes(
+        f"A=1\0{PROCESS_SCOPE_ENV}={scope.value}\0".encode()
+    )
+    (tmp_path / str(unrelated_pid) / "environ").write_bytes(b"A=1\0")
+
+    assert scope.pids() == {matching_pid}
+
+
+def test_managed_process_scope_requires_linux_proc(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(sys, "platform", "linux")
+
+    with pytest.raises(ProcessScopeUnavailableError, match="readable Linux /proc"):
+        BatonProcessLimiter(
+            1,
+            require_complete_process_tree=True,
+            process_scope_proc_root=tmp_path / "missing",
+        )
+
+
+@pytest.mark.asyncio
+async def test_linux_process_scope_marker_is_added_to_spawn_environment(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    self_root = tmp_path / str(os.getpid())
+    self_root.mkdir()
+    (self_root / "environ").write_bytes(b"A=1\0")
+    monkeypatch.setattr(sys, "platform", "linux")
+    captured: dict = {}
+    process = _CallerOwnedProcess()
+    process.finish_communicate.set()
+
+    async def create_process(*_argv, **kwargs):
+        captured.update(kwargs)
+        return process
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", create_process)
+    limiter = BatonProcessLimiter(
+        1,
+        require_complete_process_tree=True,
+        process_scope_proc_root=tmp_path,
+    )
+
+    spawned = await limiter.spawn("turn-a", "baton", env={})
+    await limiter.complete(spawned, output_complete=False)
+
+    assert set(captured["env"]) == {PROCESS_SCOPE_ENV}
+    assert captured["env"][PROCESS_SCOPE_ENV]
+    await limiter.close()
 
 
 @pytest.mark.asyncio
@@ -417,5 +483,40 @@ async def test_terminate_reaps_baton_descendant_process_group() -> None:
 
     with pytest.raises(ProcessLookupError):
         os.kill(child_pid, 0)
+    assert limiter.snapshot().live_processes == 0
+    await limiter.close()
+
+
+@pytest.mark.skipif(
+    not sys.platform.startswith("linux") or not Path("/proc").is_dir(),
+    reason="detached process scope tracking requires Linux /proc",
+)
+@pytest.mark.asyncio
+async def test_terminate_reaps_descendant_that_creates_a_new_session() -> None:
+    """A provider service cannot escape cleanup by creating a new session."""
+
+    limiter = BatonProcessLimiter(1, require_complete_process_tree=True)
+    script = (
+        "import subprocess,sys,time; "
+        "child=subprocess.Popen([sys.executable,'-c','import time; time.sleep(60)'],"
+        "start_new_session=True); "
+        "print(child.pid,flush=True); time.sleep(60)"
+    )
+    process = await limiter.spawn(
+        "turn-a",
+        sys.executable,
+        "-c",
+        script,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    assert process.stdout is not None
+    child_pid = int((await process.stdout.readline()).decode().strip())
+
+    await asyncio.wait_for(limiter.terminate(process), timeout=2)
+
+    stat_path = Path("/proc") / str(child_pid) / "stat"
+    if stat_path.exists():
+        assert stat_path.read_text(encoding="utf-8").split()[2] == "Z"
     assert limiter.snapshot().live_processes == 0
     await limiter.close()

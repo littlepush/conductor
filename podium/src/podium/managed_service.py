@@ -331,13 +331,14 @@ class ManagedService:
                 provider_versions=reference.provider_versions,
                 bindings=bindings,
             )
-            await self.store.commit_checkpoint(
-                operation_id,
-                owner_epoch,
-                generation=artifact.generation,
-                manifest_sha256=artifact.manifest_sha256,
-                bindings=artifact.bindings,
-            )
+            with runtime_owner_scope(str(row["site_session_id"]), owner_epoch):
+                await self.store.commit_checkpoint(
+                    operation_id,
+                    owner_epoch,
+                    generation=artifact.generation,
+                    manifest_sha256=artifact.manifest_sha256,
+                    bindings=artifact.bindings,
+                )
         except ProviderStateError as exc:
             await self.store.mark_checkpoint_failed(operation_id, owner_epoch, str(exc))
         except ManagedConflict as exc:
@@ -371,6 +372,13 @@ class ManagedService:
 
         from podium.appkeys import KEY_STORE
 
+        if row["state"] == "checkpointing" and row.get("pending_result") is not None:
+            if processes_reaped and not row.get("processes_reaped"):
+                return await self.store.mark_checkpoint_processes_reaped(
+                    operation_id,
+                    row["owner_epoch"],
+                )
+            return row
         local_store = self.app[KEY_STORE]
         turn = await local_store.get_turn(row["turn_id"])
         if turn is None:

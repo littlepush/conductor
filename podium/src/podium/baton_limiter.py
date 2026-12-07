@@ -22,18 +22,65 @@ import asyncio
 import contextlib
 import os
 import signal
+import sys
 from collections import deque
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 DEFAULT_MAX_BATON_PROCESSES = 10
 PROCESS_TERMINATE_TIMEOUT_SECONDS = 5.0
 _TERMINATE_SIGNAL = signal.SIGTERM
 _KILL_SIGNAL = getattr(signal, "SIGKILL", signal.SIGTERM)
+PROCESS_SCOPE_ENV = "PODIUM_PROCESS_SCOPE"
 
 
 class BatonLimiterClosedError(RuntimeError):
     """Raised when a process request reaches a limiter that is closing."""
+
+
+class ProcessScopeUnavailableError(RuntimeError):
+    """Raised when managed execution cannot inspect complete process scopes."""
+
+
+class _LinuxProcessScope:
+    """Find every process that inherited one launch-specific environment value."""
+
+    def __init__(self, proc_root: Path) -> None:
+        self.proc_root = proc_root
+        self.value = str(uuid4())
+        self._marker = f"{PROCESS_SCOPE_ENV}={self.value}".encode()
+
+    def pids(self) -> set[int]:
+        result: set[int] = set()
+        try:
+            entries = tuple(self.proc_root.iterdir())
+        except OSError:
+            return result
+        for entry in entries:
+            if not entry.name.isdigit():
+                continue
+            process_id = int(entry.name)
+            if process_id == os.getpid():
+                continue
+            try:
+                with (entry / "environ").open("rb") as source:
+                    values = source.read().split(b"\0")
+            except OSError:
+                continue
+            if self._marker in values:
+                result.add(process_id)
+        return result
+
+
+def _proc_environment_readable(proc_root: Path) -> bool:
+    try:
+        with (proc_root / str(os.getpid()) / "environ").open("rb") as source:
+            source.read(1)
+    except OSError:
+        return False
+    return True
 
 
 @dataclass(frozen=True)
@@ -84,7 +131,13 @@ class BatonProcessLease:
 class BatonProcessLimiter:
     """Limit all Baton child processes started by one Podium instance."""
 
-    def __init__(self, max_processes: int = DEFAULT_MAX_BATON_PROCESSES) -> None:
+    def __init__(
+        self,
+        max_processes: int = DEFAULT_MAX_BATON_PROCESSES,
+        *,
+        require_complete_process_tree: bool = False,
+        process_scope_proc_root: Path = Path("/proc"),
+    ) -> None:
         if not isinstance(max_processes, int) or isinstance(max_processes, bool):
             raise TypeError("max_processes must be an integer")
         if max_processes < 1:
@@ -102,6 +155,16 @@ class BatonProcessLimiter:
         self._completion_events: dict[asyncio.subprocess.Process, asyncio.Event] = {}
         self._cleanup_tasks: dict[asyncio.subprocess.Process, asyncio.Task[None]] = {}
         self._spawn_tasks: set[asyncio.Task[asyncio.subprocess.Process]] = set()
+        self._process_scopes: dict[asyncio.subprocess.Process, _LinuxProcessScope] = {}
+        self._process_scope_proc_root: Path | None = None
+        if sys.platform.startswith("linux") and _proc_environment_readable(
+            process_scope_proc_root
+        ):
+            self._process_scope_proc_root = process_scope_proc_root
+        elif require_complete_process_tree:
+            raise ProcessScopeUnavailableError(
+                "managed Baton execution requires a readable Linux /proc filesystem"
+            )
 
     @property
     def max_processes(self) -> int:
@@ -155,6 +218,16 @@ class BatonProcessLimiter:
     ) -> asyncio.subprocess.Process:
         """Start a limited Baton subprocess and track it through process exit."""
         lease = await self.acquire(owner)
+        process_scope = (
+            _LinuxProcessScope(self._process_scope_proc_root)
+            if self._process_scope_proc_root is not None
+            else None
+        )
+        if process_scope is not None:
+            requested_env = kwargs.get("env")
+            env = dict(os.environ if requested_env is None else requested_env)
+            env[PROCESS_SCOPE_ENV] = process_scope.value
+            kwargs["env"] = env
         if os.name == "posix":
             kwargs.setdefault("start_new_session", True)
         spawn_task = asyncio.create_task(asyncio.create_subprocess_exec(*argv, **kwargs))
@@ -170,7 +243,7 @@ class BatonProcessLimiter:
                 raise cancellation from None
             lease.mark_started()
             self._processes[process] = lease
-            self._record_process_group(process, kwargs)
+            self._record_process_scope(process, kwargs, process_scope)
             self._completion_events[process] = asyncio.Event()
             await self.terminate(process)
             raise cancellation
@@ -179,16 +252,21 @@ class BatonProcessLimiter:
             raise
         lease.mark_started()
         self._processes[process] = lease
-        self._record_process_group(process, kwargs)
+        self._record_process_scope(process, kwargs, process_scope)
         self._completion_events[process] = asyncio.Event()
         return process
 
-    def _record_process_group(
-        self, process: asyncio.subprocess.Process, kwargs: dict[str, Any]
+    def _record_process_scope(
+        self,
+        process: asyncio.subprocess.Process,
+        kwargs: dict[str, Any],
+        process_scope: _LinuxProcessScope | None,
     ) -> None:
         process_id = getattr(process, "pid", None)
         if os.name == "posix" and kwargs.get("start_new_session") and isinstance(process_id, int):
             self._process_groups[process] = process_id
+        if process_scope is not None:
+            self._process_scopes[process] = process_scope
 
     async def release(self, process: asyncio.subprocess.Process) -> None:
         """Release a process after it has exited and caller cleanup is complete."""
@@ -200,6 +278,7 @@ class BatonProcessLimiter:
             raise RuntimeError("cannot release Baton capacity before the process exits")
         completion_event = self._completion_events.pop(process, None)
         self._process_groups.pop(process, None)
+        self._process_scopes.pop(process, None)
         try:
             await lease.release()
         finally:
@@ -240,7 +319,7 @@ class BatonProcessLimiter:
 
     async def _terminate_and_drain(self, process: asyncio.subprocess.Process) -> None:
         """Drain output while waiting for a requested process termination."""
-        if self._process_group_exists(process):
+        if self._process_tree_exists(process):
             self._signal_process_tree(process, _TERMINATE_SIGNAL)
         communicate_task = asyncio.create_task(process.communicate())
         try:
@@ -248,14 +327,14 @@ class BatonProcessLimiter:
                 asyncio.shield(communicate_task), timeout=PROCESS_TERMINATE_TIMEOUT_SECONDS
             )
         except TimeoutError:
-            if self._process_group_exists(process):
+            if self._process_tree_exists(process):
                 self._signal_process_tree(process, _KILL_SIGNAL, force=True)
             await communicate_task
         await self._stop_remaining_process_group(process)
 
     async def ensure_exited(self, process: asyncio.subprocess.Process) -> None:
         """Terminate and reap one process without releasing its capacity."""
-        if self._process_group_exists(process):
+        if self._process_tree_exists(process):
             self._signal_process_tree(process, _TERMINATE_SIGNAL)
             exit_task = asyncio.create_task(process.wait())
             try:
@@ -276,19 +355,30 @@ class BatonProcessLimiter:
         force: bool = False,
     ) -> None:
         process_group = self._process_groups.get(process)
+        sent = False
         if process_group is not None:
             with contextlib.suppress(ProcessLookupError):
                 os.killpg(process_group, sig)
-            return
-        with contextlib.suppress(ProcessLookupError):
-            if force:
-                process.kill()
-            elif sig == _TERMINATE_SIGNAL:
-                process.terminate()
-            else:
-                process.send_signal(sig)
+                sent = True
+        process_scope = self._process_scopes.get(process)
+        if process_scope is not None:
+            for process_id in process_scope.pids():
+                with contextlib.suppress(ProcessLookupError, PermissionError):
+                    os.kill(process_id, sig)
+                    sent = True
+        if not sent:
+            with contextlib.suppress(ProcessLookupError):
+                if force:
+                    process.kill()
+                elif sig == _TERMINATE_SIGNAL:
+                    process.terminate()
+                else:
+                    process.send_signal(sig)
 
-    def _process_group_exists(self, process: asyncio.subprocess.Process) -> bool:
+    def _process_tree_exists(self, process: asyncio.subprocess.Process) -> bool:
+        process_scope = self._process_scopes.get(process)
+        if process_scope is not None and process_scope.pids():
+            return True
         process_group = self._process_groups.get(process)
         if process_group is None:
             return process.returncode is None
@@ -298,27 +388,45 @@ class BatonProcessLimiter:
             return False
         return True
 
-    async def _wait_process_group(
+    async def _wait_process_tree(
         self, process: asyncio.subprocess.Process, timeout: float
     ) -> bool:
         loop = asyncio.get_running_loop()
         deadline = loop.time() + timeout
-        while self._process_group_exists(process):
+        empty_checks = 0
+        while True:
+            if self._process_tree_exists(process):
+                empty_checks = 0
+            else:
+                empty_checks += 1
+                if empty_checks >= 2:
+                    return True
             remaining = deadline - loop.time()
             if remaining <= 0:
                 return False
             await asyncio.sleep(min(0.02, remaining))
-        return True
 
     async def _stop_remaining_process_group(self, process: asyncio.subprocess.Process) -> None:
-        if not self._process_group_exists(process):
+        if not self._process_tree_exists(process) and await self._wait_process_tree(process, 0.05):
             return
         self._signal_process_tree(process, _TERMINATE_SIGNAL)
-        if await self._wait_process_group(process, PROCESS_TERMINATE_TIMEOUT_SECONDS):
+        if await self._wait_process_tree(process, PROCESS_TERMINATE_TIMEOUT_SECONDS):
             return
         self._signal_process_tree(process, _KILL_SIGNAL, force=True)
-        if not await self._wait_process_group(process, PROCESS_TERMINATE_TIMEOUT_SECONDS):
-            raise RuntimeError("Baton process group did not exit after SIGKILL")
+        if not await self._wait_process_tree(process, PROCESS_TERMINATE_TIMEOUT_SECONDS):
+            raise RuntimeError("Baton process scope did not exit after SIGKILL")
+
+    def _process_group_exists(self, process: asyncio.subprocess.Process) -> bool:
+        """Compatibility helper for tests that inspect process-group state."""
+
+        return self._process_tree_exists(process)
+
+    async def _wait_process_group(
+        self, process: asyncio.subprocess.Process, timeout: float
+    ) -> bool:
+        """Compatibility helper for the previous process-group implementation."""
+
+        return await self._wait_process_tree(process, timeout)
 
     async def close(self) -> None:
         """Reject queued requests and wait for tracked children to exit."""
@@ -346,7 +454,7 @@ class BatonProcessLimiter:
         completion_event = self._completion_events.get(process)
         if completion_event is None:
             return
-        if self._process_group_exists(process):
+        if self._process_tree_exists(process):
             self._signal_process_tree(process, _TERMINATE_SIGNAL)
         try:
             await asyncio.wait_for(
@@ -354,7 +462,7 @@ class BatonProcessLimiter:
                 timeout=PROCESS_TERMINATE_TIMEOUT_SECONDS,
             )
         except TimeoutError:
-            if self._process_group_exists(process):
+            if self._process_tree_exists(process):
                 self._signal_process_tree(process, _KILL_SIGNAL, force=True)
             await completion_event.wait()
 

@@ -424,7 +424,10 @@ def create_app(
     )
     app[KEY_CONFIG] = config
     app[KEY_BATON_VERSION] = baton_version
-    app[KEY_BATON_LIMITER] = baton_limiter or BatonProcessLimiter(config.max_baton_processes)
+    app[KEY_BATON_LIMITER] = baton_limiter or BatonProcessLimiter(
+        config.max_baton_processes,
+        require_complete_process_tree=config.managed_mode,
+    )
     app[KEY_SPAWN_ENV] = dict(spawn_env or {})
     app.cleanup_ctx.append(_lifecycle)
 
@@ -703,7 +706,10 @@ async def serve(config: Config) -> None:
     """
     config.ensure_dirs()
     log_path = configure_logging(config)
-    baton_limiter = BatonProcessLimiter(config.max_baton_processes)
+    baton_limiter = BatonProcessLimiter(
+        config.max_baton_processes,
+        require_complete_process_tree=config.managed_mode,
+    )
     baton_version = await probe_baton(config.baton_exec, baton_limiter)
     app = create_app(config, baton_version=baton_version, baton_limiter=baton_limiter)
     runner = web.AppRunner(

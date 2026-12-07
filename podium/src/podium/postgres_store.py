@@ -626,73 +626,78 @@ CREATE OR REPLACE FUNCTION podium_runtime.finalize_managed_turn()
 RETURNS TRIGGER LANGUAGE plpgsql AS $$
 DECLARE
     managed_state TEXT;
+    pending_jobs JSONB;
 BEGIN
     IF NEW.status NOT IN ('completed', 'failed', 'cancelled', 'incomplete', 'error')
        OR OLD.status IN ('completed', 'failed', 'cancelled', 'incomplete', 'error') THEN
         RETURN NEW;
     END IF;
     managed_state := CASE WHEN NEW.status = 'error' THEN 'failed' ELSE NEW.status END;
-    UPDATE podium_runtime.jobs
-       SET status=CASE
-               WHEN status IN ('pending', 'running', 'waiting_human')
-                 THEN CASE WHEN managed_state='cancelled' THEN 'cancelled' ELSE 'incomplete' END
-               ELSE status
-           END,
-           error_code=CASE
-               WHEN status IN ('pending', 'running', 'waiting_human')
-                 THEN COALESCE(error_code, NEW.error_code, 'turn_terminated')
-               ELSE error_code
-           END,
-           error_message=CASE
-               WHEN status IN ('pending', 'running', 'waiting_human')
-                 THEN COALESCE(error_message, NEW.error_message)
-               ELSE error_message
-           END,
-           finished_at=CASE
-               WHEN status IN ('pending', 'running', 'waiting_human')
-                 THEN COALESCE(finished_at, NEW.finished_at)
-               ELSE finished_at
-           END,
-           wait_kind=CASE
-               WHEN status IN ('pending', 'running', 'waiting_human') THEN NULL ELSE wait_kind
-           END,
-           waiting_request_json=CASE
-               WHEN status IN ('pending', 'running', 'waiting_human')
-                 THEN NULL ELSE waiting_request_json
-           END,
-           waiting_revision=CASE
-               WHEN status IN ('pending', 'running', 'waiting_human')
-                 THEN NULL ELSE waiting_revision
-           END
+    SELECT COALESCE(
+               jsonb_object_agg(
+                   job_id,
+                   to_jsonb(job_row) || jsonb_build_object(
+                       'status', CASE
+                           WHEN managed_state='cancelled' THEN 'cancelled'
+                           ELSE 'incomplete'
+                       END,
+                       'error_code', COALESCE(
+                           error_code, NEW.error_code, 'turn_terminated'
+                       ),
+                       'error_message', COALESCE(error_message, NEW.error_message),
+                       'finished_at', COALESCE(finished_at, NEW.finished_at),
+                       'wait_kind', NULL,
+                       'waiting_request_json', NULL,
+                       'waiting_revision', NULL
+                   )
+               ),
+               '{{}}'::jsonb
+           )
+      INTO pending_jobs
+      FROM podium_runtime.jobs AS job_row
      WHERE enterprise_id=NEW.enterprise_id
-       AND turn_id=NEW.turn_id;
-    UPDATE podium_runtime.events
-       SET event_id=event_id
-     WHERE enterprise_id=NEW.enterprise_id
-       AND turn_id=NEW.turn_id;
+       AND turn_id=NEW.turn_id
+       AND status IN ('pending', 'running', 'waiting_human');
     UPDATE podium_runtime.managed_operations
        SET state='checkpointing',
            phase='checkpointing',
            waiting_revision=NULL,
            waiting_answer_id=NULL,
            waiting=NULL,
-           pending_result=jsonb_build_object(
+           pending_result=COALESCE(pending_result, '{{}}'::jsonb) || jsonb_build_object(
                'state', managed_state,
                'response', NEW.response_text,
                'error', CASE
+                   WHEN cancel_reason='deadline_exceeded' THEN jsonb_build_object(
+                       'code', 'deadline_exceeded',
+                       'message', NEW.error_message
+                   )
                    WHEN NEW.error_code IS NULL AND NEW.error_message IS NULL THEN NULL
                    ELSE jsonb_build_object(
                        'code', NEW.error_code,
                        'message', NEW.error_message
                    )
                END,
-               'finished_at', COALESCE(NEW.finished_at, now()::text)
+               'finished_at', COALESCE(NEW.finished_at, now()::text),
+               'turn', to_jsonb(NEW),
+               'jobs', pending_jobs
            ),
            updated_at=now()
      WHERE enterprise_id=NEW.enterprise_id
        AND turn_id=NEW.turn_id
-       AND owner_epoch=current_setting('podium.owner_epoch')::bigint
+       AND owner_epoch=current_setting('podium.owner_epoch', true)::bigint
        AND state IN ('accepted', 'running', 'waiting_input', 'checkpointing');
+    IF FOUND THEN
+        NEW.status := OLD.status;
+        NEW.stop_reason := OLD.stop_reason;
+        NEW.exit_code := OLD.exit_code;
+        NEW.error_code := OLD.error_code;
+        NEW.error_message := OLD.error_message;
+        NEW.finished_at := OLD.finished_at;
+        NEW.duration_ms := OLD.duration_ms;
+        NEW.usage_json := OLD.usage_json;
+        NEW.response_text := OLD.response_text;
+    END IF;
     RETURN NEW;
 END
 $$;
@@ -781,12 +786,13 @@ def _owner_trigger_sql() -> str:
             "EXECUTE FUNCTION podium_runtime.check_runtime_owner(); "
             "EXCEPTION WHEN duplicate_object THEN NULL; END $$"
         )
-    statements.append(
-        "DO $$ BEGIN "
-        "CREATE TRIGGER turns_managed_terminal AFTER UPDATE OF status "
-        "ON podium_runtime.turns FOR EACH ROW "
-        "EXECUTE FUNCTION podium_runtime.finalize_managed_turn(); "
-        "EXCEPTION WHEN duplicate_object THEN NULL; END $$"
+    statements.extend(
+        (
+            "DROP TRIGGER IF EXISTS turns_managed_terminal ON podium_runtime.turns",
+            "CREATE TRIGGER turns_managed_terminal BEFORE UPDATE OF status "
+            "ON podium_runtime.turns FOR EACH ROW "
+            "EXECUTE FUNCTION podium_runtime.finalize_managed_turn()",
+        )
     )
     return ";\n".join(statements) + ";"
 

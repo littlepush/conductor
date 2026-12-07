@@ -19,10 +19,12 @@ PROVIDER_HOME_NAME = "provider-home"
 MANIFEST_NAME = "manifest.json"
 
 _STATE_DIRECTORIES = (
+    Path("home"),
     Path("codex"),
     Path("xdg/data"),
     Path("xdg/state"),
     Path("xdg/config"),
+    Path("xdg/cache"),
 )
 _EXCLUDED_COMPONENTS = {
     "cache",
@@ -102,10 +104,12 @@ def provider_environment(provider_home: Path) -> dict[str, str]:
     """Build the native provider directory environment for one child process."""
 
     return {
+        "HOME": str(provider_home / "home"),
         "CODEX_HOME": str(provider_home / "codex"),
         "XDG_DATA_HOME": str(provider_home / "xdg/data"),
         "XDG_STATE_HOME": str(provider_home / "xdg/state"),
         "XDG_CONFIG_HOME": str(provider_home / "xdg/config"),
+        "XDG_CACHE_HOME": str(provider_home / "xdg/cache"),
     }
 
 

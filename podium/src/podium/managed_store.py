@@ -789,6 +789,41 @@ class ManagedStore:
                 raise ManagedConflict("stale_session_owner", "operation epoch changed")
             return dict(updated)
 
+    async def mark_checkpoint_processes_reaped(
+        self,
+        operation_id: str,
+        owner_epoch: int,
+    ) -> dict[str, Any]:
+        """Confirm process cleanup without replacing the trigger-staged result."""
+
+        operation_uuid = UUID(operation_id)
+        async with self._pool.acquire() as conn, conn.transaction():
+            row = await self._lock_owned_result_operation(conn, operation_uuid, owner_epoch)
+            if row is None:
+                raise ManagedConflict("not_found", "operation not found")
+            if row["owner_epoch"] != owner_epoch:
+                raise ManagedConflict("stale_session_owner", "operation epoch changed")
+            if row["state"] in TERMINAL_STATES or row["processes_reaped"]:
+                return dict(row)
+            if row["state"] != "checkpointing" or row["pending_result"] is None:
+                raise ManagedConflict(
+                    "checkpoint_not_ready", "operation has no pending checkpoint result"
+                )
+            updated = await conn.fetchrow(
+                """
+                UPDATE podium_runtime.managed_operations
+                   SET processes_reaped=TRUE,updated_at=now()
+                 WHERE enterprise_id=$1 AND operation_id=$2 AND owner_epoch=$3
+                 RETURNING *
+                """,
+                self.identity.enterprise_id,
+                operation_uuid,
+                owner_epoch,
+            )
+            if updated is None:
+                raise ManagedConflict("stale_session_owner", "operation epoch changed")
+            return dict(updated)
+
     async def set_phase(
         self,
         operation_id: str,
@@ -1042,6 +1077,78 @@ class ManagedStore:
             )
             if updated is None:
                 raise ManagedConflict("stale_session_owner", "operation epoch changed")
+            pending_jobs = pending.get("jobs")
+            if isinstance(pending_jobs, dict) and pending_jobs:
+                await conn.execute(
+                    """
+                    UPDATE podium_runtime.jobs AS job
+                       SET status=snapshot.value->>'status',
+                           stop_reason=snapshot.value->>'stop_reason',
+                           exit_code=(snapshot.value->>'exit_code')::bigint,
+                           error_code=snapshot.value->>'error_code',
+                           error_message=snapshot.value->>'error_message',
+                           usage_json=snapshot.value->>'usage_json',
+                           duration_ms=(snapshot.value->>'duration_ms')::bigint,
+                           finished_at=snapshot.value->>'finished_at',
+                           wait_kind=snapshot.value->>'wait_kind',
+                           waiting_request_json=snapshot.value->>'waiting_request_json',
+                           waiting_revision=snapshot.value->>'waiting_revision',
+                           output_failed=COALESCE(
+                               (snapshot.value->>'output_failed')::bigint, 0
+                           )
+                      FROM jsonb_each($3::jsonb) AS snapshot
+                     WHERE job.enterprise_id=$1
+                       AND job.turn_id=$2
+                       AND job.job_id=snapshot.key
+                    """,
+                    self.identity.enterprise_id,
+                    operation["turn_id"],
+                    json.dumps(pending_jobs),
+                )
+            pending_turn = pending.get("turn")
+            if isinstance(pending_turn, dict):
+                await conn.execute(
+                    """
+                    UPDATE podium_runtime.turns
+                       SET status=$3,
+                           stop_reason=$4,
+                           exit_code=$5,
+                           error_code=$6,
+                           error_message=$7,
+                           finished_at=$8,
+                           duration_ms=$9,
+                           usage_json=$10,
+                           response_text=$11
+                     WHERE enterprise_id=$1 AND turn_id=$2
+                    """,
+                    self.identity.enterprise_id,
+                    operation["turn_id"],
+                    pending_turn.get("status"),
+                    pending_turn.get("stop_reason"),
+                    pending_turn.get("exit_code"),
+                    pending_turn.get("error_code"),
+                    pending_turn.get("error_message"),
+                    pending_turn.get("finished_at"),
+                    pending_turn.get("duration_ms"),
+                    pending_turn.get("usage_json"),
+                    pending_turn.get("response_text"),
+                )
+            else:
+                await conn.execute(
+                    """
+                    UPDATE podium_runtime.turns
+                       SET status=$3,response_text=$4,error_code=$5,error_message=$6,
+                           finished_at=$7
+                     WHERE enterprise_id=$1 AND turn_id=$2
+                    """,
+                    self.identity.enterprise_id,
+                    operation["turn_id"],
+                    state,
+                    pending.get("response"),
+                    error_code,
+                    error_message,
+                    pending.get("finished_at"),
+                )
             return dict(updated)
 
     async def mark_checkpoint_failed(

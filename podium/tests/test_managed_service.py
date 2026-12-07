@@ -211,6 +211,10 @@ class FakeManagedStore:
         )
         return dict(self.row)
 
+    async def mark_checkpoint_processes_reaped(self, _operation_id, _owner_epoch):
+        self.row["processes_reaped"] = True
+        return dict(self.row)
+
     async def stage_result(self, _operation_id, _owner_epoch, **values):
         self.row.update(
             state="checkpointing",
@@ -315,7 +319,14 @@ class FakeProviderState:
         return RestoreResult(generation=None, bindings=())
 
     def environment(self, _session_id):
-        return {"CODEX_HOME": "/runtime/provider-home/codex"}
+        return {
+            "HOME": "/runtime/provider-home/home",
+            "CODEX_HOME": "/runtime/provider-home/codex",
+            "XDG_DATA_HOME": "/runtime/provider-home/xdg/data",
+            "XDG_STATE_HOME": "/runtime/provider-home/xdg/state",
+            "XDG_CONFIG_HOME": "/runtime/provider-home/xdg/config",
+            "XDG_CACHE_HOME": "/runtime/provider-home/xdg/cache",
+        }
 
     async def save(self, **_values):
         self.saved = True
@@ -427,6 +438,37 @@ async def test_terminal_turn_waits_for_process_reaping_before_staging_result():
 
 
 @pytest.mark.asyncio
+async def test_trigger_staged_result_is_preserved_when_process_cleanup_finishes():
+    deadline = (datetime.now(UTC) + timedelta(seconds=5)).isoformat()
+    managed_store = FakeManagedStore(deadline_at=deadline)
+    pending_result = {
+        "state": "completed",
+        "response": "done",
+        "error": None,
+        "finished_at": datetime.now(UTC).isoformat(),
+        "turn": {"status": "completed"},
+        "jobs": {"job-1": {"status": "incomplete"}},
+    }
+    managed_store.row.update(
+        state="checkpointing",
+        ever_spawned=True,
+        processes_reaped=False,
+        pending_result=pending_result,
+    )
+    service, _local_store, _manager = make_service(managed_store)
+
+    observed = await service.sync(
+        managed_store.row["operation_id"],
+        processes_reaped=True,
+    )
+
+    assert observed is not None
+    assert observed["state"] == "checkpointing"
+    assert observed["processes_reaped"] is True
+    assert observed["pending_result"] == pending_result
+
+
+@pytest.mark.asyncio
 async def test_managed_execution_restores_and_commits_provider_checkpoint():
     deadline = (datetime.now(UTC) + timedelta(milliseconds=30)).isoformat()
     managed_store = FakeManagedStore(deadline_at=deadline)
@@ -445,7 +487,14 @@ async def test_managed_execution_restores_and_commits_provider_checkpoint():
     assert managed_store.row["state"] == "cancelled"
     assert managed_store.row["checkpoint_generation"] == managed_store.committed_generation
     assert manager.context is not None
-    assert manager.context.spawn_env == {"CODEX_HOME": "/runtime/provider-home/codex"}
+    assert manager.context.spawn_env == {
+        "HOME": "/runtime/provider-home/home",
+        "CODEX_HOME": "/runtime/provider-home/codex",
+        "XDG_DATA_HOME": "/runtime/provider-home/xdg/data",
+        "XDG_STATE_HOME": "/runtime/provider-home/xdg/state",
+        "XDG_CONFIG_HOME": "/runtime/provider-home/xdg/config",
+        "XDG_CACHE_HOME": "/runtime/provider-home/xdg/cache",
+    }
 
 
 @pytest.mark.asyncio

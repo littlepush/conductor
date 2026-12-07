@@ -42,16 +42,19 @@ def test_postgres_schema_forces_enterprise_policies_and_owner_triggers() -> None
     assert "jobs_runtime_owner" in triggers
     assert "job_execution_records_runtime_owner" in triggers
     assert "turns_managed_terminal" in triggers
+    assert "turns_managed_terminal BEFORE UPDATE OF status" in triggers
+    assert "DROP TRIGGER IF EXISTS turns_managed_terminal" in triggers
     assert "runtime owner session is required" in _POSTGRES_SCHEMA_SQL
     assert "runtime owner epoch is required" in _POSTGRES_SCHEMA_SQL
     assert "UPDATE podium_runtime.managed_operations" in _POSTGRES_SCHEMA_SQL
-    assert "UPDATE podium_runtime.jobs" in _POSTGRES_SCHEMA_SQL
-    assert "UPDATE podium_runtime.events" in _POSTGRES_SCHEMA_SQL
+    assert "FROM podium_runtime.jobs AS job_row" in _POSTGRES_SCHEMA_SQL
     terminal_function = _POSTGRES_SCHEMA_SQL.split(
         "CREATE OR REPLACE FUNCTION podium_runtime.finalize_managed_turn()", 1
     )[1].split("$$;", 1)[0]
     assert "SET state='checkpointing'" in terminal_function
-    assert "pending_result=jsonb_build_object" in terminal_function
+    assert "'turn', to_jsonb(NEW)" in terminal_function
+    assert "'jobs', pending_jobs" in terminal_function
+    assert "NEW.status := OLD.status" in terminal_function
     assert "processes_reaped=TRUE" not in terminal_function
 
 
@@ -162,6 +165,8 @@ def test_checkpoint_commit_updates_pointer_bindings_and_result_in_one_transactio
     assert "checkpoint_manifest_sha256" in source
     assert "checkpoint_bindings" in source
     assert "UPDATE podium_runtime.managed_operations" in source
+    assert "UPDATE podium_runtime.jobs AS job" in source
+    assert "UPDATE podium_runtime.turns" in source
     assert "pending_result=NULL" in source
 
 

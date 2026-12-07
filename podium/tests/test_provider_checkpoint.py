@@ -36,6 +36,17 @@ async def test_checkpoint_round_trip_uses_local_provider_directories(tmp_path: P
     )
     home = first.provider_home(session_id)
     await first.restore(session_id, str(home), empty_reference(image_id))
+    environment = first.environment(session_id)
+    assert environment["HOME"] == str(home / "home")
+    assert environment["XDG_CACHE_HOME"] == str(home / "xdg/cache")
+    assert set(environment.values()) == {
+        str(home / "home"),
+        str(home / "codex"),
+        str(home / "xdg/data"),
+        str(home / "xdg/state"),
+        str(home / "xdg/config"),
+        str(home / "xdg/cache"),
+    }
     (home / "codex/session.json").write_text('{"thread":"one"}', encoding="utf-8")
     database = home / "xdg/data/opencode/opencode.db"
     database.parent.mkdir(parents=True)
