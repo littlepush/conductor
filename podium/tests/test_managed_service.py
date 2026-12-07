@@ -55,6 +55,7 @@ class FakeManager:
         self.local_store = local_store
         self.context: FakeContext | None = None
         self.spawned = False
+        self.start_calls = 0
 
     async def open_turn(self, *, session_id, turn_id, **_values):
         self.local_store.turns[turn_id] = {"turn_id": turn_id, "status": "pending"}
@@ -62,6 +63,8 @@ class FakeManager:
         return self.context
 
     def start_turn(self, ctx: FakeContext):
+        self.start_calls += 1
+
         async def run():
             if ctx.stop_requested:
                 self.local_store.turns[ctx.turn_id]["status"] = "cancelled"
@@ -73,6 +76,10 @@ class FakeManager:
 
         ctx.task = asyncio.create_task(run())
         return ctx.task
+
+    async def cancel_unstarted_turn(self, ctx: FakeContext):
+        ctx.request_stop("cancel")
+        self.local_store.turns[ctx.turn_id]["status"] = "cancelled"
 
     def active_turn_by_id(self, turn_id):
         return self.context if self.context and self.context.turn_id == turn_id else None
@@ -100,8 +107,9 @@ class FakeManagedStore:
         }
         self.mark_hook = None
         self.cancel_reasons: list[str] = []
-        self.answer_result = ({"accepted": None}, False)
+        self.answer_results = [({"accepted": None}, True)]
         self.finished_answers: list[tuple[str, bool]] = []
+        self.recovery_calls = 0
 
     async def get(self, _operation_id):
         return dict(self.row)
@@ -128,13 +136,16 @@ class FakeManagedStore:
         return dict(self.row), changed
 
     async def accept_answer(self, *_args):
-        return self.answer_result
+        if self.answer_results:
+            return self.answer_results.pop(0)
+        return {"accepted": None}, False
 
     async def finish_answer(self, answer_id, *, accepted, **_values):
         self.finished_answers.append((answer_id, accepted))
 
     async def recover_boot(self):
-        return None
+        self.recovery_calls += 1
+        return 0
 
     async def close(self):
         return None
@@ -162,19 +173,67 @@ def make_service(managed_store: FakeManagedStore):
 
 
 @pytest.mark.asyncio
-async def test_cancel_between_turn_creation_and_spawn_does_not_start_process():
+async def test_recovery_rechecks_old_boot_after_startup(monkeypatch):
+    deadline = (datetime.now(UTC) + timedelta(seconds=5)).isoformat()
+    managed_store = FakeManagedStore(deadline_at=deadline)
+    service, _local, _manager = make_service(managed_store)
+    monkeypatch.setattr("podium.managed_service.BOOT_RECOVERY_INTERVAL_SECONDS", 0.001)
+
+    await service.recover()
+    for _ in range(20):
+        if managed_store.recovery_calls >= 2:
+            break
+        await asyncio.sleep(0.001)
+    await service.close()
+
+    assert managed_store.recovery_calls >= 2
+
+
+@pytest.mark.asyncio
+async def test_cancel_cannot_finish_between_spawn_marker_and_start():
     deadline = (datetime.now(UTC) + timedelta(seconds=5)).isoformat()
     managed_store = FakeManagedStore(deadline_at=deadline)
     service, _local, manager = make_service(managed_store)
 
-    async def cancel_during_mark():
-        await service.cancel(managed_store.row["operation_id"], "user_cancelled")
+    mark_entered = asyncio.Event()
+    release_mark = asyncio.Event()
 
-    managed_store.mark_hook = cancel_during_mark
+    async def pause_during_mark():
+        mark_entered.set()
+        await release_mark.wait()
+
+    managed_store.mark_hook = pause_during_mark
+    launch_task = asyncio.create_task(
+        service._launch(managed_store.row["operation_id"], task_body(deadline), 2)
+    )
+    await mark_entered.wait()
+    cancel_task = asyncio.create_task(
+        service.cancel(managed_store.row["operation_id"], "user_cancelled")
+    )
+    await asyncio.sleep(0)
+
+    assert cancel_task.done() is False
+    assert manager.start_calls == 0
+
+    release_mark.set()
+    await cancel_task
+    await launch_task
+
+    assert manager.start_calls == 1
+    assert managed_store.row["state"] == "cancelled"
+
+
+@pytest.mark.asyncio
+async def test_confirmed_cancel_never_enters_turn_runner():
+    deadline = (datetime.now(UTC) + timedelta(seconds=5)).isoformat()
+    managed_store = FakeManagedStore(deadline_at=deadline)
+    managed_store.row.update(state="cancelled", processes_reaped=True)
+    service, _local, manager = make_service(managed_store)
+
     await service._launch(managed_store.row["operation_id"], task_body(deadline), 2)
 
+    assert manager.start_calls == 0
     assert manager.spawned is False
-    assert managed_store.row["state"] == "cancelled"
 
 
 @pytest.mark.asyncio
@@ -191,7 +250,7 @@ async def test_managed_deadline_cancels_without_site_request():
 
 
 @pytest.mark.asyncio
-async def test_pending_answer_retry_submits_again(monkeypatch):
+async def test_new_answer_submits_once(monkeypatch):
     deadline = (datetime.now(UTC) + timedelta(seconds=5)).isoformat()
     managed_store = FakeManagedStore(deadline_at=deadline)
     managed_store.row.update(state="waiting_input", waiting_revision="wait-1")
@@ -215,6 +274,46 @@ async def test_pending_answer_retry_submits_again(monkeypatch):
     monkeypatch.setattr("podium.managed_service.submit_human_input_value", submit)
     answer_id = str(uuid4())
     await service.answer(managed_store.row["operation_id"], answer_id, "wait-1", {"text": "yes"}, 2)
+
+    assert submitted == 1
+    assert managed_store.finished_answers == [(answer_id, True)]
+
+
+@pytest.mark.asyncio
+async def test_pending_answer_duplicate_does_not_submit_twice(monkeypatch):
+    deadline = (datetime.now(UTC) + timedelta(seconds=5)).isoformat()
+    managed_store = FakeManagedStore(deadline_at=deadline)
+    managed_store.row.update(state="waiting_input", waiting_revision="wait-1")
+    service, local_store, _manager = make_service(managed_store)
+    local_store.turns[managed_store.row["turn_id"]] = {
+        "turn_id": managed_store.row["turn_id"],
+        "status": "running",
+    }
+    local_store.waiting = {
+        "waiting_revision": "wait-1",
+        "waiting_request_json": "{}",
+    }
+    submit_entered = asyncio.Event()
+    release_submit = asyncio.Event()
+    submitted = 0
+
+    async def submit(*_args, **_kwargs):
+        nonlocal submitted
+        submitted += 1
+        submit_entered.set()
+        await release_submit.wait()
+        local_store.waiting = None
+        return HumanInputResult(status=202, payload={"status": "accepted"})
+
+    monkeypatch.setattr("podium.managed_service.submit_human_input_value", submit)
+    answer_id = str(uuid4())
+    first = asyncio.create_task(
+        service.answer(managed_store.row["operation_id"], answer_id, "wait-1", {"text": "yes"}, 2)
+    )
+    await submit_entered.wait()
+    await service.answer(managed_store.row["operation_id"], answer_id, "wait-1", {"text": "yes"}, 2)
+    release_submit.set()
+    await first
 
     assert submitted == 1
     assert managed_store.finished_answers == [(answer_id, True)]

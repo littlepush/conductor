@@ -142,6 +142,27 @@ def test_validate_prompt_blocks() -> None:
 
 
 @pytest.mark.asyncio
+async def test_cancel_unstarted_turn_never_runs_process(podium_config) -> None:
+    async with running_podium(podium_config) as pod:
+        session_id = await make_session(pod.store)
+        ctx = await pod.turn_manager.open_turn(
+            session_id=session_id,
+            provider="fake",
+            workdir="/tmp/x",
+            prompt_blocks=[{"type": "text", "text": "hi"}],
+        )
+
+        await pod.turn_manager.cancel_unstarted_turn(ctx)
+
+        turn = await pod.store.get_turn(ctx.turn_id)
+        job = await pod.store.get_job(ctx.job_id)
+        assert turn["status"] == "cancelled"
+        assert job["status"] == "cancelled"
+        assert pod.turn_manager.active_turn_by_id(ctx.turn_id) is None
+        assert ctx.task is None
+
+
+@pytest.mark.asyncio
 async def test_spawn_failure_marks_failed(podium_config) -> None:
     """baton_exec does not exist -> turn failed (error_code=spawn_failed) + the active mapping is released."""
     from dataclasses import replace as dc_replace

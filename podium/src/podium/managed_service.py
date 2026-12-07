@@ -16,6 +16,8 @@ from podium.managed_store import TERMINAL_STATES, ManagedConflict, ManagedStore,
 
 logger = logging.getLogger("podium.managed")
 
+BOOT_RECOVERY_INTERVAL_SECONDS = 1.0
+
 
 class ManagedService:
     """Connect durable managed admission to the existing turn executor."""
@@ -24,11 +26,28 @@ class ManagedService:
         self.app = app
         self.store = managed_store
         self._tasks: dict[str, asyncio.Task] = {}
+        self._operation_locks: dict[str, asyncio.Lock] = {}
+        self._recovery_task: asyncio.Task | None = None
 
     async def recover(self) -> None:
         await self.store.recover_boot()
+        self._recovery_task = asyncio.create_task(self._recover_confirmed_boots())
+
+    async def _recover_confirmed_boots(self) -> None:
+        while True:
+            await asyncio.sleep(BOOT_RECOVERY_INTERVAL_SECONDS)
+            try:
+                await self.store.recover_boot()
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.exception("managed boot recovery check failed")
 
     async def close(self) -> None:
+        if self._recovery_task is not None:
+            self._recovery_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await self._recovery_task
         if self._tasks:
             await asyncio.gather(*self._tasks.values(), return_exceptions=True)
         await self.store.close()
@@ -50,7 +69,16 @@ class ManagedService:
             return
         task = asyncio.create_task(self._launch(operation_id, body, owner_epoch))
         self._tasks[operation_id] = task
-        task.add_done_callback(lambda _task: self._tasks.pop(operation_id, None))
+        task.add_done_callback(lambda _task: self._task_done(operation_id))
+
+    def _operation_lock(self, operation_id: str) -> asyncio.Lock:
+        return self._operation_locks.setdefault(operation_id, asyncio.Lock())
+
+    def _task_done(self, operation_id: str) -> None:
+        self._tasks.pop(operation_id, None)
+        lock = self._operation_locks.get(operation_id)
+        if lock is not None and not lock.locked():
+            self._operation_locks.pop(operation_id, None)
 
     async def _local_session(self, body: dict[str, Any], session_id: str) -> str:
         from podium.appkeys import KEY_STORE
@@ -89,17 +117,16 @@ class ManagedService:
                 model=body["model"],
                 turn_id=row["turn_id"],
             )
-            try:
-                await self.store.mark_spawned(operation_id, owner_epoch)
-            except ManagedConflict as exc:
-                ctx.request_stop(exc.code)
-                cleanup_task = manager.start_turn(ctx)
-                await cleanup_task
-                if exc.code == "operation_cancelled":
-                    await self.sync(operation_id)
-                    return
-                raise
-            task = manager.start_turn(ctx)
+            async with self._operation_lock(operation_id):
+                try:
+                    await self.store.mark_spawned(operation_id, owner_epoch)
+                except ManagedConflict as exc:
+                    await manager.cancel_unstarted_turn(ctx)
+                    if exc.code == "operation_cancelled":
+                        await self.sync(operation_id)
+                        return
+                    raise
+                task = manager.start_turn(ctx)
             deadline = datetime.fromisoformat(body["deadline_at"].replace("Z", "+00:00"))
             while not task.done():
                 await self.sync(operation_id)
@@ -186,15 +213,16 @@ class ManagedService:
     async def cancel(self, operation_id: str, reason: str) -> dict[str, Any]:
         from podium.appkeys import KEY_TURN_MANAGER
 
-        row, changed = await self.store.cancel(operation_id, reason)
-        if changed and row.get("turn_id") and row["state"] not in TERMINAL_STATES:
-            manager = self.app[KEY_TURN_MANAGER]
-            ctx = manager.active_turn_by_id(row["turn_id"])
-            if ctx is not None:
-                await manager.cancel(ctx)
-                synced = await self.sync(operation_id)
-                if synced is not None:
-                    row = synced
+        async with self._operation_lock(operation_id):
+            row, changed = await self.store.cancel(operation_id, reason)
+            if changed and row.get("turn_id") and row["state"] not in TERMINAL_STATES:
+                manager = self.app[KEY_TURN_MANAGER]
+                ctx = manager.active_turn_by_id(row["turn_id"])
+                if ctx is not None:
+                    await manager.cancel(ctx)
+                    synced = await self.sync(operation_id)
+                    if synced is not None:
+                        row = synced
         return row
 
     async def answer(
@@ -210,64 +238,48 @@ class ManagedService:
         row = await self.sync(operation_id)
         if row is None:
             raise ManagedConflict("not_found", "operation not found")
-        answer_result, created = await self.store.accept_answer(
+        answer_result, deliver = await self.store.accept_answer(
             operation_id, answer_id, waiting_revision, answer, owner_epoch
         )
-        if not created and answer_result.get("accepted") is False:
+        if answer_result.get("accepted") is False:
             raise ManagedConflict(
                 answer_result.get("code") or "answer_rejected",
                 answer_result.get("message") or "the answer was rejected",
             )
-        local_store = self.app[KEY_STORE]
-        waiting = await local_store.get_waiting_human_job(row["turn_id"])
-        if not created and answer_result.get("accepted") is None and waiting is None:
-            accepted = row["state"] not in TERMINAL_STATES
-            await self.store.finish_answer(
-                answer_id,
-                owner_epoch=owner_epoch,
-                accepted=accepted,
-                code=None if accepted else "not_waiting",
-                message=None if accepted else "the operation ended before the answer was applied",
-            )
-            if not accepted:
-                raise ManagedConflict(
-                    "not_waiting", "the operation ended before the answer was applied"
-                )
+        if not deliver:
             current = await self.store.get(operation_id)
             assert current is not None
             return current
+        local_store = self.app[KEY_STORE]
+        waiting = await local_store.get_waiting_human_job(row["turn_id"])
         if waiting is None or waiting.get("waiting_revision") != waiting_revision:
-            if created or answer_result.get("accepted") is None:
-                await self.store.finish_answer(
-                    answer_id,
-                    owner_epoch=owner_epoch,
-                    accepted=False,
-                    code="not_waiting",
-                    message="the local turn is no longer waiting",
-                )
+            await self.store.finish_answer(
+                answer_id,
+                owner_epoch=owner_epoch,
+                accepted=False,
+                code="not_waiting",
+                message="the local turn is no longer waiting",
+            )
             raise ManagedConflict("not_waiting", "the local turn is no longer waiting")
-        if created or answer_result.get("accepted") is None:
-            result = await submit_human_input_value(
-                self.app, row["session_id"], row["turn_id"], answer
+        result = await submit_human_input_value(self.app, row["session_id"], row["turn_id"], answer)
+        if result.status >= 400:
+            code = result.payload.get("error", {}).get("code", "answer_rejected")
+            message = result.payload.get("error", {}).get("message", code)
+            await self.store.finish_answer(
+                answer_id,
+                owner_epoch=owner_epoch,
+                accepted=False,
+                code=code,
+                message=message,
             )
-            if result.status >= 400:
-                code = result.payload.get("error", {}).get("code", "answer_rejected")
-                message = result.payload.get("error", {}).get("message", code)
-                await self.store.finish_answer(
-                    answer_id,
-                    owner_epoch=owner_epoch,
-                    accepted=False,
-                    code=code,
-                    message=message,
-                )
-                raise ManagedConflict(code, message)
-            await self.store.finish_answer(answer_id, owner_epoch=owner_epoch, accepted=True)
-            await self.store.update_operation(
-                operation_id,
-                row["owner_epoch"],
-                state="running",
-                processes_reaped=False,
-            )
+            raise ManagedConflict(code, message)
+        await self.store.finish_answer(answer_id, owner_epoch=owner_epoch, accepted=True)
+        await self.store.update_operation(
+            operation_id,
+            row["owner_epoch"],
+            state="running",
+            processes_reaped=False,
+        )
         current = await self.store.get(operation_id)
         assert current is not None
         return current

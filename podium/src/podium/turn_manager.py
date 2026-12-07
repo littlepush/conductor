@@ -1120,6 +1120,20 @@ class TurnManager:
         ctx.task = asyncio.get_running_loop().create_task(self._run_turn(ctx))
         return ctx.task
 
+    async def cancel_unstarted_turn(self, ctx: ActiveTurn) -> None:
+        """Cancel a registered turn without entering the process runner."""
+        if ctx.task is not None:
+            raise RuntimeError(f"turn already started: {ctx.turn_id}")
+        ctx.request_stop("user_cancel")
+        finished_at = now_ts()
+        if ctx.job_id is not None:
+            await self._store.update_job(
+                ctx.job_id,
+                status="cancelled",
+                finished_at=finished_at,
+            )
+        await self._finalize(ctx, status="cancelled")
+
     async def _open_turn_locked(
         self,
         *,

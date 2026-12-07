@@ -60,11 +60,65 @@ class ManagedStore:
         await self._pool.close()
 
     async def init_schema(self) -> None:
-        """Create only the C2 protocol tables; C4 owns the existing runtime tables."""
+        """Create the C2 protocol records and its native session/turn parents."""
         async with self._pool.acquire() as conn:
             await conn.execute(
                 """
                 CREATE SCHEMA IF NOT EXISTS podium_runtime;
+                CREATE TABLE IF NOT EXISTS podium_runtime.sessions (
+                    enterprise_id UUID NOT NULL,
+                    session_id TEXT NOT NULL,
+                    title TEXT NOT NULL DEFAULT '',
+                    default_provider TEXT,
+                    default_workdir TEXT,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    default_model TEXT,
+                    title_source TEXT NOT NULL DEFAULT 'derived',
+                    PRIMARY KEY (enterprise_id, session_id)
+                );
+                CREATE TABLE IF NOT EXISTS podium_runtime.turns (
+                    enterprise_id UUID NOT NULL,
+                    turn_id TEXT NOT NULL,
+                    session_id TEXT NOT NULL,
+                    provider TEXT,
+                    agent TEXT,
+                    thought_level TEXT,
+                    workdir TEXT NOT NULL,
+                    prompt_json TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    stop_reason TEXT,
+                    exit_code BIGINT,
+                    baton_instance TEXT,
+                    baton_version TEXT,
+                    agent_session_id TEXT,
+                    error_code TEXT,
+                    error_message TEXT,
+                    created_at TEXT NOT NULL,
+                    started_at TEXT,
+                    finished_at TEXT,
+                    duration_ms BIGINT,
+                    usage_json TEXT,
+                    prompt_summary TEXT,
+                    open_tool_calls_json TEXT,
+                    mode TEXT NOT NULL DEFAULT 'single',
+                    template_name TEXT,
+                    template_version BIGINT,
+                    template_json TEXT,
+                    response_text TEXT,
+                    resumed_from TEXT,
+                    model TEXT,
+                    auto_choose_enabled BIGINT NOT NULL DEFAULT 0,
+                    input_source TEXT,
+                    original_requirement_turn_id TEXT,
+                    timing_state_json TEXT,
+                    timing_json TEXT,
+                    PRIMARY KEY (enterprise_id, turn_id),
+                    FOREIGN KEY (enterprise_id, session_id)
+                        REFERENCES podium_runtime.sessions (enterprise_id, session_id)
+                );
+                CREATE INDEX IF NOT EXISTS turns_enterprise_session_created
+                    ON podium_runtime.turns (enterprise_id, session_id, created_at);
                 CREATE TABLE IF NOT EXISTS podium_runtime.managed_sessions (
                     enterprise_id UUID NOT NULL,
                     site_session_id UUID NOT NULL,
@@ -123,6 +177,7 @@ class ManagedStore:
                     waiting_revision UUID NOT NULL,
                     request_hash BYTEA NOT NULL,
                     result_json JSONB NOT NULL,
+                    delivery_boot_id UUID,
                     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
                     PRIMARY KEY (enterprise_id, answer_id),
                     FOREIGN KEY (enterprise_id, operation_id)
@@ -130,6 +185,24 @@ class ManagedStore:
                         (enterprise_id, operation_id)
                 );
                 """
+            )
+            await conn.execute(
+                """ALTER TABLE podium_runtime.managed_answers
+                       ADD COLUMN IF NOT EXISTS delivery_boot_id UUID"""
+            )
+            await conn.execute(
+                """
+                UPDATE podium_runtime.managed_answers AS answer
+                   SET delivery_boot_id=operation.boot_id
+                  FROM podium_runtime.managed_operations AS operation
+                 WHERE answer.enterprise_id=operation.enterprise_id
+                   AND answer.operation_id=operation.operation_id
+                   AND answer.delivery_boot_id IS NULL
+                """
+            )
+            await conn.execute(
+                """ALTER TABLE podium_runtime.managed_answers
+                       ALTER COLUMN delivery_boot_id SET NOT NULL"""
             )
 
     async def _lock_instance(
@@ -294,7 +367,43 @@ class ManagedStore:
 
             safe_body = dict(body)
             safe_body["llm"] = {**body["llm"], "api_key": "[redacted]"}
-            podium_turn_id = new_turn_id()
+            podium_turn_id = None if expired else new_turn_id()
+            if not expired:
+                created_at = await conn.fetchval("SELECT now()::text")
+                await conn.execute(
+                    """
+                    INSERT INTO podium_runtime.sessions
+                        (enterprise_id,session_id,title,default_provider,default_workdir,
+                         created_at,updated_at,default_model)
+                    VALUES ($1,$2,$3,$4,$5,$6,$6,$7)
+                    ON CONFLICT (enterprise_id,session_id) DO NOTHING
+                    """,
+                    self.identity.enterprise_id,
+                    podium_session_id,
+                    body["text"][:50],
+                    body["provider"],
+                    body["workdir"],
+                    created_at,
+                    body["model"],
+                )
+                await conn.execute(
+                    """
+                    INSERT INTO podium_runtime.turns
+                        (enterprise_id,turn_id,session_id,provider,agent,thought_level,
+                         workdir,prompt_json,status,created_at,model,input_source)
+                    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'pending',$9,$10,'user')
+                    """,
+                    self.identity.enterprise_id,
+                    podium_turn_id,
+                    podium_session_id,
+                    body["provider"],
+                    body.get("agent"),
+                    body.get("thought_level"),
+                    body["workdir"],
+                    json.dumps([{"type": "text", "text": body["text"]}], ensure_ascii=False),
+                    created_at,
+                    body["model"],
+                )
             row = await conn.fetchrow(
                 """
                 INSERT INTO podium_runtime.managed_operations
@@ -368,6 +477,15 @@ class ManagedStore:
             )
             if updated is None:
                 raise ManagedConflict("stale_session_owner", "operation epoch changed")
+            await conn.execute(
+                """
+                UPDATE podium_runtime.turns
+                   SET status='running',started_at=COALESCE(started_at,now()::text)
+                 WHERE enterprise_id=$1 AND turn_id=$2
+                """,
+                self.identity.enterprise_id,
+                updated["turn_id"],
+            )
             return dict(updated)
 
     async def update_operation(
@@ -425,6 +543,30 @@ class ManagedStore:
             )
             if updated is None:
                 raise ManagedConflict("stale_session_owner", "operation epoch changed")
+            turn_status = {
+                "accepted": "pending",
+                "running": "running",
+                "waiting_input": "running",
+                "checkpointing": "running",
+            }.get(state, state)
+            await conn.execute(
+                """
+                UPDATE podium_runtime.turns
+                   SET status=$3,response_text=$4,error_code=$5,error_message=$6,
+                       finished_at=CASE WHEN $3=ANY($7::text[]) THEN now()::text
+                                        ELSE finished_at END
+                 WHERE enterprise_id=$1 AND turn_id=(
+                       SELECT turn_id FROM podium_runtime.managed_operations
+                        WHERE enterprise_id=$1 AND operation_id=$2)
+                """,
+                self.identity.enterprise_id,
+                operation_uuid,
+                turn_status,
+                response,
+                error_code,
+                error_message,
+                list(TERMINAL_STATES),
+            )
             return dict(updated)
 
     async def cancel(self, operation_id: str, reason: str) -> tuple[dict[str, Any], bool]:
@@ -462,6 +604,18 @@ class ManagedStore:
                     reaped,
                     reason,
                 )
+                if row["turn_id"] is not None:
+                    await conn.execute(
+                        """
+                        UPDATE podium_runtime.turns
+                           SET status='cancelled',error_code=$3,finished_at=now()::text
+                         WHERE enterprise_id=$1 AND turn_id=$2 AND $4::boolean
+                        """,
+                        self.identity.enterprise_id,
+                        row["turn_id"],
+                        row["error_code"],
+                        row["state"] == "cancelled",
+                    )
                 return dict(row), True
 
             # The Site task is the authority for an unknown operation cancel.
@@ -543,7 +697,35 @@ class ManagedStore:
                 duplicate_result = duplicate["result_json"]
                 if isinstance(duplicate_result, str):
                     duplicate_result = json.loads(duplicate_result)
-                return dict(duplicate_result), False
+                if duplicate_result.get("accepted") is not None:
+                    return dict(duplicate_result), False
+                if duplicate["delivery_boot_id"] == self.identity.boot_id:
+                    return dict(duplicate_result), False
+                if (
+                    operation["state"] != "waiting_input"
+                    or operation["waiting_revision"] != waiting_uuid
+                ):
+                    result = {
+                        "accepted": False,
+                        "code": "not_waiting",
+                        "message": "the waiting revision is no longer current",
+                    }
+                    await conn.execute(
+                        """UPDATE podium_runtime.managed_answers SET result_json=$3
+                            WHERE enterprise_id=$1 AND answer_id=$2""",
+                        self.identity.enterprise_id,
+                        answer_uuid,
+                        json.dumps(result),
+                    )
+                    return result, False
+                await conn.execute(
+                    """UPDATE podium_runtime.managed_answers SET delivery_boot_id=$3
+                        WHERE enterprise_id=$1 AND answer_id=$2""",
+                    self.identity.enterprise_id,
+                    answer_uuid,
+                    self.identity.boot_id,
+                )
+                return dict(duplicate_result), True
             if (
                 operation["state"] != "waiting_input"
                 or operation["waiting_revision"] != waiting_uuid
@@ -553,8 +735,9 @@ class ManagedStore:
             await conn.execute(
                 """
                 INSERT INTO podium_runtime.managed_answers
-                    (enterprise_id,answer_id,operation_id,waiting_revision,request_hash,result_json)
-                VALUES ($1,$2,$3,$4,$5,$6)
+                    (enterprise_id,answer_id,operation_id,waiting_revision,request_hash,
+                     result_json,delivery_boot_id)
+                VALUES ($1,$2,$3,$4,$5,$6,$7)
                 """,
                 self.identity.enterprise_id,
                 answer_uuid,
@@ -562,6 +745,7 @@ class ManagedStore:
                 waiting_uuid,
                 digest,
                 json.dumps(result),
+                self.identity.boot_id,
             )
             return result, True
 
@@ -602,9 +786,76 @@ class ManagedStore:
                 json.dumps(result),
             )
 
-    async def recover_boot(self) -> None:
-        """Keep old-boot reservations until Site confirms that the old process stopped."""
-        return None
+    async def recover_boot(self) -> int:
+        """Finish started old-boot operations after Site records the new owner boot."""
+        recovered = 0
+        async with self._pool.acquire() as conn, conn.transaction():
+            await self._lock_instance(conn, require_active=False)
+            operation_ids = await conn.fetch(
+                """
+                SELECT operation_id
+                  FROM podium_runtime.managed_operations
+                 WHERE enterprise_id=$1 AND instance_id=$2 AND boot_id<>$3
+                   AND ever_spawned=TRUE AND state=ANY($4::text[])
+                 ORDER BY created_at
+                """,
+                self.identity.enterprise_id,
+                self.identity.instance_id,
+                self.identity.boot_id,
+                list(ACTIVE_STATES),
+            )
+            for candidate in operation_ids:
+                operation = await conn.fetchrow(
+                    """SELECT * FROM podium_runtime.managed_operations
+                        WHERE enterprise_id=$1 AND operation_id=$2 FOR UPDATE""",
+                    self.identity.enterprise_id,
+                    candidate["operation_id"],
+                )
+                if operation is None or operation["state"] not in ACTIVE_STATES:
+                    continue
+                owner = await conn.fetchrow(
+                    """
+                    SELECT owner_instance_id,owner_boot_id,owner_epoch
+                      FROM enterprise_agent_sessions
+                     WHERE enterprise_id=$1 AND id=$2
+                     FOR UPDATE
+                    """,
+                    self.identity.enterprise_id,
+                    operation["site_session_id"],
+                )
+                if (
+                    owner is None
+                    or owner["owner_instance_id"] != self.identity.instance_id
+                    or owner["owner_boot_id"] != self.identity.boot_id
+                    or owner["owner_epoch"] < operation["owner_epoch"]
+                ):
+                    continue
+                await conn.execute(
+                    """
+                    UPDATE podium_runtime.managed_operations
+                       SET state='incomplete',phase=NULL,processes_reaped=TRUE,
+                           error_code='server_restarted',
+                           error_message='the previous instance boot stopped during execution',
+                           updated_at=now()
+                     WHERE enterprise_id=$1 AND operation_id=$2
+                    """,
+                    self.identity.enterprise_id,
+                    operation["operation_id"],
+                )
+                if operation["turn_id"] is not None:
+                    await conn.execute(
+                        """
+                        UPDATE podium_runtime.turns
+                           SET status='incomplete',error_code='server_restarted',
+                               error_message='the previous instance boot stopped during execution',
+                               finished_at=now()::text
+                         WHERE enterprise_id=$1 AND turn_id=$2
+                        """,
+                        self.identity.enterprise_id,
+                        operation["turn_id"],
+                    )
+                recovered += 1
+        return recovered
 
     async def runtime_counts(self) -> dict[str, int]:
         async with self._pool.acquire() as conn:
