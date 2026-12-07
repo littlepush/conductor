@@ -13,6 +13,7 @@ from uuid import uuid4
 from podium.api.turns import submit_human_input_value
 from podium.ids import now_ts
 from podium.managed_store import TERMINAL_STATES, ManagedConflict, ManagedStore, request_hash
+from podium.metadata_service import MetadataCollectError
 
 logger = logging.getLogger("podium.managed")
 
@@ -95,6 +96,60 @@ class ManagedService:
             )
         return session_id
 
+    async def _validate_agent(
+        self, operation_id: str, body: dict[str, Any], row: dict[str, Any]
+    ) -> bool:
+        agent = body.get("agent")
+        if agent is None:
+            return True
+        from podium.appkeys import KEY_METADATA
+
+        try:
+            result = await self.app[KEY_METADATA].collect(body["provider"])
+        except MetadataCollectError as exc:
+            await self.store.update_operation(
+                operation_id,
+                row["owner_epoch"],
+                state="failed",
+                processes_reaped=True,
+                error_code="agent_metadata_unavailable",
+                error_message=exc.message,
+            )
+            return False
+        entry = result.envelope
+        agents = entry.get("agents") if isinstance(entry, dict) else None
+        if (
+            not isinstance(entry, dict)
+            or entry.get("ok") is not True
+            or not isinstance(agents, list)
+        ):
+            await self.store.update_operation(
+                operation_id,
+                row["owner_epoch"],
+                state="failed",
+                processes_reaped=True,
+                error_code="agent_metadata_unavailable",
+                error_message="provider agent metadata is unavailable",
+            )
+            return False
+        found = any(
+            isinstance(candidate, dict)
+            and candidate.get("id") == agent
+            and candidate.get("kind") == "primary"
+            for candidate in agents
+        )
+        if found:
+            return True
+        await self.store.update_operation(
+            operation_id,
+            row["owner_epoch"],
+            state="failed",
+            processes_reaped=True,
+            error_code="agent_not_found",
+            error_message=f"agent is not an available primary agent of provider {body['provider']}",
+        )
+        return False
+
     async def _launch(self, operation_id: str, body: dict[str, Any], owner_epoch: int) -> None:
         from podium.appkeys import KEY_STORE, KEY_TURN_MANAGER
 
@@ -102,6 +157,8 @@ class ManagedService:
             row = await self.store.get(operation_id)
             if row is None or not row.get("session_id") or not row.get("turn_id"):
                 raise ManagedConflict("not_found", "managed execution identity is missing")
+            if not await self._validate_agent(operation_id, body, row):
+                return
             session_id = await self._local_session(body, row["session_id"])
             manager = self.app[KEY_TURN_MANAGER]
             local_store = self.app[KEY_STORE]
@@ -238,7 +295,7 @@ class ManagedService:
         row = await self.sync(operation_id)
         if row is None:
             raise ManagedConflict("not_found", "operation not found")
-        answer_result, deliver = await self.store.accept_answer(
+        answer_result, delivery_token = await self.store.accept_answer(
             operation_id, answer_id, waiting_revision, answer, owner_epoch
         )
         if answer_result.get("accepted") is False:
@@ -246,40 +303,55 @@ class ManagedService:
                 answer_result.get("code") or "answer_rejected",
                 answer_result.get("message") or "the answer was rejected",
             )
-        if not deliver:
+        if delivery_token is None:
             current = await self.store.get(operation_id)
             assert current is not None
             return current
-        local_store = self.app[KEY_STORE]
-        waiting = await local_store.get_waiting_human_job(row["turn_id"])
-        if waiting is None or waiting.get("waiting_revision") != waiting_revision:
-            await self.store.finish_answer(
-                answer_id,
-                owner_epoch=owner_epoch,
-                accepted=False,
-                code="not_waiting",
-                message="the local turn is no longer waiting",
+        delivery_finished = False
+        try:
+            local_store = self.app[KEY_STORE]
+            waiting = await local_store.get_waiting_human_job(row["turn_id"])
+            if waiting is None or waiting.get("waiting_revision") != waiting_revision:
+                await self.store.finish_answer(
+                    answer_id,
+                    owner_epoch=owner_epoch,
+                    delivery_token=delivery_token,
+                    accepted=False,
+                    code="not_waiting",
+                    message="the local turn is no longer waiting",
+                )
+                delivery_finished = True
+                raise ManagedConflict("not_waiting", "the local turn is no longer waiting")
+            result = await submit_human_input_value(
+                self.app, row["session_id"], row["turn_id"], answer
             )
-            raise ManagedConflict("not_waiting", "the local turn is no longer waiting")
-        result = await submit_human_input_value(self.app, row["session_id"], row["turn_id"], answer)
-        if result.status >= 400:
-            code = result.payload.get("error", {}).get("code", "answer_rejected")
-            message = result.payload.get("error", {}).get("message", code)
+            if result.status >= 400:
+                code = result.payload.get("error", {}).get("code", "answer_rejected")
+                message = result.payload.get("error", {}).get("message", code)
+                await self.store.finish_answer(
+                    answer_id,
+                    owner_epoch=owner_epoch,
+                    delivery_token=delivery_token,
+                    accepted=False,
+                    code=code,
+                    message=message,
+                )
+                delivery_finished = True
+                raise ManagedConflict(code, message)
             await self.store.finish_answer(
-                answer_id,
-                owner_epoch=owner_epoch,
-                accepted=False,
-                code=code,
-                message=message,
+                answer_id, owner_epoch=owner_epoch, delivery_token=delivery_token, accepted=True
             )
-            raise ManagedConflict(code, message)
-        await self.store.finish_answer(answer_id, owner_epoch=owner_epoch, accepted=True)
-        await self.store.update_operation(
-            operation_id,
-            row["owner_epoch"],
-            state="running",
-            processes_reaped=False,
-        )
+            delivery_finished = True
+            await self.store.update_operation(
+                operation_id,
+                row["owner_epoch"],
+                state="running",
+                processes_reaped=False,
+            )
+        finally:
+            if not delivery_finished:
+                with contextlib.suppress(Exception):
+                    await self.store.release_answer(answer_id, delivery_token)
         current = await self.store.get(operation_id)
         assert current is not None
         return current

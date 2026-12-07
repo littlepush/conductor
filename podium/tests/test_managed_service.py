@@ -9,9 +9,10 @@ import pytest
 from aiohttp import web
 
 from podium.api.turns import HumanInputResult
-from podium.appkeys import KEY_STORE, KEY_TURN_MANAGER
+from podium.appkeys import KEY_METADATA, KEY_STORE, KEY_TURN_MANAGER
 from podium.managed_service import ManagedService
 from podium.managed_store import ManagedConflict
+from podium.metadata_service import CollectResult, MetadataCollectError
 
 
 @dataclass
@@ -32,6 +33,10 @@ class FakeLocalStore:
         self.sessions: set[str] = set()
         self.turns: dict[str, dict] = {}
         self.waiting: dict | None = None
+        self.waiting_calls = 0
+        self.block_waiting_call: int | None = None
+        self.waiting_blocked = asyncio.Event()
+        self.release_waiting = asyncio.Event()
 
     async def get_session(self, session_id):
         return {"session_id": session_id} if session_id in self.sessions else None
@@ -47,6 +52,10 @@ class FakeLocalStore:
         return True
 
     async def get_waiting_human_job(self, _turn_id):
+        self.waiting_calls += 1
+        if self.waiting_calls == self.block_waiting_call:
+            self.waiting_blocked.set()
+            await self.release_waiting.wait()
         return self.waiting
 
 
@@ -107,8 +116,9 @@ class FakeManagedStore:
         }
         self.mark_hook = None
         self.cancel_reasons: list[str] = []
-        self.answer_results = [({"accepted": None}, True)]
+        self.answer_results = [({"accepted": None}, "delivery-1")]
         self.finished_answers: list[tuple[str, bool]] = []
+        self.released_answers: list[tuple[str, str]] = []
         self.recovery_calls = 0
 
     async def get(self, _operation_id):
@@ -138,10 +148,13 @@ class FakeManagedStore:
     async def accept_answer(self, *_args):
         if self.answer_results:
             return self.answer_results.pop(0)
-        return {"accepted": None}, False
+        return {"accepted": None}, None
 
     async def finish_answer(self, answer_id, *, accepted, **_values):
         self.finished_answers.append((answer_id, accepted))
+
+    async def release_answer(self, answer_id, delivery_token):
+        self.released_answers.append((answer_id, delivery_token))
 
     async def recover_boot(self):
         self.recovery_calls += 1
@@ -163,12 +176,25 @@ def task_body(deadline_at: str) -> dict:
     }
 
 
-def make_service(managed_store: FakeManagedStore):
+class FakeMetadata:
+    def __init__(self, entry=None, error: MetadataCollectError | None = None) -> None:
+        self.entry = entry
+        self.error = error
+
+    async def collect(self, _provider):
+        if self.error is not None:
+            raise self.error
+        return CollectResult(cache_status="hit", envelope=self.entry)
+
+
+def make_service(managed_store: FakeManagedStore, *, metadata=None):
     app = web.Application()
     local_store = FakeLocalStore()
     manager = FakeManager(local_store)
     app[KEY_STORE] = local_store
     app[KEY_TURN_MANAGER] = manager
+    if metadata is not None:
+        app[KEY_METADATA] = metadata
     return ManagedService(app, managed_store), local_store, manager
 
 
@@ -234,6 +260,75 @@ async def test_confirmed_cancel_never_enters_turn_runner():
 
     assert manager.start_calls == 0
     assert manager.spawned is False
+
+
+@pytest.mark.asyncio
+async def test_unknown_primary_agent_fails_before_turn_runner():
+    deadline = (datetime.now(UTC) + timedelta(seconds=5)).isoformat()
+    managed_store = FakeManagedStore(deadline_at=deadline)
+    metadata = FakeMetadata(
+        {
+            "provider": "fake",
+            "ok": True,
+            "agents": [{"id": "review", "kind": "subagent"}],
+        }
+    )
+    service, local_store, manager = make_service(managed_store, metadata=metadata)
+    body = task_body(deadline)
+    body["agent"] = "review"
+
+    await service._launch(managed_store.row["operation_id"], body, 2)
+
+    assert manager.start_calls == 0
+    assert local_store.sessions == set()
+    assert managed_store.row["state"] == "failed"
+    assert managed_store.row["processes_reaped"] is True
+    assert managed_store.row["error_code"] == "agent_not_found"
+
+
+@pytest.mark.asyncio
+async def test_agent_metadata_failure_is_recorded_before_turn_runner():
+    deadline = (datetime.now(UTC) + timedelta(seconds=5)).isoformat()
+    managed_store = FakeManagedStore(deadline_at=deadline)
+    metadata = FakeMetadata(
+        error=MetadataCollectError("metadata_unavailable", "metadata process failed")
+    )
+    service, local_store, manager = make_service(managed_store, metadata=metadata)
+    body = task_body(deadline)
+    body["agent"] = "build"
+
+    await service._launch(managed_store.row["operation_id"], body, 2)
+
+    assert manager.start_calls == 0
+    assert local_store.sessions == set()
+    assert managed_store.row["state"] == "failed"
+    assert managed_store.row["processes_reaped"] is True
+    assert managed_store.row["error_code"] == "agent_metadata_unavailable"
+
+
+@pytest.mark.asyncio
+async def test_primary_agent_id_reaches_turn_runner():
+    deadline = (datetime.now(UTC) + timedelta(milliseconds=30)).isoformat()
+    managed_store = FakeManagedStore(deadline_at=deadline)
+    metadata = FakeMetadata(
+        {
+            "provider": "fake",
+            "ok": True,
+            "agents": [{"id": "build", "name": "Build", "kind": "primary"}],
+        }
+    )
+    service, _local_store, manager = make_service(managed_store, metadata=metadata)
+    body = task_body(deadline)
+    body["agent"] = "build"
+
+    await service._launch(managed_store.row["operation_id"], body, 2)
+
+    assert manager.start_calls == 1
+    assert manager.spawned is True
+    assert managed_store.row.get("error_code") not in (
+        "agent_not_found",
+        "agent_metadata_unavailable",
+    )
 
 
 @pytest.mark.asyncio
@@ -315,5 +410,47 @@ async def test_pending_answer_duplicate_does_not_submit_twice(monkeypatch):
     release_submit.set()
     await first
 
+    assert submitted == 1
+    assert managed_store.finished_answers == [(answer_id, True)]
+
+
+@pytest.mark.asyncio
+async def test_interrupted_answer_delivery_can_retry_in_same_boot(monkeypatch):
+    deadline = (datetime.now(UTC) + timedelta(seconds=5)).isoformat()
+    managed_store = FakeManagedStore(deadline_at=deadline)
+    managed_store.answer_results.append(({"accepted": None}, "delivery-2"))
+    managed_store.row.update(state="waiting_input", waiting_revision="wait-1")
+    service, local_store, _manager = make_service(managed_store)
+    local_store.turns[managed_store.row["turn_id"]] = {
+        "turn_id": managed_store.row["turn_id"],
+        "status": "running",
+    }
+    local_store.waiting = {
+        "waiting_revision": "wait-1",
+        "waiting_request_json": "{}",
+    }
+    local_store.block_waiting_call = 2
+    submitted = 0
+
+    async def submit(*_args, **_kwargs):
+        nonlocal submitted
+        submitted += 1
+        local_store.waiting = None
+        return HumanInputResult(status=202, payload={"status": "accepted"})
+
+    monkeypatch.setattr("podium.managed_service.submit_human_input_value", submit)
+    answer_id = str(uuid4())
+    interrupted = asyncio.create_task(
+        service.answer(managed_store.row["operation_id"], answer_id, "wait-1", {"text": "yes"}, 2)
+    )
+    await local_store.waiting_blocked.wait()
+    interrupted.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await interrupted
+
+    local_store.block_waiting_call = None
+    await service.answer(managed_store.row["operation_id"], answer_id, "wait-1", {"text": "yes"}, 2)
+
+    assert managed_store.released_answers == [(answer_id, "delivery-1")]
     assert submitted == 1
     assert managed_store.finished_answers == [(answer_id, True)]

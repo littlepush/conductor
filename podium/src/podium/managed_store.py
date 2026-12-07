@@ -6,7 +6,7 @@ import hashlib
 import json
 from dataclasses import dataclass
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import asyncpg
 
@@ -178,6 +178,7 @@ class ManagedStore:
                     request_hash BYTEA NOT NULL,
                     result_json JSONB NOT NULL,
                     delivery_boot_id UUID,
+                    delivery_token UUID,
                     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
                     PRIMARY KEY (enterprise_id, answer_id),
                     FOREIGN KEY (enterprise_id, operation_id)
@@ -189,6 +190,10 @@ class ManagedStore:
             await conn.execute(
                 """ALTER TABLE podium_runtime.managed_answers
                        ADD COLUMN IF NOT EXISTS delivery_boot_id UUID"""
+            )
+            await conn.execute(
+                """ALTER TABLE podium_runtime.managed_answers
+                       ADD COLUMN IF NOT EXISTS delivery_token UUID"""
             )
             await conn.execute(
                 """
@@ -280,34 +285,56 @@ class ManagedStore:
                 "SELECT $1::text::timestamptz <= now()", body["deadline_at"]
             )
 
-            if not expired:
-                admitted = await conn.fetchval(
+            safe_body = dict(body)
+            safe_body["llm"] = {**body["llm"], "api_key": "[redacted]"}
+            if expired:
+                row = await conn.fetchrow(
                     """
-                    SELECT count(*) FROM podium_runtime.managed_operations
-                     WHERE enterprise_id=$1 AND instance_id=$2
-                       AND state = ANY($3::text[])
+                    INSERT INTO podium_runtime.managed_operations
+                        (enterprise_id,operation_id,site_session_id,request_hash,request_body,
+                         instance_id,boot_id,owner_epoch,state,processes_reaped,deadline_at,
+                         cancel_reason,error_code)
+                    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'cancelled',TRUE,
+                            $9::text::timestamptz,'deadline_exceeded','deadline_exceeded')
+                    RETURNING *
                     """,
                     self.identity.enterprise_id,
-                    self.identity.instance_id,
-                    list(ACTIVE_STATES),
-                )
-                if admitted >= self.capacity:
-                    raise ManagedConflict("capacity_full", "the instance has no admission capacity")
-
-                active = await conn.fetchval(
-                    """
-                    SELECT operation_id FROM podium_runtime.managed_operations
-                     WHERE enterprise_id=$1 AND site_session_id=$2
-                       AND state = ANY($3::text[]) LIMIT 1
-                    """,
-                    self.identity.enterprise_id,
+                    operation_uuid,
                     session_uuid,
-                    list(ACTIVE_STATES),
+                    digest,
+                    json.dumps(safe_body),
+                    self.identity.instance_id,
+                    self.identity.boot_id,
+                    owner_epoch,
+                    body["deadline_at"],
                 )
-                if active is not None:
-                    raise ManagedConflict(
-                        "session_busy", "the session already has an active operation"
-                    )
+                return dict(row), True
+
+            admitted = await conn.fetchval(
+                """
+                SELECT count(*) FROM podium_runtime.managed_operations
+                 WHERE enterprise_id=$1 AND instance_id=$2
+                   AND state = ANY($3::text[])
+                """,
+                self.identity.enterprise_id,
+                self.identity.instance_id,
+                list(ACTIVE_STATES),
+            )
+            if admitted >= self.capacity:
+                raise ManagedConflict("capacity_full", "the instance has no admission capacity")
+
+            active = await conn.fetchval(
+                """
+                SELECT operation_id FROM podium_runtime.managed_operations
+                 WHERE enterprise_id=$1 AND site_session_id=$2
+                   AND state = ANY($3::text[]) LIMIT 1
+                """,
+                self.identity.enterprise_id,
+                session_uuid,
+                list(ACTIVE_STATES),
+            )
+            if active is not None:
+                raise ManagedConflict("session_busy", "the session already has an active operation")
 
             managed_session = await conn.fetchrow(
                 """SELECT * FROM podium_runtime.managed_sessions
@@ -365,45 +392,42 @@ class ManagedStore:
                     body["workdir"],
                 )
 
-            safe_body = dict(body)
-            safe_body["llm"] = {**body["llm"], "api_key": "[redacted]"}
-            podium_turn_id = None if expired else new_turn_id()
-            if not expired:
-                created_at = await conn.fetchval("SELECT now()::text")
-                await conn.execute(
-                    """
-                    INSERT INTO podium_runtime.sessions
-                        (enterprise_id,session_id,title,default_provider,default_workdir,
-                         created_at,updated_at,default_model)
-                    VALUES ($1,$2,$3,$4,$5,$6,$6,$7)
-                    ON CONFLICT (enterprise_id,session_id) DO NOTHING
-                    """,
-                    self.identity.enterprise_id,
-                    podium_session_id,
-                    body["text"][:50],
-                    body["provider"],
-                    body["workdir"],
-                    created_at,
-                    body["model"],
-                )
-                await conn.execute(
-                    """
-                    INSERT INTO podium_runtime.turns
-                        (enterprise_id,turn_id,session_id,provider,agent,thought_level,
-                         workdir,prompt_json,status,created_at,model,input_source)
-                    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'pending',$9,$10,'user')
-                    """,
-                    self.identity.enterprise_id,
-                    podium_turn_id,
-                    podium_session_id,
-                    body["provider"],
-                    body.get("agent"),
-                    body.get("thought_level"),
-                    body["workdir"],
-                    json.dumps([{"type": "text", "text": body["text"]}], ensure_ascii=False),
-                    created_at,
-                    body["model"],
-                )
+            podium_turn_id = new_turn_id()
+            created_at = await conn.fetchval("SELECT now()::text")
+            await conn.execute(
+                """
+                INSERT INTO podium_runtime.sessions
+                    (enterprise_id,session_id,title,default_provider,default_workdir,
+                     created_at,updated_at,default_model)
+                VALUES ($1,$2,$3,$4,$5,$6,$6,$7)
+                ON CONFLICT (enterprise_id,session_id) DO NOTHING
+                """,
+                self.identity.enterprise_id,
+                podium_session_id,
+                body["text"][:50],
+                body["provider"],
+                body["workdir"],
+                created_at,
+                body["model"],
+            )
+            await conn.execute(
+                """
+                INSERT INTO podium_runtime.turns
+                    (enterprise_id,turn_id,session_id,provider,agent,thought_level,
+                     workdir,prompt_json,status,created_at,model,input_source)
+                VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'pending',$9,$10,'user')
+                """,
+                self.identity.enterprise_id,
+                podium_turn_id,
+                podium_session_id,
+                body["provider"],
+                body.get("agent"),
+                body.get("thought_level"),
+                body["workdir"],
+                json.dumps([{"type": "text", "text": body["text"]}], ensure_ascii=False),
+                created_at,
+                body["model"],
+            )
             row = await conn.fetchrow(
                 """
                 INSERT INTO podium_runtime.managed_operations
@@ -423,11 +447,11 @@ class ManagedStore:
                 self.identity.instance_id,
                 self.identity.boot_id,
                 owner_epoch,
-                "cancelled" if expired else "accepted",
-                expired,
+                "accepted",
+                False,
                 body["deadline_at"],
-                "deadline_exceeded" if expired else None,
-                "deadline_exceeded" if expired else None,
+                None,
+                None,
                 podium_session_id,
                 podium_turn_id,
             )
@@ -663,7 +687,7 @@ class ManagedStore:
         waiting_revision: str,
         answer: dict[str, Any],
         owner_epoch: int,
-    ) -> tuple[dict[str, Any], bool]:
+    ) -> tuple[dict[str, Any], str | None]:
         """Validate the wait version and record an answer exactly once."""
         digest = request_hash(answer)
         operation_uuid = UUID(operation_id)
@@ -698,9 +722,12 @@ class ManagedStore:
                 if isinstance(duplicate_result, str):
                     duplicate_result = json.loads(duplicate_result)
                 if duplicate_result.get("accepted") is not None:
-                    return dict(duplicate_result), False
-                if duplicate["delivery_boot_id"] == self.identity.boot_id:
-                    return dict(duplicate_result), False
+                    return dict(duplicate_result), None
+                if (
+                    duplicate["delivery_boot_id"] == self.identity.boot_id
+                    and duplicate["delivery_token"] is not None
+                ):
+                    return dict(duplicate_result), None
                 if (
                     operation["state"] != "waiting_input"
                     or operation["waiting_revision"] != waiting_uuid
@@ -717,27 +744,31 @@ class ManagedStore:
                         answer_uuid,
                         json.dumps(result),
                     )
-                    return result, False
+                    return result, None
+                delivery_token = uuid4()
                 await conn.execute(
-                    """UPDATE podium_runtime.managed_answers SET delivery_boot_id=$3
-                        WHERE enterprise_id=$1 AND answer_id=$2""",
+                    """UPDATE podium_runtime.managed_answers
+                           SET delivery_boot_id=$3,delivery_token=$4
+                         WHERE enterprise_id=$1 AND answer_id=$2""",
                     self.identity.enterprise_id,
                     answer_uuid,
                     self.identity.boot_id,
+                    delivery_token,
                 )
-                return dict(duplicate_result), True
+                return dict(duplicate_result), str(delivery_token)
             if (
                 operation["state"] != "waiting_input"
                 or operation["waiting_revision"] != waiting_uuid
             ):
                 raise ManagedConflict("not_waiting", "the waiting revision is no longer current")
             result = {"accepted": None, "operation_id": operation_id}
+            delivery_token = uuid4()
             await conn.execute(
                 """
                 INSERT INTO podium_runtime.managed_answers
                     (enterprise_id,answer_id,operation_id,waiting_revision,request_hash,
-                     result_json,delivery_boot_id)
-                VALUES ($1,$2,$3,$4,$5,$6,$7)
+                     result_json,delivery_boot_id,delivery_token)
+                VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
                 """,
                 self.identity.enterprise_id,
                 answer_uuid,
@@ -746,14 +777,16 @@ class ManagedStore:
                 digest,
                 json.dumps(result),
                 self.identity.boot_id,
+                delivery_token,
             )
-            return result, True
+            return result, str(delivery_token)
 
     async def finish_answer(
         self,
         answer_id: str,
         *,
         owner_epoch: int,
+        delivery_token: str,
         accepted: bool,
         code: str | None = None,
         message: str | None = None,
@@ -778,12 +811,28 @@ class ManagedStore:
             await self._lock_owner(conn, str(operation["site_session_id"]), owner_epoch)
             if operation["owner_epoch"] != owner_epoch:
                 raise ManagedConflict("stale_session_owner", "operation epoch changed")
-            await conn.execute(
-                """UPDATE podium_runtime.managed_answers SET result_json=$3
-                    WHERE enterprise_id=$1 AND answer_id=$2""",
+            updated = await conn.execute(
+                """UPDATE podium_runtime.managed_answers
+                       SET result_json=$3,delivery_token=NULL
+                     WHERE enterprise_id=$1 AND answer_id=$2 AND delivery_token=$4""",
                 self.identity.enterprise_id,
                 UUID(answer_id),
                 json.dumps(result),
+                UUID(delivery_token),
+            )
+            if updated == "UPDATE 0":
+                raise ManagedConflict("answer_delivery_changed", "answer delivery changed")
+
+    async def release_answer(self, answer_id: str, delivery_token: str) -> None:
+        """Release an unfinished answer delivery so the same boot can retry it."""
+        async with self._pool.acquire() as conn:
+            await conn.execute(
+                """UPDATE podium_runtime.managed_answers SET delivery_token=NULL
+                    WHERE enterprise_id=$1 AND answer_id=$2 AND delivery_token=$3
+                      AND result_json->>'accepted' IS NULL""",
+                self.identity.enterprise_id,
+                UUID(answer_id),
+                UUID(delivery_token),
             )
 
     async def recover_boot(self) -> int:
