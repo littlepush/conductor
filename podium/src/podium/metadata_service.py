@@ -250,7 +250,7 @@ class MetadataService:
         """
         try:
             proc = await self._baton_limiter.spawn(
-                "metadata-provider-list",
+                "metadata",
                 self._baton_exec,
                 "providers",
                 "list",
@@ -322,7 +322,7 @@ class MetadataService:
     async def _spawn_collect(self, provider: str) -> dict:
         try:
             proc = await self._baton_limiter.spawn(
-                f"metadata-{provider}",
+                "metadata",
                 *self.build_argv(provider),
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,

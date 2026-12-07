@@ -65,7 +65,12 @@ class BatonProcessLease:
         if state == "released":
             return
         self._state = "released"
-        await self._limiter._release(state)
+        release_task = asyncio.create_task(self._limiter._release(state))
+        try:
+            await asyncio.shield(release_task)
+        except asyncio.CancelledError:
+            await release_task
+            raise
 
 
 class BatonProcessLimiter:
@@ -141,18 +146,18 @@ class BatonProcessLimiter:
         spawn_task = asyncio.create_task(asyncio.create_subprocess_exec(*argv, **kwargs))
         try:
             process = await asyncio.shield(spawn_task)
-        except asyncio.CancelledError:
+        except asyncio.CancelledError as cancellation:
             try:
                 process = await spawn_task
             except BaseException:
                 await lease.release()
-                raise
+                raise cancellation from None
             lease.mark_started()
             self._watch_exit(process, lease)
             if process.returncode is None:
                 with contextlib.suppress(ProcessLookupError):
                     process.terminate()
-            raise
+            raise cancellation
         except BaseException:
             await lease.release()
             raise
