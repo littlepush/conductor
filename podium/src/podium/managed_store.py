@@ -801,6 +801,12 @@ class ManagedStore:
                 await self._lock_owner(
                     conn, str(existing["site_session_id"]), existing["owner_epoch"]
                 )
+                if (
+                    existing["state"] == "checkpointing"
+                    and existing["processes_reaped"]
+                    and existing["pending_result"] is not None
+                ):
+                    return dict(existing), False
                 state = "cancelled" if not existing["ever_spawned"] else existing["state"]
                 reaped = not existing["ever_spawned"]
                 row = await conn.fetchrow(

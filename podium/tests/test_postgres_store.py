@@ -149,6 +149,9 @@ def test_managed_cancel_never_clears_process_reaping() -> None:
     cancel_source = getsource(ManagedStore.cancel)
 
     assert "processes_reaped=processes_reaped OR $4" in cancel_source
+    assert 'existing["state"] == "checkpointing"' in cancel_source
+    assert 'existing["processes_reaped"]' in cancel_source
+    assert 'existing["pending_result"] is not None' in cancel_source
 
 
 def test_translate_sql_keeps_quoted_question_marks_and_numbers_parameters() -> None:
