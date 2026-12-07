@@ -11,7 +11,6 @@ import pytest
 
 import podium.baton_limiter as baton_limiter_module
 from podium.baton_limiter import (
-    PROCESS_SCOPE_ENV,
     BatonLimiterClosedError,
     BatonProcessLimiter,
     ProcessScopeUnavailableError,
@@ -119,63 +118,142 @@ class _CallerOwnedProcess:
             self.active_readers -= 1
 
 
-def test_linux_process_scope_finds_detached_descendants_by_environment(tmp_path: Path) -> None:
-    scope = baton_limiter_module._LinuxProcessScope(tmp_path)  # noqa: SLF001
-    matching_pid = 424242
-    unrelated_pid = 424243
-    (tmp_path / str(matching_pid)).mkdir()
-    (tmp_path / str(unrelated_pid)).mkdir()
-    (tmp_path / str(matching_pid) / "environ").write_bytes(
-        f"A=1\0{PROCESS_SCOPE_ENV}={scope.value}\0".encode()
-    )
-    (tmp_path / str(unrelated_pid) / "environ").write_bytes(b"A=1\0")
+def test_cgroup_scope_requires_explicit_empty_event(tmp_path: Path) -> None:
+    scope = baton_limiter_module._LinuxCgroupScope(tmp_path)  # noqa: SLF001
+    (tmp_path / "cgroup.events").write_text("populated 0\n", encoding="utf-8")
 
-    assert scope.pids() == {matching_pid}
+    assert scope.populated() is False
+
+    (tmp_path / "cgroup.events").unlink()
+    with pytest.raises(RuntimeError, match="cannot read process cgroup"):
+        scope.populated()
 
 
-def test_managed_process_scope_requires_linux_proc(
+def test_cgroup_scope_uses_kernel_kill_control(tmp_path: Path) -> None:
+    scope = baton_limiter_module._LinuxCgroupScope(tmp_path)  # noqa: SLF001
+    kill_file = tmp_path / "cgroup.kill"
+    kill_file.write_text("", encoding="utf-8")
+
+    scope.kill_all()
+
+    assert kill_file.read_text(encoding="utf-8") == "1"
+
+
+def test_managed_process_scope_requires_delegated_cgroup(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(sys, "platform", "linux")
 
-    with pytest.raises(ProcessScopeUnavailableError, match="readable Linux /proc"):
+    with pytest.raises(ProcessScopeUnavailableError, match="delegated cgroup v2"):
         BatonProcessLimiter(
             1,
             require_complete_process_tree=True,
-            process_scope_proc_root=tmp_path / "missing",
+            process_scope_cgroup_root=tmp_path,
         )
 
 
 @pytest.mark.asyncio
-async def test_linux_process_scope_marker_is_added_to_spawn_environment(
+async def test_scoped_launcher_attaches_before_requested_program_runs(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    self_root = tmp_path / str(os.getpid())
-    self_root.mkdir()
-    (self_root / "environ").write_bytes(b"A=1\0")
-    monkeypatch.setattr(sys, "platform", "linux")
-    captured: dict = {}
-    process = _CallerOwnedProcess()
-    process.finish_communicate.set()
+    class FakeScope:
+        def __init__(self, process) -> None:
+            self.process = process
+            self.attached_pid = None
+            self.destroyed = False
 
-    async def create_process(*_argv, **kwargs):
+        def attach(self, process_id):
+            self.attached_pid = process_id
+
+        def populated(self):
+            return self.process.returncode is None
+
+        def signal_all(self, _sig):
+            return None
+
+        def kill_all(self):
+            self.process.kill()
+
+        def destroy(self):
+            self.destroyed = True
+
+    class FakeManager:
+        def __init__(self, scope) -> None:
+            self.scope = scope
+            self.closed = False
+
+        def create_scope(self):
+            return self.scope
+
+        def close(self):
+            self.closed = True
+
+    monkeypatch.setattr(sys, "platform", "linux")
+    process = _CallerOwnedProcess()
+    process.pid = 424242
+    process.finish_communicate.set()
+    scope = FakeScope(process)
+    manager = FakeManager(scope)
+    captured: dict = {}
+    status_dir = tmp_path / str(process.pid)
+    status_dir.mkdir()
+    (status_dir / "stat").write_text(
+        f"{process.pid} (sh) T 1 1 1 0 -1\n",
+        encoding="utf-8",
+    )
+
+    async def create_process(*argv, **kwargs):
+        captured["argv"] = argv
         captured.update(kwargs)
         return process
 
     monkeypatch.setattr(asyncio, "create_subprocess_exec", create_process)
+    monkeypatch.setattr(baton_limiter_module, "_LinuxCgroupManager", lambda _root: manager)
+    monkeypatch.setattr(os, "kill", lambda _pid, _sig: None)
     limiter = BatonProcessLimiter(
         1,
         require_complete_process_tree=True,
-        process_scope_proc_root=tmp_path,
+        process_status_root=tmp_path,
     )
 
-    spawned = await limiter.spawn("turn-a", "baton", env={})
+    spawned = await limiter.spawn("turn-a", "baton", "--version", env={})
     await limiter.complete(spawned, output_complete=False)
+    await limiter.close()
 
-    assert set(captured["env"]) == {PROCESS_SCOPE_ENV}
-    assert captured["env"][PROCESS_SCOPE_ENV]
+    assert captured["argv"][:4] == baton_limiter_module._SCOPE_LAUNCHER  # noqa: SLF001
+    assert captured["argv"][-2:] == ("baton", "--version")
+    assert captured["env"] == {}
+    assert scope.attached_pid == process.pid
+    assert scope.destroyed is True
+    assert manager.closed is True
+
+
+@pytest.mark.asyncio
+async def test_cgroup_creation_failure_releases_reservation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class FailingManager:
+        def create_scope(self):
+            raise ProcessScopeUnavailableError("cannot create a Baton cgroup")
+
+        def close(self):
+            return None
+
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(
+        baton_limiter_module,
+        "_LinuxCgroupManager",
+        lambda _root: FailingManager(),
+    )
+    limiter = BatonProcessLimiter(1, require_complete_process_tree=True)
+
+    with pytest.raises(ProcessScopeUnavailableError, match="cannot create"):
+        await limiter.spawn("turn-a", "baton")
+
+    assert limiter.snapshot().spawn_reservations == 0
+    assert limiter.snapshot().live_processes == 0
     await limiter.close()
 
 
@@ -397,6 +475,34 @@ async def test_cleanup_failure_keeps_capacity_reserved(
 
 
 @pytest.mark.asyncio
+async def test_unreadable_cgroup_keeps_capacity_reserved(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class UnreadableScope:
+        def populated(self):
+            raise RuntimeError("cannot read process cgroup cgroup.events")
+
+    limiter = BatonProcessLimiter(1)
+    process = _CallerOwnedProcess()
+
+    async def create_process(*_argv, **_kwargs):
+        return process
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", create_process)
+    spawned = await limiter.spawn("turn-a", "baton")
+    limiter._process_scopes[spawned] = UnreadableScope()  # type: ignore[assignment]  # noqa: SLF001
+
+    with pytest.raises(RuntimeError, match="cannot read process cgroup"):
+        await limiter.complete(spawned, output_complete=False)
+
+    assert limiter.snapshot().live_processes == 1
+    limiter._process_scopes.pop(spawned)  # noqa: SLF001
+    process.returncode = 0
+    await limiter.release(spawned)
+    await limiter.close()
+
+
+@pytest.mark.asyncio
 async def test_close_waits_for_caller_owned_cleanup(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -488,18 +594,21 @@ async def test_terminate_reaps_baton_descendant_process_group() -> None:
 
 
 @pytest.mark.skipif(
-    not sys.platform.startswith("linux") or not Path("/proc").is_dir(),
-    reason="detached process scope tracking requires Linux /proc",
+    not sys.platform.startswith("linux"),
+    reason="detached process scope tracking requires Linux cgroup v2",
 )
 @pytest.mark.asyncio
 async def test_terminate_reaps_descendant_that_creates_a_new_session() -> None:
     """A provider service cannot escape cleanup by creating a new session."""
 
-    limiter = BatonProcessLimiter(1, require_complete_process_tree=True)
+    try:
+        limiter = BatonProcessLimiter(1, require_complete_process_tree=True)
+    except ProcessScopeUnavailableError as exc:
+        pytest.skip(str(exc))
     script = (
         "import subprocess,sys,time; "
-        "child=subprocess.Popen([sys.executable,'-c','import time; time.sleep(60)'],"
-        "start_new_session=True); "
+        "child=subprocess.Popen([sys.executable,'-c','import time; time.sleep(60)'], "
+        "start_new_session=True,env={}); "
         "print(child.pid,flush=True); time.sleep(60)"
     )
     process = await limiter.spawn(
