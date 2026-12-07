@@ -337,6 +337,37 @@ class ManagedStore:
             operation_id,
         )
 
+    async def _lock_owned_result_operation(
+        self,
+        conn: asyncpg.Connection,
+        operation_id: UUID,
+        owner_epoch: int,
+    ) -> asyncpg.Record | None:
+        """Lock a result's turn, Site session, and operation in trigger order."""
+
+        reference = await conn.fetchrow(
+            """SELECT turn_id,site_session_id FROM podium_runtime.managed_operations
+                WHERE enterprise_id=$1 AND operation_id=$2""",
+            self.identity.enterprise_id,
+            operation_id,
+        )
+        if reference is None:
+            return None
+        if reference["turn_id"] is not None:
+            await conn.fetchrow(
+                """SELECT turn_id FROM podium_runtime.turns
+                    WHERE enterprise_id=$1 AND turn_id=$2 FOR UPDATE""",
+                self.identity.enterprise_id,
+                reference["turn_id"],
+            )
+        await self._lock_owner(conn, str(reference["site_session_id"]), owner_epoch)
+        return await conn.fetchrow(
+            """SELECT * FROM podium_runtime.managed_operations
+                WHERE enterprise_id=$1 AND operation_id=$2 FOR UPDATE""",
+            self.identity.enterprise_id,
+            operation_id,
+        )
+
     async def admit(
         self,
         operation_id: str,
@@ -718,15 +749,15 @@ class ManagedStore:
             raise ValueError("a pending result requires a terminal state")
         operation_uuid = UUID(operation_id)
         async with self._pool.acquire() as conn, conn.transaction():
-            row = await conn.fetchrow(
-                """SELECT * FROM podium_runtime.managed_operations
-                    WHERE enterprise_id=$1 AND operation_id=$2 FOR UPDATE""",
-                self.identity.enterprise_id,
+            row = await self._lock_owned_result_operation(
+                conn,
                 operation_uuid,
+                owner_epoch,
             )
             if row is None:
                 raise ManagedConflict("not_found", "operation not found")
-            await self._lock_owner(conn, str(row["site_session_id"]), owner_epoch)
+            if row["owner_epoch"] != owner_epoch:
+                raise ManagedConflict("stale_session_owner", "operation epoch changed")
             if row["state"] in TERMINAL_STATES:
                 return dict(row)
             pending_result = {
@@ -775,7 +806,8 @@ class ManagedStore:
                 row = await conn.fetchrow(
                     """
                     UPDATE podium_runtime.managed_operations
-                       SET state=$3,processes_reaped=$4,cancel_reason=COALESCE(cancel_reason,$5),
+                       SET state=$3,processes_reaped=processes_reaped OR $4,
+                           cancel_reason=COALESCE(cancel_reason,$5),
                            error_code=CASE WHEN cancel_reason IS NULL AND $5='deadline_exceeded'
                                            THEN 'deadline_exceeded' ELSE error_code END,
                            updated_at=now()

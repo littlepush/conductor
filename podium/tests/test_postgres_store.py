@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from inspect import getsource
 from uuid import uuid4
 
 import pytest
@@ -84,6 +85,70 @@ async def test_managed_store_locks_turn_before_operation() -> None:
     assert "FOR UPDATE" in connection.queries[1]
     assert "managed_operations" in connection.queries[2]
     assert "FOR UPDATE" in connection.queries[2]
+
+
+@pytest.mark.asyncio
+async def test_managed_result_locks_turn_and_owner_before_operation() -> None:
+    enterprise_id = uuid4()
+    instance_id = uuid4()
+    boot_id = uuid4()
+    site_session_id = uuid4()
+
+    class RecordingConnection:
+        def __init__(self) -> None:
+            self.queries: list[str] = []
+
+        async def fetchrow(self, query, *_values):
+            self.queries.append(query)
+            if "SELECT turn_id,site_session_id" in query:
+                return {
+                    "turn_id": "tn_managed",
+                    "site_session_id": site_session_id,
+                }
+            if "FROM enterprise_agent_sessions" in query:
+                return {
+                    "owner_instance_id": instance_id,
+                    "owner_boot_id": boot_id,
+                    "owner_epoch": 4,
+                }
+            return {
+                "turn_id": "tn_managed",
+                "site_session_id": site_session_id,
+                "owner_epoch": 4,
+                "state": "running",
+            }
+
+        async def execute(self, _query, *_values):
+            return None
+
+    store = ManagedStore(
+        None,  # type: ignore[arg-type]
+        ManagedIdentity(enterprise_id, instance_id, boot_id),
+        1,
+    )
+    connection = RecordingConnection()
+
+    row = await store._lock_owned_result_operation(  # noqa: SLF001
+        connection,  # type: ignore[arg-type]
+        uuid4(),
+        4,
+    )
+
+    assert row is not None
+    assert "managed_operations" in connection.queries[0]
+    assert "FOR UPDATE" not in connection.queries[0]
+    assert "turns" in connection.queries[1]
+    assert "FOR UPDATE" in connection.queries[1]
+    assert "enterprise_agent_sessions" in connection.queries[2]
+    assert "FOR UPDATE" in connection.queries[2]
+    assert "managed_operations" in connection.queries[3]
+    assert "FOR UPDATE" in connection.queries[3]
+
+
+def test_managed_cancel_never_clears_process_reaping() -> None:
+    cancel_source = getsource(ManagedStore.cancel)
+
+    assert "processes_reaped=processes_reaped OR $4" in cancel_source
 
 
 def test_translate_sql_keeps_quoted_question_marks_and_numbers_parameters() -> None:
