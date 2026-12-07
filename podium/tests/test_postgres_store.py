@@ -1,0 +1,90 @@
+"""PostgreSQL runtime schema and SQL adapter checks."""
+
+from __future__ import annotations
+
+import re
+
+from podium.postgres_store import (
+    _POSTGRES_SCHEMA_SQL,
+    _RUNTIME_TABLES,
+    _owner_trigger_sql,
+    _rls_sql,
+    translate_sql,
+)
+from podium.store import Store
+
+
+def test_postgres_schema_declares_every_runtime_table_with_enterprise_key() -> None:
+    table_names = set(re.findall(r"CREATE TABLE IF NOT EXISTS ([a-z_]+)", _POSTGRES_SCHEMA_SQL))
+    assert table_names == set(_RUNTIME_TABLES)
+    assert len(table_names) == 29
+    for table in table_names:
+        declaration = _POSTGRES_SCHEMA_SQL.split(f"CREATE TABLE IF NOT EXISTS {table} (", 1)[
+            1
+        ].split(");", 1)[0]
+        assert "enterprise_id UUID NOT NULL" in declaration
+        assert "PRIMARY KEY (enterprise_id" in declaration
+
+
+def test_postgres_schema_forces_enterprise_policies_and_owner_triggers() -> None:
+    rls = _rls_sql()
+    for table in _RUNTIME_TABLES:
+        assert f"ALTER TABLE podium_runtime.{table} FORCE ROW LEVEL SECURITY" in rls
+        assert f"CREATE POLICY {table}_enterprise" in rls
+    triggers = _owner_trigger_sql()
+    assert "sessions_runtime_owner" in triggers
+    assert "turns_runtime_owner" in triggers
+    assert "jobs_runtime_owner" in triggers
+    assert "job_execution_records_runtime_owner" in triggers
+
+
+def test_translate_sql_keeps_quoted_question_marks_and_numbers_parameters() -> None:
+    translated = translate_sql(
+        "SELECT '?' AS literal FROM turns WHERE turn_id=? AND status IN (?,?)"
+    )
+    assert translated == ("SELECT '?' AS literal FROM turns WHERE turn_id=$1 AND status IN ($2,$3)")
+
+
+def test_translate_sql_uses_enterprise_conflicts_and_postgres_json() -> None:
+    translated = translate_sql(
+        "INSERT INTO bindings(session_id,provider,agent_session_id,updated_at,conversation)"
+        " VALUES (?,?,?,?,?) ON CONFLICT(session_id,provider,conversation)"
+        " DO UPDATE SET agent_session_id=excluded.agent_session_id"
+    )
+    assert "ON CONFLICT (enterprise_id, session_id,provider,conversation)" in translated
+    assert "VALUES ($1,$2,$3,$4,$5)" in translated
+
+    json_sql = translate_sql(
+        "SELECT json_extract(payload_json, '$.data.role') FROM events "
+        "WHERE json_type(payload_json, '$.data.message_id') = 'text'"
+    )
+    assert "payload_json::jsonb #>> '{data,role}'" in json_sql
+    assert "jsonb_typeof(payload_json::jsonb #> '{data,message_id}') = 'string'" in json_sql
+
+
+def test_translate_sql_replaces_sqlite_insert_and_row_order_features() -> None:
+    ignored = translate_sql(
+        "INSERT OR IGNORE INTO opened_sessions(session_id,opened_at) VALUES (?,?)"
+    )
+    assert ignored.endswith("ON CONFLICT DO NOTHING")
+
+    replaced = translate_sql(
+        "INSERT OR REPLACE INTO provision_ledger(provider,kind,name,last_synced_at)"
+        " VALUES (?,?,?,?)"
+    )
+    assert "INSERT INTO provision_ledger" in replaced
+    assert "ON CONFLICT (enterprise_id, provider, kind, name)" in replaced
+
+    ordered = translate_sql("SELECT * FROM turns t ORDER BY t.rowid DESC")
+    assert "ORDER BY t._row_id DESC" in ordered
+
+
+def test_managed_startup_filter_uses_instance_and_boot() -> None:
+    class ManagedConnection:
+        managed_runtime = True
+
+    connection = ManagedConnection()
+    clause = Store(connection)._managed_operation_filter("turns.turn_id")
+    assert "turns.turn_id IN" in clause
+    assert "operation.instance_id=current_setting('podium.instance_id')::uuid" in clause
+    assert "operation.boot_id=current_setting('podium.boot_id')::uuid" in clause

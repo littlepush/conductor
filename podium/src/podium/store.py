@@ -1,10 +1,11 @@
-"""The repository layer: reads and writes of the seven tables (the only module that touches SQL, design doc §5.2).
+"""The repository layer for runtime reads and writes (design doc §5.2).
 
 Covers all reads and writes needed by the internal channels and the client
 APIs: sessions (including the paginated list), turns (row reads/writes,
 pagination), messages (the user prompt landing + history), tool calls, events
 (deduplicated writes + paging), bindings, the batch state marking of startup
-recovery, and the cascade hard deletion of a session.
+recovery, and the cascade hard deletion of a session. Managed PostgreSQL
+runtimes use the same repository through the adapter in postgres_store.py.
 
 Usage examples:
     store = Store(db.connection)
@@ -435,6 +436,20 @@ class Store:
         # transaction connection needs no flag: its transactions are invisible
         # to main-connection commits.
         self._in_explicit_txn = False
+
+    def _managed_operation_filter(self, turn_expression: str = "turn_id") -> str:
+        """Limit managed startup recovery to this instance and boot."""
+
+        if not getattr(self._conn, "managed_runtime", False):
+            return ""
+        return (
+            f" AND {turn_expression} IN ("
+            "SELECT operation.turn_id FROM podium_runtime.managed_operations AS operation"
+            " WHERE operation.enterprise_id=podium_runtime.current_enterprise()"
+            " AND operation.instance_id=current_setting('podium.instance_id')::uuid"
+            " AND operation.boot_id=current_setting('podium.boot_id')::uuid"
+            " AND operation.turn_id IS NOT NULL)"
+        )
 
     async def _commit(self) -> None:
         """Commit (skipped while an explicit transaction on the main connection is in flight — closed by the transaction's own COMMIT)."""
@@ -1574,7 +1589,7 @@ class Store:
                 " WHERE status IN (?, ?)"
                 " AND turn_id NOT IN"
                 " (SELECT turn_id FROM jobs WHERE status = 'waiting_human'"
-                "  AND (wait_kind IS NULL OR wait_kind = ?))",
+                "  AND (wait_kind IS NULL OR wait_kind = ?))" + self._managed_operation_filter(),
                 (*NONTERMINAL_STATUSES, WAIT_KIND_DECLARED),
             ) as cursor:
                 rows = await cursor.fetchall()
@@ -1603,7 +1618,7 @@ class Store:
             async with conn.execute(
                 "SELECT turn_id, started_at, timing_state_json FROM turns"
                 " WHERE status IN (?, ?) AND started_at IS NOT NULL"
-                " AND timing_state_json IS NOT NULL",
+                " AND timing_state_json IS NOT NULL" + self._managed_operation_filter(),
                 NONTERMINAL_STATUSES,
             ) as cursor:
                 rows = await cursor.fetchall()
@@ -1657,7 +1672,8 @@ class Store:
             " AND NOT EXISTS ("
             "   SELECT 1 FROM jobs j WHERE j.turn_id = t.turn_id"
             "    AND j.status = 'waiting_human'"
-            "    AND (j.wait_kind IS NULL OR j.wait_kind = ?))",
+            "    AND (j.wait_kind IS NULL OR j.wait_kind = ?))"
+            + self._managed_operation_filter("t.turn_id"),
             (WAIT_KIND_DECLARED,),
         ) as cursor:
             rows = await cursor.fetchall()
@@ -2224,7 +2240,8 @@ class Store:
         cursor = await self._conn.execute(
             "UPDATE jobs SET status = 'incomplete', error_code = ?, finished_at = ?,"
             " wait_kind = NULL, waiting_request_json = NULL, waiting_revision = NULL"
-            " WHERE status IN (?, ?) OR (status = 'waiting_human' AND wait_kind = ?)",
+            " WHERE (status IN (?, ?) OR (status = 'waiting_human' AND wait_kind = ?))"
+            + self._managed_operation_filter(),
             (error_code, finished_at, *NONTERMINAL_STATUSES, WAIT_KIND_AGENT_QUESTION),
         )
         await self._commit()
@@ -3664,29 +3681,26 @@ class Store:
         None); when not given, it is derived from the job's step (a baton event
         carries job_id, and the event belongs to the step that job executes).
         """
-        try:
-            await self._conn.execute(
-                "INSERT INTO events(event_id, turn_id, session_id, event, ts,"
-                " payload_json, job_id, step_id)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?,"
-                "  COALESCE(?, (SELECT step_id FROM jobs WHERE job_id = ?)))",
-                (
-                    event_id,
-                    turn_id,
-                    session_id,
-                    event,
-                    ts,
-                    json.dumps(payload, ensure_ascii=False),
-                    job_id,
-                    step_id,
-                    job_id,
-                ),
-            )
-        except aiosqlite.IntegrityError:
-            await self._conn.rollback()
-            return False
+        cursor = await self._conn.execute(
+            "INSERT INTO events(event_id, turn_id, session_id, event, ts,"
+            " payload_json, job_id, step_id)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?,"
+            "  COALESCE(?, (SELECT step_id FROM jobs WHERE job_id = ?)))"
+            " ON CONFLICT(event_id) DO NOTHING",
+            (
+                event_id,
+                turn_id,
+                session_id,
+                event,
+                ts,
+                json.dumps(payload, ensure_ascii=False),
+                job_id,
+                step_id,
+                job_id,
+            ),
+        )
         await self._commit()
-        return True
+        return cursor.rowcount > 0
 
     async def insert_events_batch(
         self,
@@ -3722,75 +3736,69 @@ class Store:
                 raise
             try:
                 for row in rows:
-                    try:
-                        await conn.execute(
-                            "INSERT INTO events(event_id, turn_id, session_id, event, ts,"
-                            " payload_json, job_id, step_id)"
-                            " VALUES (?, ?, ?, ?, ?, ?, ?,"
-                            "  COALESCE(?, (SELECT step_id FROM jobs WHERE job_id = ?)))",
-                            (
-                                row["event_id"],
-                                row["turn_id"],
-                                row["session_id"],
-                                row["event"],
-                                row["ts"],
-                                json.dumps(row["payload"], ensure_ascii=False),
-                                row.get("job_id"),
-                                row.get("step_id"),
-                                row.get("job_id"),
-                            ),
+                    cursor = await conn.execute(
+                        "INSERT INTO events(event_id, turn_id, session_id, event, ts,"
+                        " payload_json, job_id, step_id)"
+                        " VALUES (?, ?, ?, ?, ?, ?, ?,"
+                        "  COALESCE(?, (SELECT step_id FROM jobs WHERE job_id = ?)))"
+                        " ON CONFLICT(event_id) DO NOTHING",
+                        (
+                            row["event_id"],
+                            row["turn_id"],
+                            row["session_id"],
+                            row["event"],
+                            row["ts"],
+                            json.dumps(row["payload"], ensure_ascii=False),
+                            row.get("job_id"),
+                            row.get("step_id"),
+                            row.get("job_id"),
+                        ),
+                    )
+                    inserted = cursor.rowcount > 0
+                    flags.append(inserted)
+                    if inserted and execution_index is not None and row.get("job_id") is not None:
+                        payload = row.get("payload")
+                        data = (
+                            payload.get("data")
+                            if isinstance(payload, dict) and isinstance(payload.get("data"), dict)
+                            else {}
                         )
-                        flags.append(True)
-                        if execution_index is not None and row.get("job_id") is not None:
-                            payload = row.get("payload")
-                            data = (
-                                payload.get("data")
-                                if isinstance(payload, dict)
-                                and isinstance(payload.get("data"), dict)
-                                else {}
-                            )
-                            if row.get("event") == "tool_call":
-                                tool_call_id = data.get("tool_call_id")
-                                status = data.get("status")
-                                if (
-                                    isinstance(tool_call_id, str)
-                                    and tool_call_id
-                                    and status
-                                    in {
-                                        "in_progress",
-                                        "completed",
-                                        "failed",
-                                        "cancelled",
-                                        "declined",
-                                    }
-                                ):
-                                    row_turn_id = str(row["turn_id"])
-                                    if timing_turn_id is not None and timing_turn_id != row_turn_id:
-                                        raise ValueError(
-                                            "one event batch cannot update timing for multiple turns"
-                                        )
-                                    if timing_state is None:
-                                        timing_state = await self._load_timing_state(
-                                            conn, row_turn_id
-                                        )
-                                        timing_turn_id = row_turn_id
-                                    subagent = payload.get("subagent")
-                                    if not isinstance(subagent, str):
-                                        subagent = None
-                                    transition = (
-                                        start_tool if status == "in_progress" else finish_tool
+                        if row.get("event") == "tool_call":
+                            tool_call_id = data.get("tool_call_id")
+                            status = data.get("status")
+                            if (
+                                isinstance(tool_call_id, str)
+                                and tool_call_id
+                                and status
+                                in {
+                                    "in_progress",
+                                    "completed",
+                                    "failed",
+                                    "cancelled",
+                                    "declined",
+                                }
+                            ):
+                                row_turn_id = str(row["turn_id"])
+                                if timing_turn_id is not None and timing_turn_id != row_turn_id:
+                                    raise ValueError(
+                                        "one event batch cannot update timing for multiple turns"
                                     )
-                                    transition(
-                                        timing_state,
-                                        job_id=str(row["job_id"]),
-                                        execution_index=execution_index,
-                                        subagent=subagent,
-                                        tool_call_id=tool_call_id,
-                                        at=str(row["timing_at"]),
-                                    )
-                                    timing_changed = True
-                    except aiosqlite.IntegrityError:
-                        flags.append(False)
+                                if timing_state is None:
+                                    timing_state = await self._load_timing_state(conn, row_turn_id)
+                                    timing_turn_id = row_turn_id
+                                subagent = payload.get("subagent")
+                                if not isinstance(subagent, str):
+                                    subagent = None
+                                transition = start_tool if status == "in_progress" else finish_tool
+                                transition(
+                                    timing_state,
+                                    job_id=str(row["job_id"]),
+                                    execution_index=execution_index,
+                                    subagent=subagent,
+                                    tool_call_id=tool_call_id,
+                                    at=str(row["timing_at"]),
+                                )
+                                timing_changed = True
                 if timing_changed and timing_state is not None and timing_turn_id is not None:
                     await conn.execute(
                         "UPDATE turns SET timing_state_json = ? WHERE turn_id = ?",

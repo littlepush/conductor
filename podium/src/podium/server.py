@@ -119,6 +119,7 @@ from podium.managed_service import ManagedService
 from podium.managed_store import ManagedIdentity, ManagedStore
 from podium.metadata_refresher import MetadataRefresher
 from podium.metadata_service import MetadataService
+from podium.postgres_store import PostgresDatabase
 from podium.provider_monitor import ProviderMonitor
 from podium.provisioning import ProvisioningService
 from podium.remote import api as remote_api
@@ -249,9 +250,18 @@ async def _lifecycle(app: web.Application) -> None:
     configure_artifact_byte_limit(config.max_artifact_bytes)
     configure_request_timeout(config.llm_request_timeout_seconds)
     config.ensure_dirs()
-    db = Database(config.db_path)
+    if config.managed_mode:
+        db = PostgresDatabase(
+            config.managed_database_url or "",
+            UUID(config.managed_enterprise_id or ""),
+            UUID(config.managed_instance_id or ""),
+            UUID(config.managed_boot_id or ""),
+        )
+    else:
+        db = Database(config.db_path)
     await db.connect()
     await db.init_schema()
+    assert db.connection is not None
     store = Store(db.connection, db.txn_connection)
     bus = Bus()
     baton_limiter = app[KEY_BATON_LIMITER]

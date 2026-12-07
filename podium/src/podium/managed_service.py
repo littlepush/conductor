@@ -14,6 +14,7 @@ from podium.api.turns import submit_human_input_value
 from podium.ids import now_ts
 from podium.managed_store import TERMINAL_STATES, ManagedConflict, ManagedStore, request_hash
 from podium.metadata_service import MetadataCollectError
+from podium.postgres_store import runtime_owner_scope
 
 logger = logging.getLogger("podium.managed")
 
@@ -128,6 +129,20 @@ class ManagedService:
         )
 
     async def _launch(self, operation_id: str, body: dict[str, Any], owner_epoch: int) -> None:
+        site_session_id = body.get("site_session_id")
+        if site_session_id is None:
+            row = await self.store.get(operation_id)
+            if row is None or row.get("site_session_id") is None:
+                raise ManagedConflict("not_found", "managed session identity is missing")
+            site_session_id = row["site_session_id"]
+        with runtime_owner_scope(site_session_id, owner_epoch):
+            await self._launch_owned(operation_id, body, owner_epoch)
+
+    async def _launch_owned(
+        self, operation_id: str, body: dict[str, Any], owner_epoch: int
+    ) -> None:
+        """Launch one operation while its owner identity is attached to Store writes."""
+
         from podium.appkeys import KEY_STORE, KEY_TURN_MANAGER
 
         try:
@@ -208,11 +223,17 @@ class ManagedService:
 
     async def sync(self, operation_id: str) -> dict[str, Any] | None:
         """Copy the current local execution state into the shared operation row."""
-        from podium.appkeys import KEY_STORE
-
         row = await self.store.get(operation_id)
         if row is None or row["state"] in TERMINAL_STATES or not row.get("turn_id"):
             return row
+        with runtime_owner_scope(row["site_session_id"], row["owner_epoch"]):
+            return await self._sync_owned(operation_id, row)
+
+    async def _sync_owned(self, operation_id: str, row: dict[str, Any]) -> dict[str, Any] | None:
+        """Read local execution state under its current managed owner."""
+
+        from podium.appkeys import KEY_STORE
+
         local_store = self.app[KEY_STORE]
         turn = await local_store.get_turn(row["turn_id"])
         if turn is None:
@@ -270,13 +291,14 @@ class ManagedService:
         async with self._operation_lock(operation_id):
             row, changed = await self.store.cancel(operation_id, reason)
             if changed and row.get("turn_id") and row["state"] not in TERMINAL_STATES:
-                manager = self.app[KEY_TURN_MANAGER]
-                ctx = manager.active_turn_by_id(row["turn_id"])
-                if ctx is not None:
-                    await manager.cancel(ctx)
-                    synced = await self.sync(operation_id)
-                    if synced is not None:
-                        row = synced
+                with runtime_owner_scope(row["site_session_id"], row["owner_epoch"]):
+                    manager = self.app[KEY_TURN_MANAGER]
+                    ctx = manager.active_turn_by_id(row["turn_id"])
+                    if ctx is not None:
+                        await manager.cancel(ctx)
+                        synced = await self.sync(operation_id)
+                        if synced is not None:
+                            row = synced
         return row
 
     async def answer(
@@ -306,37 +328,38 @@ class ManagedService:
             return current
         delivery_finished = False
         try:
-            local_store = self.app[KEY_STORE]
-            if await local_store.has_managed_answer_receipt(row["turn_id"], answer_id):
-                await self.store.finish_answer(
-                    answer_id,
-                    owner_epoch=owner_epoch,
-                    delivery_token=delivery_token,
-                    accepted=True,
+            with runtime_owner_scope(row["site_session_id"], owner_epoch):
+                local_store = self.app[KEY_STORE]
+                if await local_store.has_managed_answer_receipt(row["turn_id"], answer_id):
+                    await self.store.finish_answer(
+                        answer_id,
+                        owner_epoch=owner_epoch,
+                        delivery_token=delivery_token,
+                        accepted=True,
+                    )
+                    delivery_finished = True
+                    current = await self.sync(operation_id)
+                    assert current is not None
+                    return current
+                waiting = await local_store.get_waiting_human_job(row["turn_id"])
+                if waiting is None or waiting.get("waiting_revision") != waiting_revision:
+                    await self.store.finish_answer(
+                        answer_id,
+                        owner_epoch=owner_epoch,
+                        delivery_token=delivery_token,
+                        accepted=False,
+                        code="not_waiting",
+                        message="the local turn is no longer waiting",
+                    )
+                    delivery_finished = True
+                    raise ManagedConflict("not_waiting", "the local turn is no longer waiting")
+                result = await submit_human_input_value(
+                    self.app,
+                    row["session_id"],
+                    row["turn_id"],
+                    answer,
+                    managed_answer_id=answer_id,
                 )
-                delivery_finished = True
-                current = await self.sync(operation_id)
-                assert current is not None
-                return current
-            waiting = await local_store.get_waiting_human_job(row["turn_id"])
-            if waiting is None or waiting.get("waiting_revision") != waiting_revision:
-                await self.store.finish_answer(
-                    answer_id,
-                    owner_epoch=owner_epoch,
-                    delivery_token=delivery_token,
-                    accepted=False,
-                    code="not_waiting",
-                    message="the local turn is no longer waiting",
-                )
-                delivery_finished = True
-                raise ManagedConflict("not_waiting", "the local turn is no longer waiting")
-            result = await submit_human_input_value(
-                self.app,
-                row["session_id"],
-                row["turn_id"],
-                answer,
-                managed_answer_id=answer_id,
-            )
             if result.status >= 400:
                 code = result.payload.get("error", {}).get("code", "answer_rejected")
                 message = result.payload.get("error", {}).get("message", code)

@@ -51,7 +51,25 @@ class ManagedStore:
     async def connect(
         cls, database_url: str, identity: ManagedIdentity, capacity: int
     ) -> ManagedStore:
-        pool = await asyncpg.create_pool(database_url, min_size=1, max_size=5)
+        async def initialize(connection: asyncpg.Connection) -> None:
+            await connection.execute("SET search_path TO podium_runtime, public")
+            await connection.execute(
+                "SELECT set_config('podium.enterprise_id', $1, false),"
+                " set_config('podium.instance_id', $2, false),"
+                " set_config('podium.boot_id', $3, false),"
+                " set_config('podium.owner_site_session_id', '', false),"
+                " set_config('podium.owner_epoch', '', false)",
+                str(identity.enterprise_id),
+                str(identity.instance_id),
+                str(identity.boot_id),
+            )
+
+        pool = await asyncpg.create_pool(
+            database_url,
+            min_size=1,
+            max_size=5,
+            setup=initialize,
+        )
         store = cls(pool, identity, capacity)
         await store.init_schema()
         return store

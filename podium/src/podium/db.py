@@ -42,9 +42,9 @@ preserves the final timing and provider usage documents when a turn is
 archived. Archived turn identifiers are unique when present, while existing
 archive rows may keep a NULL identifier.
 
-This module only handles connecting, creating tables, and migrations; the
-business table reads and writes belong to the store repository layer (the
-only module that touches SQL).
+This module handles only the SQLite connection, tables, and migrations. The
+business table reads and writes belong to the store repository layer; managed
+PostgreSQL connection and schema handling live in postgres_store.py.
 
 Usage examples:
     db = Database(config.db_path)
