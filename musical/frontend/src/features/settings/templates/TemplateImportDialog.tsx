@@ -13,6 +13,7 @@ import { saveTemplate } from "../../../lib/api/templates";
 import { ApiError } from "../../../lib/api/request";
 import type { MetadataEnvelope, ServerEntry } from "../../../lib/api/types";
 import { queryKeys } from "../../../lib/query";
+import { createUuid } from "../../../lib/uuid";
 import {
   applyTemplateProviderSelections,
   collectTemplateProviderRequirements,
@@ -454,10 +455,21 @@ export function TemplateImportDialog({
       canvas: readyContent.canvas,
     });
     if (pendingSaveRef.current?.key !== payloadKey) {
-      pendingSaveRef.current = {
-        key: payloadKey,
-        requestId: crypto.randomUUID(),
-      };
+      try {
+        pendingSaveRef.current = {
+          key: payloadKey,
+          requestId: createUuid(),
+        };
+      } catch (error) {
+        pendingSaveRef.current = null;
+        setRequestResultUnknown(false);
+        setSaveError(
+          `Could not prepare the import request. ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
+        return;
+      }
     }
 
     setSaving(true);

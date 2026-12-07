@@ -13,6 +13,7 @@ import { saveTemplate, validateTemplateBody } from "../../../lib/api/templates";
 import { ApiError } from "../../../lib/api/request";
 import type { MetadataEnvelope, ServerEntry } from "../../../lib/api/types";
 import { queryKeys } from "../../../lib/query";
+import { createUuid } from "../../../lib/uuid";
 import {
   TemplateImportDialog,
   type TemplateImportDraft,
@@ -26,6 +27,10 @@ vi.mock("../../../lib/api/providers", () => ({
 vi.mock("../../../lib/api/templates", () => ({
   saveTemplate: vi.fn(),
   validateTemplateBody: vi.fn(),
+}));
+
+vi.mock("../../../lib/uuid", () => ({
+  createUuid: vi.fn(),
 }));
 
 const SERVER: ServerEntry = {
@@ -115,6 +120,13 @@ describe("TemplateImportDialog", () => {
       errors: [],
       warnings: [],
     });
+    let uuidSequence = 0;
+    vi.mocked(createUuid)
+      .mockReset()
+      .mockImplementation(() => {
+        uuidSequence += 1;
+        return `f084f10e-9ec4-4f6c-ae00-${String(uuidSequence).padStart(12, "0")}`;
+      });
     vi.mocked(saveTemplate).mockReset().mockResolvedValue({
       name: "review",
       body: FILE.body,
@@ -421,6 +433,36 @@ describe("TemplateImportDialog", () => {
       "disabled",
       true,
     );
+    expect(saveTemplate).not.toHaveBeenCalled();
+  });
+
+  it("reports a request preparation error without saving", async () => {
+    const file: TemplateFile = {
+      format_version: 1,
+      include_provider_settings: false,
+      body: {
+        name: "human-only",
+        entry: "approval",
+        steps: {
+          approval: { type: "human", routing: [{ when: true, to: "end" }] },
+        },
+      },
+      canvas: null,
+    };
+    vi.mocked(createUuid).mockImplementationOnce(() => {
+      throw new Error("Random source unavailable.");
+    });
+    renderDialog(fileDraft(file));
+
+    const importButton = screen.getByRole("button", { name: "Import" });
+    await waitFor(() => expect(importButton).toHaveProperty("disabled", false));
+    fireEvent.click(importButton);
+
+    expect(
+      await screen.findByText(
+        "Could not prepare the import request. Random source unavailable.",
+      ),
+    ).toBeTruthy();
     expect(saveTemplate).not.toHaveBeenCalled();
   });
 

@@ -4,6 +4,7 @@
 
 import { get, send } from "./request";
 import type { Paged, ServerEntry, Template, TemplateCanvasResource } from "./types";
+import { createUuid } from "../uuid";
 
 
 export interface TemplateValidationIssue {
@@ -81,7 +82,7 @@ export function getTemplate(server: ServerEntry, name: string): Promise<Template
 export async function deleteTemplate(server: ServerEntry, name: string): Promise<{ deleted: string }> {
   const current = await getTemplate(server, name);
   return send<{ deleted: string }>(server, "POST", "/api/templates/delete", {
-    request_id: crypto.randomUUID(),
+    request_id: createUuid(),
     name,
     original: { body: current.body, canvas: current.canvas ?? null },
   });

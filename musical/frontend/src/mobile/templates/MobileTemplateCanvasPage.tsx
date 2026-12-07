@@ -25,6 +25,7 @@ import type { MetadataEnvelope } from "../../lib/api/types";
 import type { TemplateCanvasFixture } from "../../pages/settings/TemplateCanvasPage";
 import { useFixture } from "../../lib/fixture";
 import { queryKeys } from "../../lib/query";
+import { createUuid } from "../../lib/uuid";
 import { useServersStore } from "../../stores/servers";
 
 import styles from "./MobileTemplateCanvasPage.module.css";
@@ -100,7 +101,7 @@ export function MobileTemplateCanvasPage() {
 
   const saveMutation = useMutation({
     mutationFn: () => saveTemplate(server!, {
-      request_id: crypto.randomUUID(),
+      request_id: createUuid(),
       original_name: name!,
       original,
       body: serializeTemplateDraft(draft!),
@@ -322,10 +323,10 @@ export function MobileTemplateCanvasPage() {
               onSetMode={(always) => patchRouting(transitionStep.routing.map((b) => b.id === selectedBranchId ? { ...b, when: always ? { kind: "true" } : { kind: "conditions", atoms: [] }, ...(always ? { continue: false } : {}) } : b))}
               onAddBranch={(index) => {
                 const routing = [...transitionStep.routing];
-                routing.splice(index, 0, { id: crypto.randomUUID(), when: { kind: "conditions", atoms: [] }, to: { kind: "end" } });
+                routing.splice(index, 0, { id: createUuid(), when: { kind: "conditions", atoms: [] }, to: { kind: "end" } });
                 patchRouting(routing);
               }}
-              onAddElse={() => patchRouting([...transitionStep.routing, { id: crypto.randomUUID(), when: { kind: "otherwise" }, to: { kind: "end" } }])} />
+              onAddElse={() => patchRouting([...transitionStep.routing, { id: createUuid(), when: { kind: "otherwise" }, to: { kind: "end" } }])} />
           </div>
         </div>
       </div>}

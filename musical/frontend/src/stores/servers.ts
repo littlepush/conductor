@@ -11,13 +11,14 @@ import { create } from "zustand";
 
 import type { AuthConfig, ServerEntry } from "../lib/api/types";
 import { loadActiveServerId, loadServers, saveActiveServerId, saveServers } from "../lib/storage/servers";
+import { createUuid } from "../lib/uuid";
 
 /** The local server entry id (first registration and rebuild-on-empty use it). */
 export const LOCAL_SERVER_ID = "srv_local";
 
 
 function newServerId(): string {
-  const hex = crypto.randomUUID().replace(/-/g, "").slice(0, 12);
+  const hex = createUuid().replace(/-/g, "").slice(0, 12);
   return `srv_${hex}`;
 }
 

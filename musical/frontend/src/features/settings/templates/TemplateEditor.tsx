@@ -29,6 +29,7 @@ import { ApiError } from "../../../lib/api/request";
 import { saveTemplate, type TemplateOriginal, type TemplateValidationIssue } from "../../../lib/api/templates";
 import { queryKeys } from "../../../lib/query";
 import { loadTemplateLayout } from "../../../lib/storage/templateLayout";
+import { createUuid } from "../../../lib/uuid";
 import { useUiStore } from "../../../stores/ui";
 import { buildRoute, nearestEdgeOfRect, outwardNormal, type Pt } from "./edgeGeometry";
 import { moveConnectionPoint, moveSegment, segmentSnapTargets, snapSegmentPosition, visiblePoints, type SegmentDrag } from "./pointRoute";
@@ -1301,7 +1302,7 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
       canvas: canvasBody,
     });
     if (pendingSaveRef.current?.key !== payloadKey) {
-      pendingSaveRef.current = { key: payloadKey, requestId: crypto.randomUUID() };
+      pendingSaveRef.current = { key: payloadKey, requestId: createUuid() };
     }
     try {
       const updated = await saveTemplate(server, {
