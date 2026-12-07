@@ -115,10 +115,12 @@ class FakeManagedStore:
             "cancel_reason": None,
         }
         self.mark_hook = None
+        self.expire_on_mark = False
         self.cancel_reasons: list[str] = []
         self.answer_results = [({"accepted": None}, "delivery-1")]
         self.finished_answers: list[tuple[str, bool]] = []
         self.released_answers: list[tuple[str, str]] = []
+        self.finish_errors: list[BaseException] = []
         self.recovery_calls = 0
 
     async def get(self, _operation_id):
@@ -127,6 +129,14 @@ class FakeManagedStore:
     async def mark_spawned(self, _operation_id, _owner_epoch):
         if self.mark_hook is not None:
             await self.mark_hook()
+        if self.expire_on_mark:
+            self.row.update(
+                state="cancelled",
+                processes_reaped=True,
+                cancel_reason="deadline_exceeded",
+                error_code="deadline_exceeded",
+            )
+            return dict(self.row)
         if self.row["state"] == "cancelled":
             raise ManagedConflict("operation_cancelled", "operation was cancelled")
         self.row.update(state="running", ever_spawned=True)
@@ -151,9 +161,11 @@ class FakeManagedStore:
         return {"accepted": None}, None
 
     async def finish_answer(self, answer_id, *, accepted, **_values):
+        if self.finish_errors:
+            raise self.finish_errors.pop(0)
         self.finished_answers.append((answer_id, accepted))
 
-    async def release_answer(self, answer_id, delivery_token):
+    async def release_answer(self, answer_id, *, delivery_token, **_values):
         self.released_answers.append((answer_id, delivery_token))
 
     async def recover_boot(self):
@@ -177,11 +189,19 @@ def task_body(deadline_at: str) -> dict:
 
 
 class FakeMetadata:
-    def __init__(self, entry=None, error: MetadataCollectError | None = None) -> None:
+    def __init__(
+        self,
+        entry=None,
+        error: MetadataCollectError | None = None,
+        delay: float = 0,
+    ) -> None:
         self.entry = entry
         self.error = error
+        self.delay = delay
 
     async def collect(self, _provider):
+        if self.delay:
+            await asyncio.sleep(self.delay)
         if self.error is not None:
             raise self.error
         return CollectResult(cache_status="hit", envelope=self.entry)
@@ -332,6 +352,44 @@ async def test_primary_agent_id_reaches_turn_runner():
 
 
 @pytest.mark.asyncio
+async def test_deadline_during_agent_metadata_collection_prevents_start():
+    deadline = (datetime.now(UTC) + timedelta(milliseconds=10)).isoformat()
+    managed_store = FakeManagedStore(deadline_at=deadline)
+    metadata = FakeMetadata(
+        {
+            "provider": "fake",
+            "ok": True,
+            "agents": [{"id": "build", "kind": "primary"}],
+        },
+        delay=0.02,
+    )
+    service, local_store, manager = make_service(managed_store, metadata=metadata)
+    body = task_body(deadline)
+    body["agent"] = "build"
+
+    await service._launch(managed_store.row["operation_id"], body, 2)
+
+    assert manager.start_calls == 0
+    assert local_store.sessions == set()
+    assert managed_store.row["state"] == "cancelled"
+    assert managed_store.row["cancel_reason"] == "deadline_exceeded"
+
+
+@pytest.mark.asyncio
+async def test_deadline_at_spawn_marker_prevents_turn_runner():
+    deadline = (datetime.now(UTC) + timedelta(seconds=5)).isoformat()
+    managed_store = FakeManagedStore(deadline_at=deadline)
+    managed_store.expire_on_mark = True
+    service, _local_store, manager = make_service(managed_store)
+
+    await service._launch(managed_store.row["operation_id"], task_body(deadline), 2)
+
+    assert manager.start_calls == 0
+    assert managed_store.row["state"] == "cancelled"
+    assert managed_store.row["cancel_reason"] == "deadline_exceeded"
+
+
+@pytest.mark.asyncio
 async def test_managed_deadline_cancels_without_site_request():
     deadline = (datetime.now(UTC) + timedelta(milliseconds=30)).isoformat()
     managed_store = FakeManagedStore(deadline_at=deadline)
@@ -454,3 +512,44 @@ async def test_interrupted_answer_delivery_can_retry_in_same_boot(monkeypatch):
     assert managed_store.released_answers == [(answer_id, "delivery-1")]
     assert submitted == 1
     assert managed_store.finished_answers == [(answer_id, True)]
+
+
+@pytest.mark.asyncio
+async def test_answer_retry_keeps_success_after_local_submit(monkeypatch):
+    deadline = (datetime.now(UTC) + timedelta(seconds=5)).isoformat()
+    managed_store = FakeManagedStore(deadline_at=deadline)
+    managed_store.answer_results.append(({"accepted": True, "code": None, "message": None}, None))
+    managed_store.finish_errors.append(asyncio.CancelledError())
+    managed_store.row.update(state="waiting_input", waiting_revision="wait-1")
+    service, local_store, _manager = make_service(managed_store)
+    local_store.turns[managed_store.row["turn_id"]] = {
+        "turn_id": managed_store.row["turn_id"],
+        "status": "running",
+    }
+    local_store.waiting = {
+        "waiting_revision": "wait-1",
+        "waiting_request_json": "{}",
+    }
+    submitted = 0
+
+    async def submit(*_args, **_kwargs):
+        nonlocal submitted
+        submitted += 1
+        local_store.waiting = None
+        return HumanInputResult(status=202, payload={"status": "accepted"})
+
+    monkeypatch.setattr("podium.managed_service.submit_human_input_value", submit)
+    answer_id = str(uuid4())
+    with pytest.raises(asyncio.CancelledError):
+        await service.answer(
+            managed_store.row["operation_id"], answer_id, "wait-1", {"text": "yes"}, 2
+        )
+
+    result = await service.answer(
+        managed_store.row["operation_id"], answer_id, "wait-1", {"text": "yes"}, 2
+    )
+
+    assert result["state"] == "running"
+    assert submitted == 1
+    assert managed_store.released_answers == [(answer_id, "delivery-1")]
+    assert managed_store.finished_answers == []

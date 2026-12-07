@@ -96,26 +96,16 @@ class ManagedService:
             )
         return session_id
 
-    async def _validate_agent(
-        self, operation_id: str, body: dict[str, Any], row: dict[str, Any]
-    ) -> bool:
+    async def _agent_validation_error(self, body: dict[str, Any]) -> tuple[str, str] | None:
         agent = body.get("agent")
         if agent is None:
-            return True
+            return None
         from podium.appkeys import KEY_METADATA
 
         try:
             result = await self.app[KEY_METADATA].collect(body["provider"])
         except MetadataCollectError as exc:
-            await self.store.update_operation(
-                operation_id,
-                row["owner_epoch"],
-                state="failed",
-                processes_reaped=True,
-                error_code="agent_metadata_unavailable",
-                error_message=exc.message,
-            )
-            return False
+            return "agent_metadata_unavailable", exc.message
         entry = result.envelope
         agents = entry.get("agents") if isinstance(entry, dict) else None
         if (
@@ -123,15 +113,7 @@ class ManagedService:
             or entry.get("ok") is not True
             or not isinstance(agents, list)
         ):
-            await self.store.update_operation(
-                operation_id,
-                row["owner_epoch"],
-                state="failed",
-                processes_reaped=True,
-                error_code="agent_metadata_unavailable",
-                error_message="provider agent metadata is unavailable",
-            )
-            return False
+            return "agent_metadata_unavailable", "provider agent metadata is unavailable"
         found = any(
             isinstance(candidate, dict)
             and candidate.get("id") == agent
@@ -139,16 +121,11 @@ class ManagedService:
             for candidate in agents
         )
         if found:
-            return True
-        await self.store.update_operation(
-            operation_id,
-            row["owner_epoch"],
-            state="failed",
-            processes_reaped=True,
-            error_code="agent_not_found",
-            error_message=f"agent is not an available primary agent of provider {body['provider']}",
+            return None
+        return (
+            "agent_not_found",
+            f"agent is not an available primary agent of provider {body['provider']}",
         )
-        return False
 
     async def _launch(self, operation_id: str, body: dict[str, Any], owner_epoch: int) -> None:
         from podium.appkeys import KEY_STORE, KEY_TURN_MANAGER
@@ -157,7 +134,21 @@ class ManagedService:
             row = await self.store.get(operation_id)
             if row is None or not row.get("session_id") or not row.get("turn_id"):
                 raise ManagedConflict("not_found", "managed execution identity is missing")
-            if not await self._validate_agent(operation_id, body, row):
+            deadline = datetime.fromisoformat(body["deadline_at"].replace("Z", "+00:00"))
+            agent_error = await self._agent_validation_error(body)
+            if deadline <= datetime.now(UTC):
+                await self.cancel(operation_id, "deadline_exceeded")
+                return
+            if agent_error is not None:
+                code, message = agent_error
+                await self.store.update_operation(
+                    operation_id,
+                    row["owner_epoch"],
+                    state="failed",
+                    processes_reaped=True,
+                    error_code=code,
+                    error_message=message,
+                )
                 return
             session_id = await self._local_session(body, row["session_id"])
             manager = self.app[KEY_TURN_MANAGER]
@@ -175,16 +166,22 @@ class ManagedService:
                 turn_id=row["turn_id"],
             )
             async with self._operation_lock(operation_id):
+                if deadline <= datetime.now(UTC):
+                    await self.store.cancel(operation_id, "deadline_exceeded")
+                    await manager.cancel_unstarted_turn(ctx)
+                    return
                 try:
-                    await self.store.mark_spawned(operation_id, owner_epoch)
+                    marked = await self.store.mark_spawned(operation_id, owner_epoch)
                 except ManagedConflict as exc:
                     await manager.cancel_unstarted_turn(ctx)
                     if exc.code == "operation_cancelled":
                         await self.sync(operation_id)
                         return
                     raise
+                if marked["state"] == "cancelled":
+                    await manager.cancel_unstarted_turn(ctx)
+                    return
                 task = manager.start_turn(ctx)
-            deadline = datetime.fromisoformat(body["deadline_at"].replace("Z", "+00:00"))
             while not task.done():
                 await self.sync(operation_id)
                 remaining = (deadline - datetime.now(UTC)).total_seconds()
@@ -351,7 +348,11 @@ class ManagedService:
         finally:
             if not delivery_finished:
                 with contextlib.suppress(Exception):
-                    await self.store.release_answer(answer_id, delivery_token)
+                    await self.store.release_answer(
+                        answer_id,
+                        owner_epoch=owner_epoch,
+                        delivery_token=delivery_token,
+                    )
         current = await self.store.get(operation_id)
         assert current is not None
         return current

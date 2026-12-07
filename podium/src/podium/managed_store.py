@@ -473,7 +473,8 @@ class ManagedStore:
         async with self._pool.acquire() as conn, conn.transaction():
             await self._lock_instance(conn, require_active=False)
             row = await conn.fetchrow(
-                """SELECT site_session_id,state,ever_spawned FROM podium_runtime.managed_operations
+                """SELECT site_session_id,state,ever_spawned,deadline_at,turn_id
+                    FROM podium_runtime.managed_operations
                     WHERE enterprise_id=$1 AND operation_id=$2 FOR UPDATE""",
                 self.identity.enterprise_id,
                 operation_uuid,
@@ -485,6 +486,33 @@ class ManagedStore:
                 raise ManagedConflict("operation_cancelled", "operation was cancelled")
             if row["ever_spawned"]:
                 raise ManagedConflict("operation_already_started", "operation already started")
+            expired = await conn.fetchval("SELECT $1::timestamptz <= now()", row["deadline_at"])
+            if expired:
+                updated = await conn.fetchrow(
+                    """
+                    UPDATE podium_runtime.managed_operations
+                       SET state='cancelled',processes_reaped=TRUE,
+                           cancel_reason=COALESCE(cancel_reason,'deadline_exceeded'),
+                           error_code=CASE WHEN cancel_reason IS NULL
+                                           THEN 'deadline_exceeded' ELSE error_code END,
+                           updated_at=now()
+                     WHERE enterprise_id=$1 AND operation_id=$2
+                     RETURNING *
+                    """,
+                    self.identity.enterprise_id,
+                    operation_uuid,
+                )
+                await conn.execute(
+                    """
+                    UPDATE podium_runtime.turns
+                       SET status='cancelled',error_code='deadline_exceeded',
+                           finished_at=now()::text
+                     WHERE enterprise_id=$1 AND turn_id=$2
+                    """,
+                    self.identity.enterprise_id,
+                    row["turn_id"],
+                )
+                return dict(updated)
             updated = await conn.fetchrow(
                 """
                 UPDATE podium_runtime.managed_operations
@@ -728,17 +756,29 @@ class ManagedStore:
                     and duplicate["delivery_token"] is not None
                 ):
                     return dict(duplicate_result), None
+                if operation["state"] in TERMINAL_STATES:
+                    result = {
+                        "accepted": False,
+                        "code": "not_waiting",
+                        "message": "the operation ended before the answer was applied",
+                    }
+                    await conn.execute(
+                        """UPDATE podium_runtime.managed_answers
+                               SET result_json=$3,delivery_token=NULL
+                            WHERE enterprise_id=$1 AND answer_id=$2""",
+                        self.identity.enterprise_id,
+                        answer_uuid,
+                        json.dumps(result),
+                    )
+                    return result, None
                 if (
                     operation["state"] != "waiting_input"
                     or operation["waiting_revision"] != waiting_uuid
                 ):
-                    result = {
-                        "accepted": False,
-                        "code": "not_waiting",
-                        "message": "the waiting revision is no longer current",
-                    }
+                    result = {"accepted": True, "code": None, "message": None}
                     await conn.execute(
-                        """UPDATE podium_runtime.managed_answers SET result_json=$3
+                        """UPDATE podium_runtime.managed_answers
+                               SET result_json=$3,delivery_token=NULL
                             WHERE enterprise_id=$1 AND answer_id=$2""",
                         self.identity.enterprise_id,
                         answer_uuid,
@@ -823,9 +863,28 @@ class ManagedStore:
             if updated == "UPDATE 0":
                 raise ManagedConflict("answer_delivery_changed", "answer delivery changed")
 
-    async def release_answer(self, answer_id: str, delivery_token: str) -> None:
+    async def release_answer(
+        self, answer_id: str, *, owner_epoch: int, delivery_token: str
+    ) -> None:
         """Release an unfinished answer delivery so the same boot can retry it."""
-        async with self._pool.acquire() as conn:
+        async with self._pool.acquire() as conn, conn.transaction():
+            operation = await conn.fetchrow(
+                """
+                SELECT o.site_session_id,o.owner_epoch
+                  FROM podium_runtime.managed_answers a
+                  JOIN podium_runtime.managed_operations o
+                    ON o.enterprise_id=a.enterprise_id AND o.operation_id=a.operation_id
+                 WHERE a.enterprise_id=$1 AND a.answer_id=$2
+                 FOR UPDATE OF a,o
+                """,
+                self.identity.enterprise_id,
+                UUID(answer_id),
+            )
+            if operation is None:
+                raise ManagedConflict("not_found", "answer not found")
+            await self._lock_owner(conn, str(operation["site_session_id"]), owner_epoch)
+            if operation["owner_epoch"] != owner_epoch:
+                raise ManagedConflict("stale_session_owner", "operation epoch changed")
             await conn.execute(
                 """UPDATE podium_runtime.managed_answers SET delivery_token=NULL
                     WHERE enterprise_id=$1 AND answer_id=$2 AND delivery_token=$3
