@@ -29,6 +29,7 @@ KEY_QUEUE_MANAGER: web.AppKey = web.AppKey("podium.queue_manager", object)
 KEY_TURN_CTX: web.AppKey = web.AppKey("podium.turn_ctx", object)
 KEY_SPAWN_ENV: web.AppKey[dict[str, str]] = web.AppKey("podium.spawn_env", dict[str, str])
 KEY_METADATA: web.AppKey = web.AppKey("podium.metadata", object)
+KEY_MANAGED_SERVICE: web.AppKey = web.AppKey("podium.managed_service", object)
 
 KEY_METADATA_REFRESHER: web.AppKey = web.AppKey("podium.metadata_refresher", object)
 

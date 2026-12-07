@@ -53,6 +53,7 @@ import contextlib
 import logging
 import os
 import sys
+from uuid import UUID
 
 from aiohttp import web
 
@@ -61,6 +62,7 @@ from podium.api import agents_md as api_agents_md
 from podium.api import custom_skins as api_custom_skins
 from podium.api import fs as api_fs
 from podium.api import last_selected as api_last_selected
+from podium.api import managed as api_managed
 from podium.api import mcp as api_mcp
 from podium.api import opened_sessions as api_opened_sessions
 from podium.api import providers as api_providers
@@ -80,6 +82,7 @@ from podium.appkeys import (
     KEY_CONFIG,
     KEY_DB,
     KEY_EXTENSIONS,
+    KEY_MANAGED_SERVICE,
     KEY_METADATA,
     KEY_METADATA_REFRESHER,
     KEY_PROVISIONING,
@@ -112,6 +115,8 @@ from podium.logging_setup import (
     print_startup_info,
     print_stopping_info,
 )
+from podium.managed_service import ManagedService
+from podium.managed_store import ManagedIdentity, ManagedStore
 from podium.metadata_refresher import MetadataRefresher
 from podium.metadata_service import MetadataService
 from podium.provider_monitor import ProviderMonitor
@@ -289,10 +294,11 @@ async def _lifecycle(app: web.Application) -> None:
     # A no-op unless remote_enabled is set in $home/stand.json; a corrupt
     # settings file logs a warning and keeps the local-only behavior.
     remote_manager = RemoteManager(config)
-    try:
-        await remote_manager.start()
-    except ValueError as exc:
-        _logger.warning("remote access disabled: the remote settings are unreadable (%s)", exc)
+    if not config.managed_mode:
+        try:
+            await remote_manager.start()
+        except ValueError as exc:
+            _logger.warning("remote access disabled: the remote settings are unreadable (%s)", exc)
     app[KEY_REMOTE] = remote_manager
 
     metadata_refresher = MetadataRefresher(
@@ -306,6 +312,20 @@ async def _lifecycle(app: web.Application) -> None:
     app[KEY_PROVISIONING] = provisioning
     app[KEY_TURN_MANAGER] = turn_manager
     app[KEY_QUEUE_MANAGER] = turn_manager.queue_manager
+    managed_service = None
+    if config.managed_mode:
+        managed_store = await ManagedStore.connect(
+            config.managed_database_url or "",
+            ManagedIdentity(
+                enterprise_id=UUID(config.managed_enterprise_id or ""),
+                instance_id=UUID(config.managed_instance_id or ""),
+                boot_id=UUID(config.managed_boot_id or ""),
+            ),
+            config.max_baton_processes,
+        )
+        managed_service = ManagedService(app, managed_store)
+        await managed_service.recover()
+        app[KEY_MANAGED_SERVICE] = managed_service
     if not config.has_auth():
         _logger.warning(
             "no credentials configured (Basic and API token are both empty); auth is disabled, all requests are allowed"
@@ -358,6 +378,8 @@ async def _lifecycle(app: web.Application) -> None:
         await app[KEY_REMOTE].stop()
     await turn_manager.shutdown_gracefully()
     await baton_limiter.close()
+    if managed_service is not None:
+        await managed_service.close()
     await db.close()
 
 
@@ -378,7 +400,7 @@ def create_app(
         # local_only_guard runs before the credential middleware: the /api/conductor
         # management endpoints accept loopback connections only (design doc §6),
         # even when the caller presents a valid local Basic/API credential
-        middlewares=[remote_api.local_only_guard, cors_dev, access_control],
+        middlewares=[managed_mode_guard, remote_api.local_only_guard, cors_dev, access_control],
         # 50 MiB per-file upload limit: the aiohttp request body default of
         # 1 MiB would 413 at the transport layer; the extra 1 MiB leaves room
         # for multipart boundaries and form fields
@@ -392,6 +414,8 @@ def create_app(
 
     app.on_shutdown.append(_shutdown_hook)
     app.router.add_get("/api/health", handle_health)
+    if config.managed_mode:
+        api_managed.register_routes(app)
     # /api/turns does not exist (review decision 8): any /api/turns* answers an explicit 404 (uniform error shape)
     app.router.add_route("*", "/api/turns{tail:.*}", _api_turns_not_found)
     api_sessions.register_routes(app)
@@ -543,6 +567,30 @@ async def cors_dev(request: web.Request, handler) -> web.StreamResponse:
     return response
 
 
+@web.middleware
+async def managed_mode_guard(request: web.Request, handler) -> web.StreamResponse:
+    """Prevent public task mutation when Site owns managed scheduling."""
+    config: Config = request.app[KEY_CONFIG]
+    if not config.managed_mode:
+        return await handler(request)
+    raw_path = request.raw_path.split("?", 1)[0]
+    if raw_path.startswith("/api/managed/v1/"):
+        return await handler(request)
+    if request.method in ("POST", "PUT", "PATCH", "DELETE") and (
+        raw_path == "/mcp" or raw_path.startswith("/api/sessions")
+    ):
+        return web.json_response(
+            {
+                "error": {
+                    "code": "managed_mode_required",
+                    "message": "task writes must use the private managed API",
+                }
+            },
+            status=403,
+        )
+    return await handler(request)
+
+
 def _register_static_routes(app: web.Application, config: Config) -> None:
     """Mount the Web static hosting (/web prefix): must be called after all API / WS routes are registered.
 
@@ -673,7 +721,8 @@ async def serve(config: Config) -> None:
     # every session that is "queued with nothing in flight" starts automatically.
     # Runs after server_base_url is ready — a dequeued turn publishes through
     # the normal path, and the bridge payload needs it.
-    await turn_manager.drain_startup_queues()
+    if not config.managed_mode:
+        await turn_manager.drain_startup_queues()
     # Startup auto-continue (Issue #225): every session the restart interrupted
     # gets one explicit "continue" turn. Runs after the startup drain so the
     # skip decision (busy session / queue rows) sees the drained state; the

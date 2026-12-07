@@ -18,6 +18,7 @@ import asyncio
 import json
 import secrets
 from dataclasses import replace
+from uuid import UUID
 
 import aiohttp
 import pytest
@@ -393,6 +394,7 @@ async def test_human_answer_publishes_job_frame(podium_config) -> None:
             await close_ws(ws_session)
         job_row = await pod.store.get_job(ctx.job_id)
         assert job_row["status"] == "waiting_human"
+        assert UUID(job_row["waiting_revision"])
 
         collector = FrameCollector()
         pod.bus.subscribe(subscriber=collector, session_id=session_id, sub_id="test_frames")
@@ -409,6 +411,7 @@ async def test_human_answer_publishes_job_frame(podium_config) -> None:
         frame_job = job_frames[-1]["job"]
         assert frame_job["status"] == "running"
         assert frame_job["wait_kind"] is None
+        assert (await pod.store.get_job(ctx.job_id))["waiting_revision"] is None
 
 
 @pytest.mark.asyncio

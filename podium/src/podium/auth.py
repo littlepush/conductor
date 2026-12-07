@@ -178,6 +178,11 @@ async def access_control(request: web.Request, handler) -> web.StreamResponse:
     """
     raw_path = request.raw_path.split("?", 1)[0]
 
+    # The private managed API has a distinct per-instance bearer token. Its
+    # handlers validate that token and the boot identifier themselves.
+    if raw_path.startswith("/api/managed/v1/"):
+        return await handler(request)
+
     # 1) Health check: never authed, any origin allowed (§8.1)
     if raw_path == "/api/health":
         return await handler(request)

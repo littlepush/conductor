@@ -18,6 +18,7 @@ import asyncio
 import contextlib
 import hashlib
 import json
+import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import datetime
@@ -148,6 +149,7 @@ JOB_UPDATABLE_COLUMNS = frozenset(
         "prompt_history_json",
         "wait_kind",
         "waiting_request_json",
+        "waiting_revision",
         "inputs_json",
         "output_failed",
     }
@@ -1695,6 +1697,7 @@ class Store:
         """
         if (record_type is None) != (record_payload is None):
             raise ValueError("record_type and record_payload must be given together")
+        waiting_revision = str(uuid.uuid4()) if status == "waiting_human" else None
         if record_type is not None:
             _validate_execution_payload(record_type, record_payload)
             async with self._atomic_write() as txn:
@@ -1718,6 +1721,7 @@ class Store:
                     created_at=created_at,
                     wait_kind=wait_kind,
                     waiting_request_json=waiting_request_json,
+                    waiting_revision=waiting_revision,
                     inputs_json=inputs_json,
                     attempt_no=attempt_no,
                     previous_job_id=previous_job_id,
@@ -1752,6 +1756,7 @@ class Store:
             created_at=created_at,
             wait_kind=wait_kind,
             waiting_request_json=waiting_request_json,
+            waiting_revision=waiting_revision,
             inputs_json=inputs_json,
             attempt_no=attempt_no,
             previous_job_id=previous_job_id,
@@ -1785,14 +1790,17 @@ class Store:
         attempt_no: int | None,
         previous_job_id: str | None,
         step_type: str | None,
+        waiting_revision: str | None = None,
     ) -> None:
         """The raw job insert (no commit; shared by the plain and the transactional paths)."""
+        if waiting_revision is None and status == "waiting_human":
+            waiting_revision = str(uuid.uuid4())
         await conn.execute(
             "INSERT INTO jobs(job_id, turn_id, session_id, kind, step_id, iteration,"
             " seq, provider, agent, workdir, conversation, thought_level, model, prompt_json,"
-            " status, created_at, wait_kind, waiting_request_json, inputs_json,"
+            " status, created_at, wait_kind, waiting_request_json, waiting_revision, inputs_json,"
             " attempt_no, previous_job_id, step_type)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 job_id,
                 turn_id,
@@ -1812,6 +1820,7 @@ class Store:
                 created_at,
                 wait_kind,
                 waiting_request_json,
+                waiting_revision,
                 inputs_json,
                 attempt_no,
                 previous_job_id,
@@ -2147,7 +2156,8 @@ class Store:
             cursor = await conn.execute(
                 "UPDATE jobs SET status = ?, exit_code = ?, error_code = ?,"
                 " error_message = ?, finished_at = ?, wait_kind = NULL,"
-                " waiting_request_json = NULL WHERE job_id = ? AND turn_id = ?",
+                " waiting_request_json = NULL, waiting_revision = NULL"
+                " WHERE job_id = ? AND turn_id = ?",
                 (
                     status,
                     exit_code,
@@ -2189,7 +2199,7 @@ class Store:
         """
         cursor = await self._conn.execute(
             "UPDATE jobs SET status = 'incomplete', error_code = ?, finished_at = ?,"
-            " wait_kind = NULL, waiting_request_json = NULL"
+            " wait_kind = NULL, waiting_request_json = NULL, waiting_revision = NULL"
             " WHERE status IN (?, ?) OR (status = 'waiting_human' AND wait_kind = ?)",
             (error_code, finished_at, *NONTERMINAL_STATUSES, WAIT_KIND_AGENT_QUESTION),
         )
@@ -2584,7 +2594,7 @@ class Store:
         if answer is None:
             cursor = await self._conn.execute(
                 "UPDATE jobs SET status = 'completed', finished_at = ?,"
-                " wait_kind = NULL, waiting_request_json = NULL"
+                " wait_kind = NULL, waiting_request_json = NULL, waiting_revision = NULL"
                 " WHERE job_id = ? AND status = 'waiting_human'",
                 (finished_at, job_id),
             )
@@ -2593,7 +2603,7 @@ class Store:
         async with self._atomic_write() as txn:
             cursor = await txn.execute(
                 "UPDATE jobs SET status = 'completed', finished_at = ?,"
-                " wait_kind = NULL, waiting_request_json = NULL"
+                " wait_kind = NULL, waiting_request_json = NULL, waiting_revision = NULL"
                 " WHERE job_id = ? AND status = 'waiting_human'",
                 (finished_at, job_id),
             )
@@ -2631,7 +2641,7 @@ class Store:
         """
         cursor = await self._conn.execute(
             "UPDATE jobs SET status = 'incomplete', error_code = ?, finished_at = ?,"
-            " wait_kind = NULL, waiting_request_json = NULL"
+            " wait_kind = NULL, waiting_request_json = NULL, waiting_revision = NULL"
             " WHERE job_id = ? AND status = 'waiting_human'",
             (error_code, finished_at, job_id),
         )
@@ -2647,7 +2657,7 @@ class Store:
         """
         cursor = await self._conn.execute(
             "UPDATE jobs SET status = 'cancelled', finished_at = ?,"
-            " wait_kind = NULL, waiting_request_json = NULL"
+            " wait_kind = NULL, waiting_request_json = NULL, waiting_revision = NULL"
             " WHERE job_id = ? AND status = 'waiting_human'",
             (finished_at, job_id),
         )
@@ -2665,9 +2675,9 @@ class Store:
         """Switch waiting human request."""
         if record_payload is None and answer is None:
             cursor = await self._conn.execute(
-                "UPDATE jobs SET waiting_request_json = ?"
+                "UPDATE jobs SET waiting_request_json = ?, waiting_revision = ?"
                 " WHERE job_id = ? AND status = 'waiting_human'",
-                (waiting_request_json, job_id),
+                (waiting_request_json, str(uuid.uuid4()), job_id),
             )
             await self._commit()
             return bool(cursor.rowcount)
@@ -2675,9 +2685,9 @@ class Store:
             _validate_execution_payload("human_requested", record_payload)
         async with self._atomic_write() as txn:
             cursor = await txn.execute(
-                "UPDATE jobs SET waiting_request_json = ?"
+                "UPDATE jobs SET waiting_request_json = ?, waiting_revision = ?"
                 " WHERE job_id = ? AND status = 'waiting_human'",
-                (waiting_request_json, job_id),
+                (waiting_request_json, str(uuid.uuid4()), job_id),
             )
             applied = bool(cursor.rowcount)
             if applied:
@@ -2860,7 +2870,7 @@ class Store:
         """Clear a previously matched wait on the caller's transaction."""
         cursor = await conn.execute(
             "UPDATE jobs SET status = 'running', wait_kind = NULL,"
-            " waiting_request_json = NULL"
+            " waiting_request_json = NULL, waiting_revision = NULL"
             " WHERE job_id = ? AND turn_id = ? AND status = 'waiting_human'"
             " AND wait_kind = ? AND waiting_request_json = ?",
             (job_id, turn_id, WAIT_KIND_AGENT_QUESTION, waiting_request_json),
@@ -2900,9 +2910,15 @@ class Store:
         async with self._atomic_write() as conn:
             cursor = await conn.execute(
                 "UPDATE jobs SET status = 'waiting_human', wait_kind = ?,"
-                " waiting_request_json = ?"
+                " waiting_request_json = ?, waiting_revision = ?"
                 " WHERE job_id = ? AND turn_id = ? AND status = 'running'",
-                (WAIT_KIND_AGENT_QUESTION, waiting_request_json, job_id, turn_id),
+                (
+                    WAIT_KIND_AGENT_QUESTION,
+                    waiting_request_json,
+                    str(uuid.uuid4()),
+                    job_id,
+                    turn_id,
+                ),
             )
             applied = bool(cursor.rowcount)
             if applied:

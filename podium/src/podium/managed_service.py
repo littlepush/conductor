@@ -1,0 +1,224 @@
+"""Execution adapter for private managed operations."""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import json
+import logging
+from typing import Any
+from uuid import uuid4
+
+from podium.api.turns import submit_human_input_value
+from podium.ids import now_ts
+from podium.managed_store import TERMINAL_STATES, ManagedConflict, ManagedStore, request_hash
+
+logger = logging.getLogger("podium.managed")
+
+
+class ManagedService:
+    """Connect durable managed admission to the existing turn executor."""
+
+    def __init__(self, app, managed_store: ManagedStore) -> None:
+        self.app = app
+        self.store = managed_store
+        self._tasks: dict[str, asyncio.Task] = {}
+
+    async def recover(self) -> None:
+        await self.store.recover_boot()
+
+    async def close(self) -> None:
+        if self._tasks:
+            await asyncio.gather(*self._tasks.values(), return_exceptions=True)
+        await self.store.close()
+
+    async def put(
+        self,
+        operation_id: str,
+        body: dict[str, Any],
+        owner_epoch: int,
+    ) -> tuple[dict[str, Any], bool]:
+        row, created = await self.store.admit(operation_id, body, request_hash(body), owner_epoch)
+        if row["state"] == "accepted" and not row["ever_spawned"]:
+            self._schedule(operation_id, body, owner_epoch)
+        return row, created
+
+    def _schedule(self, operation_id: str, body: dict[str, Any], owner_epoch: int) -> None:
+        current = self._tasks.get(operation_id)
+        if current is not None and not current.done():
+            return
+        task = asyncio.create_task(self._launch(operation_id, body, owner_epoch))
+        self._tasks[operation_id] = task
+        task.add_done_callback(lambda _task: self._tasks.pop(operation_id, None))
+
+    async def _local_session(self, body: dict[str, Any]) -> str:
+        from podium.appkeys import KEY_STORE
+
+        local_store = self.app[KEY_STORE]
+        supplied = body.get("podium_session_id")
+        session_id = supplied or f"cs_managed_{body['site_session_id'].replace('-', '')}"
+        if await local_store.get_session(session_id) is None:
+            await local_store.insert_session(
+                session_id=session_id,
+                title=body["text"][:50],
+                default_provider=body["provider"],
+                default_workdir=body["workdir"],
+                default_model=body["model"],
+                created_at=now_ts(),
+            )
+        return session_id
+
+    async def _launch(self, operation_id: str, body: dict[str, Any], owner_epoch: int) -> None:
+        from podium.appkeys import KEY_TURN_MANAGER
+
+        try:
+            session_id = await self._local_session(body)
+            # Persist before publish_turn schedules its execution task. A failure after
+            # this write is reported as interrupted and is never replayed automatically.
+            await self.store.mark_spawned(operation_id, owner_epoch, session_id, operation_id)
+            manager = self.app[KEY_TURN_MANAGER]
+            ctx = await manager.publish_turn(
+                session_id=session_id,
+                provider=body["provider"],
+                workdir=body["workdir"],
+                prompt_blocks=[{"type": "text", "text": body["text"]}],
+                agent=body.get("agent"),
+                thought_level=body.get("thought_level"),
+                model=body["model"],
+            )
+            await self.store.set_turn_id(operation_id, owner_epoch, ctx.turn_id)
+            if ctx.task is not None:
+                await ctx.task
+            await self.sync(operation_id)
+        except ManagedConflict:
+            logger.info("managed operation %s stopped because its ownership changed", operation_id)
+        except Exception as exc:
+            logger.exception("managed operation %s failed before completion", operation_id)
+            with contextlib.suppress(ManagedConflict):
+                await self.store.update_operation(
+                    operation_id,
+                    owner_epoch,
+                    state="incomplete",
+                    processes_reaped=True,
+                    error_code="managed_launch_failed",
+                    error_message=str(exc),
+                )
+
+    async def sync(self, operation_id: str) -> dict[str, Any] | None:
+        """Copy the current local execution state into the shared operation row."""
+        from podium.appkeys import KEY_STORE
+
+        row = await self.store.get(operation_id)
+        if row is None or row["state"] in TERMINAL_STATES or not row.get("turn_id"):
+            return row
+        local_store = self.app[KEY_STORE]
+        turn = await local_store.get_turn(row["turn_id"])
+        if turn is None:
+            return row
+        waiting = await local_store.get_waiting_human_job(row["turn_id"])
+        if waiting is not None:
+            payload = json.loads(waiting["waiting_request_json"] or "{}")
+            revision = (
+                waiting.get("waiting_revision") or row.get("waiting_revision") or str(uuid4())
+            )
+            return await self.store.update_operation(
+                operation_id,
+                row["owner_epoch"],
+                state="waiting_input",
+                processes_reaped=False,
+                waiting_revision=str(revision),
+                waiting=payload,
+            )
+        status = turn["status"]
+        if status in ("pending", "running"):
+            return await self.store.update_operation(
+                operation_id,
+                row["owner_epoch"],
+                state="running",
+                processes_reaped=False,
+            )
+        state_map = {
+            "completed": "completed",
+            "cancelled": "cancelled",
+            "incomplete": "incomplete",
+            "failed": "failed",
+            "error": "failed",
+        }
+        return await self.store.update_operation(
+            operation_id,
+            row["owner_epoch"],
+            state=state_map.get(status, "failed"),
+            processes_reaped=True,
+            response=turn.get("response_text"),
+            error_code=(
+                "deadline_exceeded"
+                if status == "cancelled" and row.get("cancel_reason") == "deadline_exceeded"
+                else turn.get("error_code")
+            ),
+            error_message=turn.get("error_message"),
+        )
+
+    async def cancel(self, operation_id: str, reason: str) -> dict[str, Any]:
+        from podium.appkeys import KEY_TURN_MANAGER
+
+        row, changed = await self.store.cancel(operation_id, reason)
+        if changed and row.get("turn_id") and row["state"] not in TERMINAL_STATES:
+            manager = self.app[KEY_TURN_MANAGER]
+            ctx = manager.active_turn_by_id(row["turn_id"])
+            if ctx is not None:
+                await manager.cancel(ctx)
+                synced = await self.sync(operation_id)
+                if synced is not None:
+                    row = synced
+        return row
+
+    async def answer(
+        self,
+        operation_id: str,
+        answer_id: str,
+        waiting_revision: str,
+        answer: dict[str, Any],
+        owner_epoch: int,
+    ) -> dict[str, Any]:
+        from podium.appkeys import KEY_STORE
+
+        row = await self.sync(operation_id)
+        if row is None:
+            raise ManagedConflict("not_found", "operation not found")
+        answer_result, created = await self.store.accept_answer(
+            operation_id, answer_id, waiting_revision, answer, owner_epoch
+        )
+        if not created:
+            if answer_result.get("accepted") is False:
+                raise ManagedConflict(
+                    answer_result.get("code") or "answer_rejected",
+                    answer_result.get("message") or "the answer was rejected",
+                )
+            current = await self.store.get(operation_id)
+            assert current is not None
+            return current
+        if created:
+            local_store = self.app[KEY_STORE]
+            waiting = await local_store.get_waiting_human_job(row["turn_id"])
+            if waiting is None:
+                raise ManagedConflict("not_waiting", "the local turn is no longer waiting")
+            result = await submit_human_input_value(
+                self.app, row["session_id"], row["turn_id"], answer
+            )
+            if result.status >= 400:
+                code = result.payload.get("error", {}).get("code", "answer_rejected")
+                message = result.payload.get("error", {}).get("message", code)
+                await self.store.finish_answer(
+                    answer_id, accepted=False, code=code, message=message
+                )
+                raise ManagedConflict(code, message)
+            await self.store.finish_answer(answer_id, accepted=True)
+            await self.store.update_operation(
+                operation_id,
+                row["owner_epoch"],
+                state="running",
+                processes_reaped=False,
+            )
+        current = await self.store.get(operation_id)
+        assert current is not None
+        return current

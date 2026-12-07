@@ -1261,7 +1261,10 @@ async def test_v29_migration_adds_output_failed(tmp_path: Path) -> None:
     -- in the engine; the agent's own successful exit (status / stop_reason /
     -- exit_code) stays unchanged. The resume judgment reads this flag: such a
     -- job does not count as the step's goal being reached.
-    output_failed      INTEGER NOT NULL DEFAULT 0
+    output_failed      INTEGER NOT NULL DEFAULT 0,
+    -- schema v31: changes for every new wait, so a delayed answer cannot
+    -- answer a later request made by the same job.
+    waiting_revision   TEXT
 """
     previous = """    -- and on rows written before this schema.
     step_type          TEXT
@@ -1284,7 +1287,7 @@ async def test_v29_migration_adds_output_failed(tmp_path: Path) -> None:
     await migrated.connect()
     try:
         await migrated.init_schema()
-        assert await read_schema_version(path) == SCHEMA_VERSION == 30
+        assert await read_schema_version(path) == SCHEMA_VERSION == 31
         assert "output_failed" in await _columns(migrated.connection, "jobs")
         async with migrated.connection.execute(
             "SELECT status, output_failed FROM jobs WHERE job_id = 'jb_old'"
@@ -1336,7 +1339,7 @@ async def test_v30_migration_adds_timing_columns_and_archive_identity(tmp_path: 
     await migrated.connect()
     try:
         await migrated.init_schema()
-        assert await read_schema_version(path) == SCHEMA_VERSION == 30
+        assert await read_schema_version(path) == SCHEMA_VERSION == 31
         assert {"timing_state_json", "timing_json"} <= set(
             await _columns(migrated.connection, "turns")
         )
@@ -1359,6 +1362,42 @@ async def test_v30_migration_adds_timing_columns_and_archive_identity(tmp_path: 
                 "INSERT INTO stats_turns_archive(created_at, turn_id) VALUES ('four', 'tn_x')"
             )
         await migrated.init_schema()
+    finally:
+        await migrated.close()
+
+
+@pytest.mark.asyncio
+async def test_v31_migration_adds_waiting_revision(tmp_path: Path) -> None:
+    """v30 -> v31 adds the nullable per-wait revision without changing old jobs."""
+    path = tmp_path / "v30.db"
+    schema_v30 = _SCHEMA_SQL.replace(
+        "    output_failed      INTEGER NOT NULL DEFAULT 0,\n"
+        "    -- schema v31: changes for every new wait, so a delayed answer cannot\n"
+        "    -- answer a later request made by the same job.\n"
+        "    waiting_revision   TEXT\n",
+        "    output_failed      INTEGER NOT NULL DEFAULT 0\n",
+        1,
+    )
+    async with aiosqlite.connect(path) as conn:
+        await conn.executescript(schema_v30)
+        await conn.execute("INSERT INTO meta(key, value) VALUES ('schema_version', '30')")
+        await conn.execute(
+            "INSERT INTO jobs(job_id, turn_id, session_id, step_id, seq, provider, workdir,"
+            " prompt_json, status, created_at) VALUES"
+            " ('jb_old', 'tn_old', 'cs_old', 'a', 1, 'fake', '/work', '{}', 'completed', 'now')"
+        )
+        await conn.commit()
+
+    migrated = Database(path)
+    await migrated.connect()
+    try:
+        await migrated.init_schema()
+        assert await read_schema_version(path) == SCHEMA_VERSION == 31
+        assert "waiting_revision" in await _columns(migrated.connection, "jobs")
+        async with migrated.connection.execute(
+            "SELECT waiting_revision FROM jobs WHERE job_id='jb_old'"
+        ) as cursor:
+            assert (await cursor.fetchone())[0] is None
     finally:
         await migrated.close()
 

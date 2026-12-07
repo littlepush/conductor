@@ -60,7 +60,7 @@ from pathlib import Path
 
 import aiosqlite
 
-SCHEMA_VERSION = 30
+SCHEMA_VERSION = 31
 
 _SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS meta (
@@ -242,7 +242,10 @@ CREATE TABLE IF NOT EXISTS jobs (
     -- in the engine; the agent's own successful exit (status / stop_reason /
     -- exit_code) stays unchanged. The resume judgment reads this flag: such a
     -- job does not count as the step's goal being reached.
-    output_failed      INTEGER NOT NULL DEFAULT 0
+    output_failed      INTEGER NOT NULL DEFAULT 0,
+    -- schema v31: changes for every new wait, so a delayed answer cannot
+    -- answer a later request made by the same job.
+    waiting_revision   TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_jobs_turn ON jobs(turn_id, seq);
 
@@ -1025,6 +1028,8 @@ class Database:
             await self._add_column_if_missing("stats_turns_archive", "turn_id", "TEXT")
             await self._add_column_if_missing("stats_turns_archive", "timing_json", "TEXT")
             await self._add_column_if_missing("stats_turns_archive", "provider_usage_json", "TEXT")
+        if version is not None and version < 31:
+            await self._add_column_if_missing("jobs", "waiting_revision", "TEXT")
         # The index must be created after the v30 column additions. Keeping it
         # outside _SCHEMA_SQL lets an existing v29 archive table reach this
         # statement only after turn_id exists.

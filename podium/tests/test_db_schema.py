@@ -29,7 +29,7 @@ async def test_turns_table_has_thought_level_column(tmp_path: Path) -> None:
         assert "auto_choose_enabled" in columns
         assert "input_source" in columns
         assert "original_requirement_turn_id" in columns
-        assert await read_schema_version(db_path) == SCHEMA_VERSION == 30
+        assert await read_schema_version(db_path) == SCHEMA_VERSION == 31
         assert {"timing_state_json", "timing_json"} <= columns
         async with (
             aiosqlite.connect(db_path) as conn,

@@ -28,6 +28,7 @@ import sys
 from dataclasses import dataclass
 from math import isfinite
 from pathlib import Path
+from uuid import UUID
 
 from podium.baton_limiter import DEFAULT_MAX_BATON_PROCESSES
 
@@ -50,6 +51,11 @@ ENV_WEBSOCKET_MAX_MESSAGE_BYTES = "PODIUM_WEBSOCKET_MAX_MESSAGE_BYTES"
 ENV_LLM_REQUEST_TIMEOUT_SECONDS = "PODIUM_LLM_REQUEST_TIMEOUT_SECONDS"
 ENV_JOB_STARTUP_TIMEOUT_SECONDS = "PODIUM_JOB_STARTUP_TIMEOUT_SECONDS"
 ENV_SUBMIT_GRACE_SECONDS = "PODIUM_SUBMIT_GRACE_SECONDS"
+ENV_MANAGED_DATABASE_URL = "PODIUM_MANAGED_DATABASE_URL"
+ENV_MANAGED_ENTERPRISE_ID = "PODIUM_MANAGED_ENTERPRISE_ID"
+ENV_MANAGED_INSTANCE_ID = "PODIUM_MANAGED_INSTANCE_ID"
+ENV_MANAGED_BOOT_ID = "PODIUM_MANAGED_BOOT_ID"
+ENV_MANAGED_TOKEN = "PODIUM_MANAGED_TOKEN"
 
 DEFAULT_HOST = "0.0.0.0"
 DEFAULT_PORT = 4099
@@ -177,6 +183,16 @@ class Config:
     llm_request_timeout_seconds: float | None = 60.0
     job_startup_timeout_seconds: float | None = 180.0
     submit_grace_seconds: float | None = 10.0
+    managed_database_url: str | None = None
+    managed_enterprise_id: str | None = None
+    managed_instance_id: str | None = None
+    managed_boot_id: str | None = None
+    managed_token: str | None = None
+
+    @property
+    def managed_mode(self) -> bool:
+        """Whether the instance accepts only the private managed task protocol."""
+        return self.managed_database_url is not None
 
     @property
     def effective_webroot(self) -> Path:
@@ -437,6 +453,26 @@ def load_config(
     )
     submit_grace_seconds = _optional_positive_number(ENV_SUBMIT_GRACE_SECONDS, 10.0, integer=False)
 
+    managed_values = {
+        "database_url": _env(ENV_MANAGED_DATABASE_URL),
+        "enterprise_id": _env(ENV_MANAGED_ENTERPRISE_ID),
+        "instance_id": _env(ENV_MANAGED_INSTANCE_ID),
+        "boot_id": _env(ENV_MANAGED_BOOT_ID),
+        "token": _env(ENV_MANAGED_TOKEN),
+    }
+    configured_managed_values = [value is not None for value in managed_values.values()]
+    if any(configured_managed_values) and not all(configured_managed_values):
+        missing = ", ".join(name for name, value in managed_values.items() if value is None)
+        raise ValueError(f"managed mode requires all managed settings; missing: {missing}")
+    if all(configured_managed_values):
+        for name in ("enterprise_id", "instance_id", "boot_id"):
+            try:
+                UUID(str(managed_values[name]))
+            except ValueError:
+                raise ValueError(f"managed {name} must be a UUID") from None
+        # Managed work is resumed only after Site repeats the same operation.
+        auto_continue_restarted = False
+
     return Config(
         host=host,
         port=port,
@@ -464,4 +500,9 @@ def load_config(
         submit_grace_seconds=(
             float(submit_grace_seconds) if submit_grace_seconds is not None else None
         ),
+        managed_database_url=managed_values["database_url"],
+        managed_enterprise_id=managed_values["enterprise_id"],
+        managed_instance_id=managed_values["instance_id"],
+        managed_boot_id=managed_values["boot_id"],
+        managed_token=managed_values["token"],
     )
