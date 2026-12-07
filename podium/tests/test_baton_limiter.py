@@ -40,6 +40,78 @@ class _StubbornProcess:
         return b"", b""
 
 
+class _PipeBlockedProcess:
+    """Process test double whose wait completes only while output is read."""
+
+    def __init__(self) -> None:
+        self.returncode = None
+        self.terminate_calls = 0
+        self.kill_calls = 0
+        self.communicate_calls = 0
+        self._killed = asyncio.Event()
+        self._exited = asyncio.Event()
+
+    def terminate(self) -> None:
+        self.terminate_calls += 1
+
+    def kill(self) -> None:
+        self.kill_calls += 1
+        self._killed.set()
+
+    async def wait(self) -> int:
+        await self._exited.wait()
+        return self.returncode
+
+    async def communicate(self) -> tuple[bytes, bytes]:
+        self.communicate_calls += 1
+        await self._killed.wait()
+        self.returncode = -9
+        self._exited.set()
+        return b"large output", b""
+
+
+class _CallerOwnedProcess:
+    """Process test double that records concurrent output readers."""
+
+    def __init__(self) -> None:
+        self.returncode = None
+        self.terminate_calls = 0
+        self.kill_calls = 0
+        self.communicate_calls = 0
+        self.active_readers = 0
+        self.max_active_readers = 0
+        self.communicate_started = asyncio.Event()
+        self.finish_communicate = asyncio.Event()
+        self._exited = asyncio.Event()
+
+    def terminate(self) -> None:
+        self.terminate_calls += 1
+
+    def kill(self) -> None:
+        self.kill_calls += 1
+        self.returncode = -9
+        self._exited.set()
+        self.finish_communicate.set()
+
+    async def wait(self) -> int:
+        await self._exited.wait()
+        return self.returncode
+
+    async def communicate(self) -> tuple[bytes, bytes]:
+        self.communicate_calls += 1
+        self.active_readers += 1
+        self.max_active_readers = max(self.max_active_readers, self.active_readers)
+        self.communicate_started.set()
+        try:
+            await self.finish_communicate.wait()
+            if self.returncode is None:
+                self.returncode = 0
+                self._exited.set()
+            return b"", b""
+        finally:
+            self.active_readers -= 1
+
+
 @pytest.mark.asyncio
 async def test_owner_fifo_and_round_robin_order() -> None:
     """Requests keep owner order while owners alternate when capacity becomes free."""
@@ -203,6 +275,60 @@ async def test_spawn_cancellation_force_stops_unregistered_process(
     assert snapshot.live_processes == 0
     assert snapshot.spawn_reservations == 0
     await asyncio.wait_for(limiter.close(), timeout=0.1)
+
+
+@pytest.mark.asyncio
+async def test_termination_drains_output_while_waiting_for_exit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Forced termination reads output concurrently with process exit."""
+    limiter = BatonProcessLimiter(1)
+    process = _PipeBlockedProcess()
+
+    async def create_process(*_argv, **_kwargs):
+        return process
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", create_process)
+    monkeypatch.setattr(baton_limiter_module, "PROCESS_TERMINATE_TIMEOUT_SECONDS", 0.01)
+
+    spawned = await limiter.spawn("turn-a", "baton")
+    await asyncio.wait_for(limiter.terminate(spawned), timeout=0.1)
+
+    assert process.communicate_calls == 1
+    assert process.kill_calls == 1
+    assert process.returncode == -9
+    assert limiter.snapshot().live_processes == 0
+    await limiter.close()
+
+
+@pytest.mark.asyncio
+async def test_close_waits_for_caller_owned_cleanup(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Shutdown requests exit without adding a second output reader."""
+    limiter = BatonProcessLimiter(1)
+    process = _CallerOwnedProcess()
+
+    async def create_process(*_argv, **_kwargs):
+        return process
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", create_process)
+    monkeypatch.setattr(baton_limiter_module, "PROCESS_TERMINATE_TIMEOUT_SECONDS", 1.0)
+
+    spawned = await limiter.spawn("turn-a", "baton")
+    cleanup_task = asyncio.create_task(limiter.complete(spawned, output_complete=False))
+    await process.communicate_started.wait()
+    close_task = asyncio.create_task(limiter.close())
+    await asyncio.sleep(0)
+
+    assert process.communicate_calls == 1
+    assert process.max_active_readers == 1
+    process.finish_communicate.set()
+    await asyncio.gather(cleanup_task, close_task)
+
+    assert process.communicate_calls == 1
+    assert process.max_active_readers == 1
+    assert limiter.snapshot().live_processes == 0
 
 
 @pytest.mark.asyncio

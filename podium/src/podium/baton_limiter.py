@@ -94,6 +94,8 @@ class BatonProcessLimiter:
         self._lock = asyncio.Lock()
         self._closed = False
         self._processes: dict[asyncio.subprocess.Process, BatonProcessLease] = {}
+        self._completion_events: dict[asyncio.subprocess.Process, asyncio.Event] = {}
+        self._cleanup_tasks: dict[asyncio.subprocess.Process, asyncio.Task[None]] = {}
         self._spawn_tasks: set[asyncio.Task[asyncio.subprocess.Process]] = set()
 
     @property
@@ -161,6 +163,7 @@ class BatonProcessLimiter:
                 raise cancellation from None
             lease.mark_started()
             self._processes[process] = lease
+            self._completion_events[process] = asyncio.Event()
             await self.terminate(process)
             raise cancellation
         except BaseException:
@@ -168,17 +171,23 @@ class BatonProcessLimiter:
             raise
         lease.mark_started()
         self._processes[process] = lease
+        self._completion_events[process] = asyncio.Event()
         return process
 
     async def release(self, process: asyncio.subprocess.Process) -> None:
         """Release a process after it has exited and caller cleanup is complete."""
-        lease = self._processes.get(process)
+        lease = self._processes.pop(process, None)
         if lease is None:
             return
         if process.returncode is None:
+            self._processes[process] = lease
             raise RuntimeError("cannot release Baton capacity before the process exits")
-        del self._processes[process]
-        await lease.release()
+        completion_event = self._completion_events.pop(process, None)
+        try:
+            await lease.release()
+        finally:
+            if completion_event is not None:
+                completion_event.set()
 
     async def terminate(self, process: asyncio.subprocess.Process) -> None:
         """Terminate, force-stop when needed, reap, and release one tracked process."""
@@ -186,12 +195,49 @@ class BatonProcessLimiter:
 
     async def complete(self, process: asyncio.subprocess.Process, *, output_complete: bool) -> None:
         """Ensure exit, finish unread output, and release one tracked process."""
-        await self.ensure_exited(process)
+        cleanup_task = self._cleanup_tasks.get(process)
+        if cleanup_task is None:
+            cleanup_task = asyncio.create_task(
+                self._complete_process(process, output_complete=output_complete)
+            )
+            self._cleanup_tasks[process] = cleanup_task
         try:
-            if not output_complete:
-                await process.communicate()
+            await asyncio.shield(cleanup_task)
+        except asyncio.CancelledError:
+            await cleanup_task
+            raise
         finally:
-            await self.release(process)
+            if cleanup_task.done() and self._cleanup_tasks.get(process) is cleanup_task:
+                del self._cleanup_tasks[process]
+
+    async def _complete_process(
+        self, process: asyncio.subprocess.Process, *, output_complete: bool
+    ) -> None:
+        """Perform the single output and release sequence for one process."""
+        try:
+            if output_complete:
+                await self.ensure_exited(process)
+            else:
+                await self._terminate_and_drain(process)
+        finally:
+            if process.returncode is not None:
+                await self.release(process)
+
+    async def _terminate_and_drain(self, process: asyncio.subprocess.Process) -> None:
+        """Drain output while waiting for a requested process termination."""
+        if process.returncode is None:
+            with contextlib.suppress(ProcessLookupError):
+                process.terminate()
+        communicate_task = asyncio.create_task(process.communicate())
+        try:
+            await asyncio.wait_for(
+                asyncio.shield(communicate_task), timeout=PROCESS_TERMINATE_TIMEOUT_SECONDS
+            )
+        except TimeoutError:
+            if process.returncode is None:
+                with contextlib.suppress(ProcessLookupError):
+                    process.kill()
+            await communicate_task
 
     async def ensure_exited(self, process: asyncio.subprocess.Process) -> None:
         """Terminate and reap one process without releasing its capacity."""
@@ -228,7 +274,26 @@ class BatonProcessLimiter:
             await asyncio.sleep(0)
         processes = tuple(self._processes)
         if processes:
-            await asyncio.gather(*(self.terminate(process) for process in processes))
+            await asyncio.gather(*(self._stop_for_close(process) for process in processes))
+
+    async def _stop_for_close(self, process: asyncio.subprocess.Process) -> None:
+        """Request process exit and wait for its caller-owned cleanup sequence."""
+        completion_event = self._completion_events.get(process)
+        if completion_event is None:
+            return
+        if process.returncode is None:
+            with contextlib.suppress(ProcessLookupError):
+                process.terminate()
+        try:
+            await asyncio.wait_for(
+                asyncio.shield(completion_event.wait()),
+                timeout=PROCESS_TERMINATE_TIMEOUT_SECONDS,
+            )
+        except TimeoutError:
+            if process.returncode is None:
+                with contextlib.suppress(ProcessLookupError):
+                    process.kill()
+            await completion_event.wait()
 
     def _mark_started(self) -> None:
         self._spawn_reservations -= 1
