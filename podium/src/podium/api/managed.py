@@ -188,7 +188,7 @@ async def get_task(request: web.Request) -> web.Response:
         return _error(400, "bad_request", "operation_id must be a UUID")
     service = request.app[KEY_MANAGED_SERVICE]
     try:
-        row = await service.sync(request.match_info["operation_id"])
+        row = await service.get(request.match_info["operation_id"])
     except ManagedConflict as exc:
         return _conflict(exc)
     if row is None:

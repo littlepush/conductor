@@ -1165,6 +1165,30 @@ class Store:
         await self._commit()
         return bool(cursor.rowcount)
 
+    async def delete_unstarted_turn(self, turn_id: str) -> bool:
+        """Delete a managed local turn that never started a process."""
+        async with self._atomic_write() as conn:
+            async with conn.execute(
+                "SELECT status,started_at,baton_instance FROM turns WHERE turn_id=?",
+                (turn_id,),
+            ) as select_cursor:
+                raw_row = await select_cursor.fetchone()
+                row = _row_to_dict(raw_row, select_cursor) if raw_row is not None else None
+            if row is None:
+                return False
+            if row["started_at"] is not None or row["baton_instance"] is not None:
+                raise RuntimeError(f"cannot delete a started turn: {turn_id}")
+            await conn.execute(
+                "DELETE FROM job_execution_records WHERE job_id IN"
+                " (SELECT job_id FROM jobs WHERE turn_id=?)",
+                (turn_id,),
+            )
+            await conn.execute("DELETE FROM messages WHERE turn_id=?", (turn_id,))
+            await conn.execute("DELETE FROM events WHERE turn_id=?", (turn_id,))
+            await conn.execute("DELETE FROM jobs WHERE turn_id=?", (turn_id,))
+            cursor = await conn.execute("DELETE FROM turns WHERE turn_id=?", (turn_id,))
+            return bool(cursor.rowcount)
+
     # ---- turn ----
 
     async def list_queued_task_sessions(self) -> list[str]:

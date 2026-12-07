@@ -10,6 +10,8 @@ from uuid import UUID
 
 import asyncpg
 
+from podium.ids import new_session_id, new_turn_id
+
 ACTIVE_STATES = ("accepted", "running", "waiting_input", "checkpointing")
 TERMINAL_STATES = ("completed", "failed", "cancelled", "incomplete")
 
@@ -246,6 +248,11 @@ class ManagedStore:
                 if (
                     managed_session["provider_home"] != body["provider_home"]
                     or managed_session["workdir"] != body["workdir"]
+                    or (
+                        body.get("podium_session_id") is not None
+                        and managed_session["podium_session_id"] is not None
+                        and body["podium_session_id"] != managed_session["podium_session_id"]
+                    )
                 ):
                     raise ManagedConflict(
                         "session_contract_conflict", "session directories cannot change"
@@ -258,7 +265,18 @@ class ManagedStore:
                     session_uuid,
                     body["session_seq"],
                 )
+                podium_session_id = managed_session["podium_session_id"]
+                if podium_session_id is None:
+                    podium_session_id = body.get("podium_session_id") or new_session_id()
+                    await conn.execute(
+                        """UPDATE podium_runtime.managed_sessions SET podium_session_id=$3
+                            WHERE enterprise_id=$1 AND site_session_id=$2""",
+                        self.identity.enterprise_id,
+                        session_uuid,
+                        podium_session_id,
+                    )
             else:
+                podium_session_id = body.get("podium_session_id") or new_session_id()
                 await conn.execute(
                     """
                     INSERT INTO podium_runtime.managed_sessions
@@ -268,7 +286,7 @@ class ManagedStore:
                     """,
                     self.identity.enterprise_id,
                     session_uuid,
-                    body.get("podium_session_id"),
+                    podium_session_id,
                     body["session_seq"],
                     body["provider_home"],
                     body["workdir"],
@@ -276,13 +294,15 @@ class ManagedStore:
 
             safe_body = dict(body)
             safe_body["llm"] = {**body["llm"], "api_key": "[redacted]"}
+            podium_turn_id = new_turn_id()
             row = await conn.fetchrow(
                 """
                 INSERT INTO podium_runtime.managed_operations
                     (enterprise_id,operation_id,site_session_id,session_seq,request_hash,
                      request_body,instance_id,boot_id,owner_epoch,state,processes_reaped,
-                     deadline_at,cancel_reason,error_code)
-                VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::text::timestamptz,$13,$14)
+                     deadline_at,cancel_reason,error_code,session_id,turn_id)
+                VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::text::timestamptz,
+                        $13,$14,$15,$16)
                 RETURNING *
                 """,
                 self.identity.enterprise_id,
@@ -299,6 +319,8 @@ class ManagedStore:
                 body["deadline_at"],
                 "deadline_exceeded" if expired else None,
                 "deadline_exceeded" if expired else None,
+                podium_session_id,
+                podium_turn_id,
             )
             return dict(row), True
 
@@ -312,9 +334,7 @@ class ManagedStore:
             )
         return dict(row) if row is not None else None
 
-    async def mark_spawned(
-        self, operation_id: str, owner_epoch: int, session_id: str, turn_id: str
-    ) -> dict[str, Any]:
+    async def mark_spawned(self, operation_id: str, owner_epoch: int) -> dict[str, Any]:
         """Write the at-most-once marker before execution can create a process."""
         operation_uuid = UUID(operation_id)
         async with self._pool.acquire() as conn, conn.transaction():
@@ -332,62 +352,23 @@ class ManagedStore:
                 raise ManagedConflict("operation_cancelled", "operation was cancelled")
             if row["ever_spawned"]:
                 raise ManagedConflict("operation_already_started", "operation already started")
-            session_update = await conn.execute(
-                """
-                UPDATE podium_runtime.managed_sessions
-                   SET podium_session_id=COALESCE(podium_session_id,$3)
-                 WHERE enterprise_id=$1 AND site_session_id=$2
-                   AND (podium_session_id IS NULL OR podium_session_id=$3)
-                """,
-                self.identity.enterprise_id,
-                row["site_session_id"],
-                session_id,
-            )
-            if session_update != "UPDATE 1":
-                raise ManagedConflict(
-                    "session_contract_conflict", "Podium session identifier changed"
-                )
             updated = await conn.fetchrow(
                 """
                 UPDATE podium_runtime.managed_operations
                    SET ever_spawned=TRUE,state='running',phase='executing',
-                       session_id=$4,turn_id=$5,updated_at=now()
+                       instance_id=$4,boot_id=$5,updated_at=now()
                  WHERE enterprise_id=$1 AND operation_id=$2 AND owner_epoch=$3
                  RETURNING *
                 """,
                 self.identity.enterprise_id,
                 operation_uuid,
                 owner_epoch,
-                session_id,
-                turn_id,
+                self.identity.instance_id,
+                self.identity.boot_id,
             )
             if updated is None:
                 raise ManagedConflict("stale_session_owner", "operation epoch changed")
             return dict(updated)
-
-    async def set_turn_id(self, operation_id: str, owner_epoch: int, turn_id: str) -> None:
-        """Replace the pre-start placeholder with the created local turn ID."""
-        operation_uuid = UUID(operation_id)
-        async with self._pool.acquire() as conn, conn.transaction():
-            row = await conn.fetchrow(
-                """SELECT site_session_id FROM podium_runtime.managed_operations
-                    WHERE enterprise_id=$1 AND operation_id=$2 FOR UPDATE""",
-                self.identity.enterprise_id,
-                operation_uuid,
-            )
-            if row is None:
-                raise ManagedConflict("not_found", "operation not found")
-            await self._lock_owner(conn, str(row["site_session_id"]), owner_epoch)
-            result = await conn.execute(
-                """UPDATE podium_runtime.managed_operations SET turn_id=$4,updated_at=now()
-                    WHERE enterprise_id=$1 AND operation_id=$2 AND owner_epoch=$3""",
-                self.identity.enterprise_id,
-                operation_uuid,
-                owner_epoch,
-                turn_id,
-            )
-            if result != "UPDATE 1":
-                raise ManagedConflict("stale_session_owner", "operation epoch changed")
 
     async def update_operation(
         self,
@@ -470,7 +451,7 @@ class ManagedStore:
                     """
                     UPDATE podium_runtime.managed_operations
                        SET state=$3,processes_reaped=$4,cancel_reason=COALESCE(cancel_reason,$5),
-                           error_code=CASE WHEN $5='deadline_exceeded'
+                           error_code=CASE WHEN cancel_reason IS NULL AND $5='deadline_exceeded'
                                            THEN 'deadline_exceeded' ELSE error_code END,
                            updated_at=now()
                      WHERE enterprise_id=$1 AND operation_id=$2 RETURNING *
@@ -588,13 +569,31 @@ class ManagedStore:
         self,
         answer_id: str,
         *,
+        owner_epoch: int,
         accepted: bool,
         code: str | None = None,
         message: str | None = None,
     ) -> None:
         """Persist the result of advancing the local waiting operation."""
         result = {"accepted": accepted, "code": code, "message": message}
-        async with self._pool.acquire() as conn:
+        async with self._pool.acquire() as conn, conn.transaction():
+            operation = await conn.fetchrow(
+                """
+                SELECT o.site_session_id,o.owner_epoch
+                  FROM podium_runtime.managed_answers a
+                  JOIN podium_runtime.managed_operations o
+                    ON o.enterprise_id=a.enterprise_id AND o.operation_id=a.operation_id
+                 WHERE a.enterprise_id=$1 AND a.answer_id=$2
+                 FOR UPDATE OF o
+                """,
+                self.identity.enterprise_id,
+                UUID(answer_id),
+            )
+            if operation is None:
+                raise ManagedConflict("not_found", "answer not found")
+            await self._lock_owner(conn, str(operation["site_session_id"]), owner_epoch)
+            if operation["owner_epoch"] != owner_epoch:
+                raise ManagedConflict("stale_session_owner", "operation epoch changed")
             await conn.execute(
                 """UPDATE podium_runtime.managed_answers SET result_json=$3
                     WHERE enterprise_id=$1 AND answer_id=$2""",
@@ -604,22 +603,8 @@ class ManagedStore:
             )
 
     async def recover_boot(self) -> None:
-        """Mark old-boot executions as interrupted without replaying them."""
-        async with self._pool.acquire() as conn, conn.transaction():
-            await conn.execute(
-                """
-                UPDATE podium_runtime.managed_operations
-                   SET state='incomplete',phase=NULL,processes_reaped=TRUE,
-                       error_code='runtime_restarted',
-                       error_message='the owning Podium instance restarted',updated_at=now()
-                 WHERE enterprise_id=$1 AND instance_id=$2 AND boot_id<>$3
-                   AND ever_spawned=TRUE AND state = ANY($4::text[])
-                """,
-                self.identity.enterprise_id,
-                self.identity.instance_id,
-                self.identity.boot_id,
-                list(ACTIVE_STATES),
-            )
+        """Keep old-boot reservations until Site confirms that the old process stopped."""
+        return None
 
     async def runtime_counts(self) -> dict[str, int]:
         async with self._pool.acquire() as conn:

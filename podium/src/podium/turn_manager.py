@@ -1085,6 +1085,7 @@ class TurnManager:
         ensure_session: bool = True,
         single_identity: str | None = None,
         input_source: str = TURN_INPUT_SOURCE_USER,
+        turn_id: str | None = None,
     ) -> ActiveTurn:
         """Register an in-flight turn (no spawn): "check session -> check in-flight -> insert row -> register" inside the lock.
 
@@ -1109,7 +1110,15 @@ class TurnManager:
                 ensure_session=ensure_session,
                 single_identity=single_identity,
                 input_source=input_source,
+                turn_id=turn_id,
             )
+
+    def start_turn(self, ctx: ActiveTurn) -> asyncio.Task:
+        """Start a turn that was registered with :meth:`open_turn`."""
+        if ctx.task is not None:
+            raise RuntimeError(f"turn already started: {ctx.turn_id}")
+        ctx.task = asyncio.get_running_loop().create_task(self._run_turn(ctx))
+        return ctx.task
 
     async def _open_turn_locked(
         self,

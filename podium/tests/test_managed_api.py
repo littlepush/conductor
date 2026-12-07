@@ -52,6 +52,7 @@ class FakeManagedService:
     def __init__(self) -> None:
         self.rows: dict[str, dict] = {}
         self.active_sessions: dict[str, str] = {}
+        self.sync_calls = 0
         self.store = SimpleNamespace(
             identity=ManagedIdentity(ENTERPRISE_ID, INSTANCE_ID, BOOT_ID),
             runtime_counts=self.runtime_counts,
@@ -93,6 +94,10 @@ class FakeManagedService:
         return row, True
 
     async def sync(self, operation_id: str):
+        self.sync_calls += 1
+        return self.rows.get(operation_id)
+
+    async def get(self, operation_id: str):
         return self.rows.get(operation_id)
 
     async def cancel(self, operation_id: str, reason: str):
@@ -257,6 +262,18 @@ async def test_managed_auth_boot_and_public_write_guard(podium_config):
         blocked = await client.post("/api/sessions", json={})
         assert blocked.status == 403
         assert (await blocked.json())["error"]["code"] == "managed_mode_required"
+
+
+@pytest.mark.asyncio
+async def test_get_operation_is_read_only(podium_config):
+    service = FakeManagedService()
+    operation_id = str(uuid4())
+    service.rows[operation_id] = service.row(operation_id)
+    async with client_for(podium_config, service) as client:
+        response = await client.get(f"/api/managed/v1/tasks/{operation_id}", headers=headers())
+        assert response.status == 200
+        assert (await response.json())["operation_id"] == operation_id
+    assert service.sync_calls == 0
 
 
 def test_managed_config_requires_complete_identity(tmp_path, monkeypatch):
