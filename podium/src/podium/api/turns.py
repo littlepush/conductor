@@ -316,6 +316,8 @@ async def submit_human_input_value(
     session_id: str,
     turn_id: str,
     body: dict[str, Any],
+    *,
+    managed_answer_id: str | None = None,
 ) -> HumanInputResult:
     """Submit one human answer without coupling the result to an HTTP response."""
     store = app[KEY_STORE]
@@ -382,6 +384,7 @@ async def submit_human_input_value(
                 bus,
                 job,
                 body,
+                managed_answer_id=managed_answer_id,
             )
         return await _submit_declared_human_input(
             session_id,
@@ -392,6 +395,7 @@ async def submit_human_input_value(
             row,
             job,
             body,
+            managed_answer_id=managed_answer_id,
         )
     except ServerShuttingDown as exc:
         # Caught at the entry layer: covers both branches (the declared branch resumes
@@ -499,6 +503,8 @@ async def _submit_declared_human_input(
     row: dict,
     job: dict,
     body: dict,
+    *,
+    managed_answer_id: str | None = None,
 ) -> HumanInputResult:
     """The submit of a declared wait (a template-declared human step): the current path.
 
@@ -558,6 +564,7 @@ async def _submit_declared_human_input(
             job,
             waiting_payload,
             body,
+            managed_answer_id=managed_answer_id,
         )
 
     # Entry validation: verdict is taken directly from the submit parameters, no text extraction
@@ -639,7 +646,15 @@ async def _submit_declared_human_input(
             # The committed choice is an answer: it lands with the switch, so
             # the execution history keeps it even when the follow-up text
             # phase is later cancelled
-            answer={"value": verdict, "source": "user"},
+            answer={
+                "value": verdict,
+                "source": "user",
+                **(
+                    {"managed_answer_id": managed_answer_id}
+                    if managed_answer_id is not None
+                    else {}
+                ),
+            },
             # The follow-up question is its own record: the same job asked
             # twice, and the second ask never overwrites the first
             record_payload={
@@ -681,9 +696,25 @@ async def _submit_declared_human_input(
         # enum step, the submitted text otherwise (the question's phase and
         # reference come from the job's question record)
         answer=(
-            {"value": verdict, "source": "user"}
+            {
+                "value": verdict,
+                "source": "user",
+                **(
+                    {"managed_answer_id": managed_answer_id}
+                    if managed_answer_id is not None
+                    else {}
+                ),
+            }
             if enum_entry is not None
-            else {"text": text, "source": "user"}
+            else {
+                "text": text,
+                "source": "user",
+                **(
+                    {"managed_answer_id": managed_answer_id}
+                    if managed_answer_id is not None
+                    else {}
+                ),
+            }
         ),
     ):
         return _human_input_error(
@@ -736,6 +767,8 @@ async def _submit_declared_followup_text(
     job: dict,
     waiting_payload: dict,
     body: dict,
+    *,
+    managed_answer_id: str | None = None,
 ) -> HumanInputResult:
     """The follow-up text submit of a two-phase human step (the second wait, Issue #219).
 
@@ -766,7 +799,11 @@ async def _submit_declared_followup_text(
         finished_at=now,
         # The follow-up answer lands with the completed state; the choice of
         # the first phase keeps its own earlier record
-        answer={"text": text, "source": "user"},
+        answer={
+            "text": text,
+            "source": "user",
+            **({"managed_answer_id": managed_answer_id} if managed_answer_id is not None else {}),
+        },
     ):
         return _human_input_error(
             409, "not_waiting", "this human confirmation has already been submitted"
@@ -850,6 +887,8 @@ async def _submit_agent_answer(
     bus,
     job: dict,
     body: dict,
+    *,
+    managed_answer_id: str | None = None,
 ) -> HumanInputResult:
     """The submit of an agent_question wait (an agent-requested pause): the passthrough path.
 
@@ -1004,7 +1043,9 @@ async def _submit_agent_answer(
     answer_text = _compose_agent_answer_text(
         request_payload, decline=decline, choice=choice, text=text, answers=answers
     )
-    message_id = f"ha_{job['job_id']}_{now}"
+    message_id = (
+        f"ma_{managed_answer_id}" if managed_answer_id is not None else f"ha_{job['job_id']}_{now}"
+    )
     row_id = await store.answer_waiting_agent_job(
         job["job_id"],
         turn_id=turn_id,

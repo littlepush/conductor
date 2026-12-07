@@ -37,6 +37,7 @@ class FakeLocalStore:
         self.block_waiting_call: int | None = None
         self.waiting_blocked = asyncio.Event()
         self.release_waiting = asyncio.Event()
+        self.managed_answer_receipts: set[str] = set()
 
     async def get_session(self, session_id):
         return {"session_id": session_id} if session_id in self.sessions else None
@@ -57,6 +58,9 @@ class FakeLocalStore:
             self.waiting_blocked.set()
             await self.release_waiting.wait()
         return self.waiting
+
+    async def has_managed_answer_receipt(self, _turn_id, answer_id):
+        return answer_id in self.managed_answer_receipts
 
 
 class FakeManager:
@@ -418,10 +422,11 @@ async def test_new_answer_submits_once(monkeypatch):
     }
     submitted = 0
 
-    async def submit(*_args, **_kwargs):
+    async def submit(*_args, **kwargs):
         nonlocal submitted
         submitted += 1
         local_store.waiting = None
+        local_store.managed_answer_receipts.add(kwargs["managed_answer_id"])
         return HumanInputResult(status=202, payload={"status": "accepted"})
 
     monkeypatch.setattr("podium.managed_service.submit_human_input_value", submit)
@@ -450,12 +455,13 @@ async def test_pending_answer_duplicate_does_not_submit_twice(monkeypatch):
     release_submit = asyncio.Event()
     submitted = 0
 
-    async def submit(*_args, **_kwargs):
+    async def submit(*_args, **kwargs):
         nonlocal submitted
         submitted += 1
         submit_entered.set()
         await release_submit.wait()
         local_store.waiting = None
+        local_store.managed_answer_receipts.add(kwargs["managed_answer_id"])
         return HumanInputResult(status=202, payload={"status": "accepted"})
 
     monkeypatch.setattr("podium.managed_service.submit_human_input_value", submit)
@@ -490,10 +496,11 @@ async def test_interrupted_answer_delivery_can_retry_in_same_boot(monkeypatch):
     local_store.block_waiting_call = 2
     submitted = 0
 
-    async def submit(*_args, **_kwargs):
+    async def submit(*_args, **kwargs):
         nonlocal submitted
         submitted += 1
         local_store.waiting = None
+        local_store.managed_answer_receipts.add(kwargs["managed_answer_id"])
         return HumanInputResult(status=202, payload={"status": "accepted"})
 
     monkeypatch.setattr("podium.managed_service.submit_human_input_value", submit)
@@ -518,7 +525,7 @@ async def test_interrupted_answer_delivery_can_retry_in_same_boot(monkeypatch):
 async def test_answer_retry_keeps_success_after_local_submit(monkeypatch):
     deadline = (datetime.now(UTC) + timedelta(seconds=5)).isoformat()
     managed_store = FakeManagedStore(deadline_at=deadline)
-    managed_store.answer_results.append(({"accepted": True, "code": None, "message": None}, None))
+    managed_store.answer_results.append(({"accepted": None}, "delivery-2"))
     managed_store.finish_errors.append(asyncio.CancelledError())
     managed_store.row.update(state="waiting_input", waiting_revision="wait-1")
     service, local_store, _manager = make_service(managed_store)
@@ -532,10 +539,11 @@ async def test_answer_retry_keeps_success_after_local_submit(monkeypatch):
     }
     submitted = 0
 
-    async def submit(*_args, **_kwargs):
+    async def submit(*_args, **kwargs):
         nonlocal submitted
         submitted += 1
         local_store.waiting = None
+        local_store.managed_answer_receipts.add(kwargs["managed_answer_id"])
         return HumanInputResult(status=202, payload={"status": "accepted"})
 
     monkeypatch.setattr("podium.managed_service.submit_human_input_value", submit)
@@ -552,4 +560,25 @@ async def test_answer_retry_keeps_success_after_local_submit(monkeypatch):
     assert result["state"] == "running"
     assert submitted == 1
     assert managed_store.released_answers == [(answer_id, "delivery-1")]
-    assert managed_store.finished_answers == []
+    assert managed_store.finished_answers == [(answer_id, True)]
+
+
+@pytest.mark.asyncio
+async def test_pending_answer_without_local_receipt_is_not_waiting():
+    deadline = (datetime.now(UTC) + timedelta(seconds=5)).isoformat()
+    managed_store = FakeManagedStore(deadline_at=deadline)
+    managed_store.row.update(state="running", waiting_revision=None)
+    service, local_store, _manager = make_service(managed_store)
+    local_store.turns[managed_store.row["turn_id"]] = {
+        "turn_id": managed_store.row["turn_id"],
+        "status": "running",
+    }
+    answer_id = str(uuid4())
+
+    with pytest.raises(ManagedConflict, match="no longer waiting") as rejected:
+        await service.answer(
+            managed_store.row["operation_id"], answer_id, "wait-1", {"text": "yes"}, 2
+        )
+
+    assert rejected.value.code == "not_waiting"
+    assert managed_store.finished_answers == [(answer_id, False)]

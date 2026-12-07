@@ -2611,6 +2611,25 @@ class Store:
         ) as cursor:
             return await cursor.fetchone() is not None
 
+    async def has_managed_answer_receipt(self, turn_id: str, answer_id: str) -> bool:
+        """Return whether a managed answer changed the local wait state."""
+        async with self._conn.execute(
+            """
+            SELECT 1
+              FROM job_execution_records AS record
+              JOIN jobs AS job ON job.job_id=record.job_id
+             WHERE job.turn_id=? AND record.record_type='human_answered'
+               AND json_extract(record.payload_json,'$.managed_answer_id')=?
+            UNION ALL
+            SELECT 1
+              FROM messages
+             WHERE turn_id=? AND message_id=?
+            LIMIT 1
+            """,
+            (turn_id, answer_id, turn_id, f"ma_{answer_id}"),
+        ) as cursor:
+            return await cursor.fetchone() is not None
+
     async def complete_human_job(
         self, job_id: str, *, finished_at: str, answer: dict[str, Any] | None = None
     ) -> bool:

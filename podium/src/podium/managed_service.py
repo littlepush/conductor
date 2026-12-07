@@ -307,6 +307,17 @@ class ManagedService:
         delivery_finished = False
         try:
             local_store = self.app[KEY_STORE]
+            if await local_store.has_managed_answer_receipt(row["turn_id"], answer_id):
+                await self.store.finish_answer(
+                    answer_id,
+                    owner_epoch=owner_epoch,
+                    delivery_token=delivery_token,
+                    accepted=True,
+                )
+                delivery_finished = True
+                current = await self.sync(operation_id)
+                assert current is not None
+                return current
             waiting = await local_store.get_waiting_human_job(row["turn_id"])
             if waiting is None or waiting.get("waiting_revision") != waiting_revision:
                 await self.store.finish_answer(
@@ -320,7 +331,11 @@ class ManagedService:
                 delivery_finished = True
                 raise ManagedConflict("not_waiting", "the local turn is no longer waiting")
             result = await submit_human_input_value(
-                self.app, row["session_id"], row["turn_id"], answer
+                self.app,
+                row["session_id"],
+                row["turn_id"],
+                answer,
+                managed_answer_id=answer_id,
             )
             if result.status >= 400:
                 code = result.payload.get("error", {}).get("code", "answer_rejected")
@@ -339,12 +354,7 @@ class ManagedService:
                 answer_id, owner_epoch=owner_epoch, delivery_token=delivery_token, accepted=True
             )
             delivery_finished = True
-            await self.store.update_operation(
-                operation_id,
-                row["owner_epoch"],
-                state="running",
-                processes_reaped=False,
-            )
+            await self.sync(operation_id)
         finally:
             if not delivery_finished:
                 with contextlib.suppress(Exception):

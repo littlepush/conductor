@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from uuid import uuid4
 
 import aiosqlite
 import pytest
@@ -640,6 +641,39 @@ async def test_human_completion_writes_answer_record(store) -> None:
         "value": "yes",
         "source": "default",
     }
+
+
+@pytest.mark.asyncio
+async def test_human_completion_records_managed_answer_receipt(store) -> None:
+    await make_job(store)
+    await store.insert_job(
+        job_id="jb_managed_answer",
+        turn_id="tn_r",
+        session_id="cs_r",
+        kind="step",
+        step_id="gate",
+        iteration=1,
+        seq=2,
+        provider="",
+        agent=None,
+        workdir="/tmp/x",
+        prompt_json="",
+        status="waiting_human",
+        created_at=now_ts(),
+        step_type="human",
+        record_type="human_requested",
+        record_payload=requested_payload(),
+    )
+    answer_id = str(uuid4())
+
+    assert await store.complete_human_job(
+        "jb_managed_answer",
+        finished_at=now_ts(),
+        answer={"value": "yes", "source": "user", "managed_answer_id": answer_id},
+    )
+
+    assert await store.has_managed_answer_receipt("tn_r", answer_id) is True
+    assert await store.has_managed_answer_receipt("tn_r", str(uuid4())) is False
 
 
 @pytest.mark.asyncio

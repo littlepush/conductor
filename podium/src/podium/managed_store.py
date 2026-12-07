@@ -147,6 +147,7 @@ class ManagedStore:
                     processes_reaped BOOLEAN NOT NULL DEFAULT FALSE,
                     deadline_at TIMESTAMPTZ,
                     waiting_revision UUID,
+                    waiting_answer_id UUID,
                     waiting JSONB,
                     response TEXT,
                     pending_result JSONB,
@@ -188,12 +189,41 @@ class ManagedStore:
                 """
             )
             await conn.execute(
+                """ALTER TABLE podium_runtime.managed_operations
+                       ADD COLUMN IF NOT EXISTS waiting_answer_id UUID"""
+            )
+            await conn.execute(
                 """ALTER TABLE podium_runtime.managed_answers
                        ADD COLUMN IF NOT EXISTS delivery_boot_id UUID"""
             )
             await conn.execute(
                 """ALTER TABLE podium_runtime.managed_answers
                        ADD COLUMN IF NOT EXISTS delivery_token UUID"""
+            )
+            await conn.execute(
+                """
+                UPDATE podium_runtime.managed_operations AS operation
+                   SET waiting_answer_id=(
+                       SELECT answer.answer_id
+                         FROM podium_runtime.managed_answers AS answer
+                        WHERE answer.enterprise_id=operation.enterprise_id
+                          AND answer.operation_id=operation.operation_id
+                          AND answer.waiting_revision=operation.waiting_revision
+                          AND answer.result_json->>'accepted' IS NULL
+                        ORDER BY answer.created_at,answer.answer_id
+                        LIMIT 1
+                   )
+                 WHERE operation.waiting_answer_id IS NULL
+                   AND operation.state='waiting_input'
+                   AND EXISTS (
+                       SELECT 1
+                         FROM podium_runtime.managed_answers AS answer
+                        WHERE answer.enterprise_id=operation.enterprise_id
+                          AND answer.operation_id=operation.operation_id
+                          AND answer.waiting_revision=operation.waiting_revision
+                          AND answer.result_json->>'accepted' IS NULL
+                   )
+                """
             )
             await conn.execute(
                 """
@@ -578,7 +608,12 @@ class ManagedStore:
                 """
                 UPDATE podium_runtime.managed_operations
                    SET state=$4,processes_reaped=$5,response=$6,error_code=$7,
-                       error_message=$8,waiting_revision=$9,waiting=$10,updated_at=now()
+                       error_message=$8,
+                       waiting_answer_id=CASE
+                           WHEN waiting_revision IS DISTINCT FROM $9 THEN NULL
+                           ELSE waiting_answer_id
+                       END,
+                       waiting_revision=$9,waiting=$10,updated_at=now()
                  WHERE enterprise_id=$1 AND operation_id=$2 AND owner_epoch=$3
                  RETURNING *
                 """,
@@ -756,35 +791,6 @@ class ManagedStore:
                     and duplicate["delivery_token"] is not None
                 ):
                     return dict(duplicate_result), None
-                if operation["state"] in TERMINAL_STATES:
-                    result = {
-                        "accepted": False,
-                        "code": "not_waiting",
-                        "message": "the operation ended before the answer was applied",
-                    }
-                    await conn.execute(
-                        """UPDATE podium_runtime.managed_answers
-                               SET result_json=$3,delivery_token=NULL
-                            WHERE enterprise_id=$1 AND answer_id=$2""",
-                        self.identity.enterprise_id,
-                        answer_uuid,
-                        json.dumps(result),
-                    )
-                    return result, None
-                if (
-                    operation["state"] != "waiting_input"
-                    or operation["waiting_revision"] != waiting_uuid
-                ):
-                    result = {"accepted": True, "code": None, "message": None}
-                    await conn.execute(
-                        """UPDATE podium_runtime.managed_answers
-                               SET result_json=$3,delivery_token=NULL
-                            WHERE enterprise_id=$1 AND answer_id=$2""",
-                        self.identity.enterprise_id,
-                        answer_uuid,
-                        json.dumps(result),
-                    )
-                    return result, None
                 delivery_token = uuid4()
                 await conn.execute(
                     """UPDATE podium_runtime.managed_answers
@@ -801,8 +807,38 @@ class ManagedStore:
                 or operation["waiting_revision"] != waiting_uuid
             ):
                 raise ManagedConflict("not_waiting", "the waiting revision is no longer current")
+            if operation["waiting_answer_id"] is not None:
+                result = {
+                    "accepted": False,
+                    "code": "not_waiting",
+                    "message": "the waiting revision already has an answer",
+                }
+                await conn.execute(
+                    """
+                    INSERT INTO podium_runtime.managed_answers
+                        (enterprise_id,answer_id,operation_id,waiting_revision,request_hash,
+                         result_json,delivery_boot_id,delivery_token)
+                    VALUES ($1,$2,$3,$4,$5,$6,$7,NULL)
+                    """,
+                    self.identity.enterprise_id,
+                    answer_uuid,
+                    operation_uuid,
+                    waiting_uuid,
+                    digest,
+                    json.dumps(result),
+                    self.identity.boot_id,
+                )
+                return result, None
             result = {"accepted": None, "operation_id": operation_id}
             delivery_token = uuid4()
+            await conn.execute(
+                """UPDATE podium_runtime.managed_operations
+                       SET waiting_answer_id=$3,updated_at=now()
+                     WHERE enterprise_id=$1 AND operation_id=$2""",
+                self.identity.enterprise_id,
+                operation_uuid,
+                answer_uuid,
+            )
             await conn.execute(
                 """
                 INSERT INTO podium_runtime.managed_answers
@@ -862,6 +898,21 @@ class ManagedStore:
             )
             if updated == "UPDATE 0":
                 raise ManagedConflict("answer_delivery_changed", "answer delivery changed")
+            if not accepted:
+                await conn.execute(
+                    """
+                    UPDATE podium_runtime.managed_operations AS operation
+                       SET waiting_answer_id=NULL,updated_at=now()
+                      FROM podium_runtime.managed_answers AS answer
+                     WHERE answer.enterprise_id=$1 AND answer.answer_id=$2
+                       AND operation.enterprise_id=answer.enterprise_id
+                       AND operation.operation_id=answer.operation_id
+                       AND operation.waiting_revision=answer.waiting_revision
+                       AND operation.waiting_answer_id=answer.answer_id
+                    """,
+                    self.identity.enterprise_id,
+                    UUID(answer_id),
+                )
 
     async def release_answer(
         self, answer_id: str, *, owner_epoch: int, delivery_token: str
