@@ -348,7 +348,8 @@ async def _lifecycle(app: web.Application) -> None:
         )
     # Startup recovery (D14) must finish before listening starts (runner.setup
     # runs before site.start) so no new attach / request can arrive mid-recovery.
-    await turn_manager.recover_on_startup()
+    if not config.managed_mode:
+        await turn_manager.recover_on_startup()
     # Protocol v3 one-shot migration (#134): bodies still carrying the removed
     # top-level transitions are migrated to the Result-centric form before any
     # request can read them; every drop (status rules / max_loops / to:"failed"

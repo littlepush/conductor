@@ -558,14 +558,20 @@ BEGIN
             USING ERRCODE = '55000';
     END IF;
     expected_site_session := current_setting('podium.owner_site_session_id', true);
-    IF expected_site_session IS NOT NULL AND expected_site_session != ''
-       AND owner_row.id::text != expected_site_session THEN
+    IF expected_site_session IS NULL OR expected_site_session = '' THEN
+        RAISE EXCEPTION 'runtime owner session is required for session %', runtime_session_id
+            USING ERRCODE = '55000';
+    END IF;
+    IF owner_row.id::text != expected_site_session THEN
         RAISE EXCEPTION 'stale runtime owner for session %', runtime_session_id
             USING ERRCODE = '55000';
     END IF;
     expected_epoch := current_setting('podium.owner_epoch', true);
-    IF expected_epoch IS NOT NULL AND expected_epoch != ''
-       AND owner_row.owner_epoch != expected_epoch::bigint THEN
+    IF expected_epoch IS NULL OR expected_epoch = '' THEN
+        RAISE EXCEPTION 'runtime owner epoch is required for session %', runtime_session_id
+            USING ERRCODE = '55000';
+    END IF;
+    IF owner_row.owner_epoch != expected_epoch::bigint THEN
         RAISE EXCEPTION 'stale runtime owner epoch for session %', runtime_session_id
             USING ERRCODE = '55000';
     END IF;
@@ -612,6 +618,73 @@ BEGIN
     IF TG_OP = 'DELETE' THEN
         RETURN OLD;
     END IF;
+    RETURN NEW;
+END
+$$;
+
+CREATE OR REPLACE FUNCTION podium_runtime.finalize_managed_turn()
+RETURNS TRIGGER LANGUAGE plpgsql AS $$
+DECLARE
+    managed_state TEXT;
+BEGIN
+    IF NEW.status NOT IN ('completed', 'failed', 'cancelled', 'incomplete', 'error')
+       OR OLD.status IN ('completed', 'failed', 'cancelled', 'incomplete', 'error') THEN
+        RETURN NEW;
+    END IF;
+    managed_state := CASE WHEN NEW.status = 'error' THEN 'failed' ELSE NEW.status END;
+    UPDATE podium_runtime.jobs
+       SET status=CASE
+               WHEN status IN ('pending', 'running', 'waiting_human')
+                 THEN CASE WHEN managed_state='cancelled' THEN 'cancelled' ELSE 'incomplete' END
+               ELSE status
+           END,
+           error_code=CASE
+               WHEN status IN ('pending', 'running', 'waiting_human')
+                 THEN COALESCE(error_code, NEW.error_code, 'turn_terminated')
+               ELSE error_code
+           END,
+           error_message=CASE
+               WHEN status IN ('pending', 'running', 'waiting_human')
+                 THEN COALESCE(error_message, NEW.error_message)
+               ELSE error_message
+           END,
+           finished_at=CASE
+               WHEN status IN ('pending', 'running', 'waiting_human')
+                 THEN COALESCE(finished_at, NEW.finished_at)
+               ELSE finished_at
+           END,
+           wait_kind=CASE
+               WHEN status IN ('pending', 'running', 'waiting_human') THEN NULL ELSE wait_kind
+           END,
+           waiting_request_json=CASE
+               WHEN status IN ('pending', 'running', 'waiting_human')
+                 THEN NULL ELSE waiting_request_json
+           END,
+           waiting_revision=CASE
+               WHEN status IN ('pending', 'running', 'waiting_human')
+                 THEN NULL ELSE waiting_revision
+           END
+     WHERE enterprise_id=NEW.enterprise_id
+       AND turn_id=NEW.turn_id;
+    UPDATE podium_runtime.events
+       SET event_id=event_id
+     WHERE enterprise_id=NEW.enterprise_id
+       AND turn_id=NEW.turn_id;
+    UPDATE podium_runtime.managed_operations
+       SET state=managed_state,
+           phase=NULL,
+           processes_reaped=TRUE,
+           waiting_revision=NULL,
+           waiting_answer_id=NULL,
+           waiting=NULL,
+           response=NEW.response_text,
+           error_code=NEW.error_code,
+           error_message=NEW.error_message,
+           updated_at=now()
+     WHERE enterprise_id=NEW.enterprise_id
+       AND turn_id=NEW.turn_id
+       AND owner_epoch=current_setting('podium.owner_epoch')::bigint
+       AND state IN ('accepted', 'running', 'waiting_input', 'checkpointing');
     RETURN NEW;
 END
 $$;
@@ -700,6 +773,13 @@ def _owner_trigger_sql() -> str:
             "EXECUTE FUNCTION podium_runtime.check_runtime_owner(); "
             "EXCEPTION WHEN duplicate_object THEN NULL; END $$"
         )
+    statements.append(
+        "DO $$ BEGIN "
+        "CREATE TRIGGER turns_managed_terminal AFTER UPDATE OF status "
+        "ON podium_runtime.turns FOR EACH ROW "
+        "EXECUTE FUNCTION podium_runtime.finalize_managed_turn(); "
+        "EXCEPTION WHEN duplicate_object THEN NULL; END $$"
+    )
     return ";\n".join(statements) + ";"
 
 
@@ -962,7 +1042,7 @@ class PostgresConnection:
                 if self._transaction_open:
                     await self._connection.execute("ROLLBACK")
                     self._transaction_open = False
-                if exc.sqlstate == "55000" and "stale runtime owner" in str(exc):
+                if exc.sqlstate == "55000" and "runtime owner" in str(exc):
                     raise StaleRuntimeOwnerError(str(exc)) from exc
                 if isinstance(exc, asyncpg.IntegrityConstraintViolationError):
                     raise aiosqlite.IntegrityError(str(exc)) from exc

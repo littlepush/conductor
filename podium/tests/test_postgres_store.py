@@ -36,6 +36,12 @@ def test_postgres_schema_forces_enterprise_policies_and_owner_triggers() -> None
     assert "turns_runtime_owner" in triggers
     assert "jobs_runtime_owner" in triggers
     assert "job_execution_records_runtime_owner" in triggers
+    assert "turns_managed_terminal" in triggers
+    assert "runtime owner session is required" in _POSTGRES_SCHEMA_SQL
+    assert "runtime owner epoch is required" in _POSTGRES_SCHEMA_SQL
+    assert "UPDATE podium_runtime.managed_operations" in _POSTGRES_SCHEMA_SQL
+    assert "UPDATE podium_runtime.jobs" in _POSTGRES_SCHEMA_SQL
+    assert "UPDATE podium_runtime.events" in _POSTGRES_SCHEMA_SQL
 
 
 def test_translate_sql_keeps_quoted_question_marks_and_numbers_parameters() -> None:

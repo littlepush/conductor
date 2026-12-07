@@ -296,6 +296,19 @@ class ManagedStore:
             or row["owner_epoch"] != owner_epoch
         ):
             raise ManagedConflict("stale_session_owner", "the session owner or epoch changed")
+        await self._set_owner_context(conn, site_session_id, owner_epoch)
+
+    async def _set_owner_context(
+        self, conn: asyncpg.Connection, site_session_id: str | UUID, owner_epoch: int
+    ) -> None:
+        """Set the owner values required by runtime table write triggers."""
+
+        await conn.execute(
+            "SELECT set_config('podium.owner_site_session_id', $1, true),"
+            " set_config('podium.owner_epoch', $2, true)",
+            str(site_session_id),
+            str(owner_epoch),
+        )
 
     async def admit(
         self,
@@ -1007,6 +1020,11 @@ class ManagedStore:
                     or owner["owner_epoch"] < operation["owner_epoch"]
                 ):
                     continue
+                await self._set_owner_context(
+                    conn,
+                    operation["site_session_id"],
+                    owner["owner_epoch"],
+                )
                 await conn.execute(
                     """
                     UPDATE podium_runtime.managed_operations
@@ -1020,6 +1038,19 @@ class ManagedStore:
                     operation["operation_id"],
                 )
                 if operation["turn_id"] is not None:
+                    await conn.execute(
+                        """
+                        UPDATE podium_runtime.jobs
+                           SET status='incomplete',error_code='server_restarted',
+                               error_message='the previous instance boot stopped during execution',
+                               finished_at=now()::text,wait_kind=NULL,
+                               waiting_request_json=NULL,waiting_revision=NULL
+                         WHERE enterprise_id=$1 AND turn_id=$2
+                           AND status IN ('pending','running','waiting_human')
+                        """,
+                        self.identity.enterprise_id,
+                        operation["turn_id"],
+                    )
                     await conn.execute(
                         """
                         UPDATE podium_runtime.turns
