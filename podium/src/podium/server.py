@@ -120,6 +120,7 @@ from podium.managed_store import ManagedIdentity, ManagedStore
 from podium.metadata_refresher import MetadataRefresher
 from podium.metadata_service import MetadataService
 from podium.postgres_store import PostgresDatabase
+from podium.provider_checkpoint import ProviderCheckpointManager
 from podium.provider_monitor import ProviderMonitor
 from podium.provisioning import ProvisioningService
 from podium.remote import api as remote_api
@@ -333,7 +334,11 @@ async def _lifecycle(app: web.Application) -> None:
             ),
             config.max_baton_processes,
         )
-        managed_service = ManagedService(app, managed_store)
+        managed_service = ManagedService(
+            app,
+            managed_store,
+            provider_state=ProviderCheckpointManager(),
+        )
         await managed_service.recover()
         app[KEY_MANAGED_SERVICE] = managed_service
     if not config.has_auth():

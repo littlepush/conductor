@@ -35,7 +35,7 @@ def task_body(*, session_id: UUID = SESSION_ID, seq: int = 1) -> dict:
         "agent": None,
         "thought_level": None,
         "workdir": "/workspace/project",
-        "provider_home": f"/runtime/providers/{session_id}",
+        "provider_home": f"/run/conductor/sessions/{session_id}/provider-home",
         "deadline_at": "2030-01-01T00:00:00Z",
         "llm": {
             "endpoint_id": str(uuid4()),
@@ -190,6 +190,23 @@ async def test_managed_put_is_idempotent_and_session_busy(podium_config):
         )
         assert busy.status == 409
         assert (await busy.json())["error"]["code"] == "session_busy"
+
+
+@pytest.mark.asyncio
+async def test_managed_put_rejects_shared_or_other_provider_home(podium_config):
+    service = FakeManagedService()
+    body = task_body()
+    body["provider_home"] = f"/data/provider-checkpoints/{SESSION_ID}"
+    async with client_for(podium_config, service) as client:
+        response = await client.put(
+            f"/api/managed/v1/tasks/{uuid4()}",
+            json=body,
+            headers=headers(epoch=4),
+        )
+        payload = await response.json()
+
+    assert response.status == 400
+    assert "provider_home" in payload["error"]["message"]
 
 
 @pytest.mark.asyncio

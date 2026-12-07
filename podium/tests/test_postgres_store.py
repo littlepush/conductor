@@ -154,6 +154,17 @@ def test_managed_cancel_never_clears_process_reaping() -> None:
     assert 'existing["pending_result"] is not None' in cancel_source
 
 
+def test_checkpoint_commit_updates_pointer_bindings_and_result_in_one_transaction() -> None:
+    source = getsource(ManagedStore.commit_checkpoint)
+
+    assert "conn.transaction()" in source
+    assert "UPDATE enterprise_agent_sessions" in source
+    assert "checkpoint_manifest_sha256" in source
+    assert "checkpoint_bindings" in source
+    assert "UPDATE podium_runtime.managed_operations" in source
+    assert "pending_result=NULL" in source
+
+
 def test_translate_sql_keeps_quoted_question_marks_and_numbers_parameters() -> None:
     translated = translate_sql(
         "SELECT '?' AS literal FROM turns WHERE turn_id=? AND status IN (?,?)"

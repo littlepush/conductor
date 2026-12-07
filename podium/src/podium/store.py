@@ -5011,6 +5011,24 @@ class Store:
         )
         await self._commit()
 
+    async def list_bindings(self, session_id: str) -> list[dict[str, str]]:
+        """Return every native provider binding for one session in stable order."""
+
+        async with self._conn.execute(
+            "SELECT provider, conversation, agent_session_id FROM bindings"
+            " WHERE session_id = ? ORDER BY provider, conversation",
+            (session_id,),
+        ) as cursor:
+            rows = await cursor.fetchall()
+        return [
+            {
+                "provider": str(row[0]),
+                "conversation": str(row[1]),
+                "agent_session_id": str(row[2]),
+            }
+            for row in rows
+        ]
+
     async def insert_mcp_server(
         self,
         *,

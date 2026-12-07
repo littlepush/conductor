@@ -11,6 +11,7 @@ from uuid import UUID, uuid4
 import asyncpg
 
 from podium.ids import new_session_id, new_turn_id
+from podium.provider_checkpoint import CheckpointReference
 
 ACTIVE_STATES = ("accepted", "running", "waiting_input", "checkpointing")
 TERMINAL_STATES = ("completed", "failed", "cancelled", "incomplete")
@@ -788,6 +789,296 @@ class ManagedStore:
                 raise ManagedConflict("stale_session_owner", "operation epoch changed")
             return dict(updated)
 
+    async def set_phase(
+        self,
+        operation_id: str,
+        owner_epoch: int,
+        phase: str,
+    ) -> dict[str, Any]:
+        """Record a non-terminal managed execution phase under the current owner."""
+
+        if phase not in ("restoring", "executing", "checkpointing"):
+            raise ValueError("managed operation phase is invalid")
+        operation_uuid = UUID(operation_id)
+        async with self._pool.acquire() as conn, conn.transaction():
+            row = await self._lock_owned_result_operation(conn, operation_uuid, owner_epoch)
+            if row is None:
+                raise ManagedConflict("not_found", "operation not found")
+            if row["owner_epoch"] != owner_epoch:
+                raise ManagedConflict("stale_session_owner", "operation epoch changed")
+            if row["state"] in TERMINAL_STATES:
+                return dict(row)
+            updated = await conn.fetchrow(
+                """
+                UPDATE podium_runtime.managed_operations
+                   SET phase=$4,updated_at=now()
+                 WHERE enterprise_id=$1 AND operation_id=$2 AND owner_epoch=$3
+                 RETURNING *
+                """,
+                self.identity.enterprise_id,
+                operation_uuid,
+                owner_epoch,
+                phase,
+            )
+            if updated is None:
+                raise ManagedConflict("stale_session_owner", "operation epoch changed")
+            return dict(updated)
+
+    async def checkpoint_reference(
+        self, operation_id: str, owner_epoch: int
+    ) -> CheckpointReference:
+        """Read the current checkpoint pointer and execution-image identity."""
+
+        operation_uuid = UUID(operation_id)
+        async with self._pool.acquire() as conn, conn.transaction():
+            operation = await self._lock_owned_result_operation(conn, operation_uuid, owner_epoch)
+            if operation is None:
+                raise ManagedConflict("not_found", "operation not found")
+            if operation["owner_epoch"] != owner_epoch:
+                raise ManagedConflict("stale_session_owner", "operation epoch changed")
+            context = await conn.fetchrow(
+                """
+                SELECT session.checkpoint_generation,
+                       session.checkpoint_manifest_sha256,
+                       session.checkpoint_bindings,
+                       COALESCE(image.base_image_id,image.id) AS base_image_id,
+                       image.provider_versions
+                  FROM enterprise_agent_sessions AS session
+                  JOIN enterprise_runtime_clusters AS cluster
+                    ON cluster.enterprise_id=session.enterprise_id
+                   AND cluster.id=session.cluster_id
+                  JOIN enterprise_images AS image ON image.id=cluster.image_id
+                 WHERE session.enterprise_id=$1 AND session.id=$2
+                """,
+                self.identity.enterprise_id,
+                operation["site_session_id"],
+            )
+            if context is None or context["base_image_id"] is None:
+                raise ManagedConflict(
+                    "session_state_unavailable", "session image metadata is unavailable"
+                )
+            prior_execution = await conn.fetchval(
+                """
+                SELECT EXISTS (
+                    SELECT 1 FROM podium_runtime.managed_operations
+                     WHERE enterprise_id=$1 AND site_session_id=$2
+                       AND operation_id<>$3 AND ever_spawned=TRUE
+                )
+                """,
+                self.identity.enterprise_id,
+                operation["site_session_id"],
+                operation_uuid,
+            )
+        try:
+            bindings = self._json_value(context["checkpoint_bindings"], default=[])
+            provider_versions = self._json_value(context["provider_versions"], default={})
+        except (TypeError, ValueError, json.JSONDecodeError) as exc:
+            raise ManagedConflict(
+                "session_state_unavailable", "session checkpoint metadata is invalid"
+            ) from exc
+        if (
+            not isinstance(bindings, list)
+            or any(not isinstance(binding, dict) for binding in bindings)
+            or not isinstance(provider_versions, dict)
+            or any(
+                not isinstance(key, str) or not key or not isinstance(value, str) or not value
+                for key, value in provider_versions.items()
+            )
+        ):
+            raise ManagedConflict(
+                "session_state_unavailable", "session checkpoint metadata is invalid"
+            )
+        return CheckpointReference(
+            generation=(
+                str(context["checkpoint_generation"])
+                if context["checkpoint_generation"] is not None
+                else None
+            ),
+            manifest_sha256=context["checkpoint_manifest_sha256"],
+            bindings=tuple(dict(binding) for binding in bindings),
+            base_image_id=str(context["base_image_id"]),
+            provider_versions=dict(provider_versions),
+            has_prior_execution=bool(prior_execution),
+        )
+
+    @staticmethod
+    def _json_value(value: Any, *, default: Any) -> Any:
+        if value is None:
+            return default
+        if isinstance(value, str):
+            return json.loads(value)
+        return value
+
+    async def restore_checkpoint_bindings(
+        self,
+        operation_id: str,
+        owner_epoch: int,
+        *,
+        generation: str | None,
+        manifest_sha256: str | None,
+        bindings: tuple[dict[str, str], ...],
+    ) -> None:
+        """Replace runtime bindings only if the restored pointer is still current."""
+
+        operation_uuid = UUID(operation_id)
+        async with self._pool.acquire() as conn, conn.transaction():
+            operation = await self._lock_owned_result_operation(conn, operation_uuid, owner_epoch)
+            if operation is None:
+                raise ManagedConflict("not_found", "operation not found")
+            if operation["owner_epoch"] != owner_epoch:
+                raise ManagedConflict("stale_session_owner", "operation epoch changed")
+            session = await conn.fetchrow(
+                """
+                SELECT checkpoint_generation,checkpoint_manifest_sha256
+                  FROM enterprise_agent_sessions
+                 WHERE enterprise_id=$1 AND id=$2
+                """,
+                self.identity.enterprise_id,
+                operation["site_session_id"],
+            )
+            current_generation = (
+                str(session["checkpoint_generation"])
+                if session is not None and session["checkpoint_generation"] is not None
+                else None
+            )
+            if (
+                session is None
+                or current_generation != generation
+                or session["checkpoint_manifest_sha256"] != manifest_sha256
+            ):
+                raise ManagedConflict(
+                    "stale_session_owner", "checkpoint pointer changed during restore"
+                )
+            await conn.execute(
+                """DELETE FROM podium_runtime.bindings
+                    WHERE enterprise_id=$1 AND session_id=$2""",
+                self.identity.enterprise_id,
+                operation["session_id"],
+            )
+            for binding in bindings:
+                await conn.execute(
+                    """
+                    INSERT INTO podium_runtime.bindings
+                        (enterprise_id,session_id,provider,agent_session_id,
+                         updated_at,conversation)
+                    VALUES ($1,$2,$3,$4,now()::text,$5)
+                    """,
+                    self.identity.enterprise_id,
+                    operation["session_id"],
+                    binding["provider"],
+                    binding["agent_session_id"],
+                    binding["conversation"],
+                )
+
+    async def commit_checkpoint(
+        self,
+        operation_id: str,
+        owner_epoch: int,
+        *,
+        generation: str,
+        manifest_sha256: str,
+        bindings: tuple[dict[str, str], ...],
+    ) -> dict[str, Any]:
+        """Commit checkpoint metadata and the staged terminal result together."""
+
+        operation_uuid = UUID(operation_id)
+        generation_uuid = UUID(generation)
+        async with self._pool.acquire() as conn, conn.transaction():
+            operation = await self._lock_owned_result_operation(conn, operation_uuid, owner_epoch)
+            if operation is None:
+                raise ManagedConflict("not_found", "operation not found")
+            if operation["owner_epoch"] != owner_epoch:
+                raise ManagedConflict("stale_session_owner", "operation epoch changed")
+            if operation["state"] in TERMINAL_STATES:
+                return dict(operation)
+            if (
+                operation["state"] != "checkpointing"
+                or not operation["processes_reaped"]
+                or operation["pending_result"] is None
+            ):
+                raise ManagedConflict(
+                    "checkpoint_not_ready", "operation is not ready for checkpoint commit"
+                )
+            pending = self._json_value(operation["pending_result"], default={})
+            state = pending.get("state") if isinstance(pending, dict) else None
+            if state not in TERMINAL_STATES:
+                raise ManagedConflict("checkpoint_not_ready", "pending terminal result is invalid")
+            error = pending.get("error") if isinstance(pending, dict) else None
+            error_code = error.get("code") if isinstance(error, dict) else None
+            error_message = error.get("message") if isinstance(error, dict) else None
+            await conn.execute(
+                """
+                UPDATE enterprise_agent_sessions
+                   SET checkpoint_generation=$3,
+                       checkpoint_manifest_sha256=$4,
+                       checkpoint_bindings=$5::jsonb,
+                       updated_at=now()
+                 WHERE enterprise_id=$1 AND id=$2
+                """,
+                self.identity.enterprise_id,
+                operation["site_session_id"],
+                generation_uuid,
+                manifest_sha256,
+                json.dumps(list(bindings)),
+            )
+            updated = await conn.fetchrow(
+                """
+                UPDATE podium_runtime.managed_operations
+                   SET state=$4,phase=NULL,checkpoint_generation=$5,
+                       response=$6,error_code=$7,error_message=$8,
+                       waiting_revision=NULL,waiting_answer_id=NULL,waiting=NULL,
+                       pending_result=NULL,updated_at=now()
+                 WHERE enterprise_id=$1 AND operation_id=$2 AND owner_epoch=$3
+                 RETURNING *
+                """,
+                self.identity.enterprise_id,
+                operation_uuid,
+                owner_epoch,
+                state,
+                generation_uuid,
+                pending.get("response"),
+                error_code,
+                error_message,
+            )
+            if updated is None:
+                raise ManagedConflict("stale_session_owner", "operation epoch changed")
+            return dict(updated)
+
+    async def mark_checkpoint_failed(
+        self,
+        operation_id: str,
+        owner_epoch: int,
+        message: str,
+    ) -> dict[str, Any]:
+        """Keep the staged result active while the same owner can retry saving."""
+
+        operation_uuid = UUID(operation_id)
+        async with self._pool.acquire() as conn, conn.transaction():
+            operation = await self._lock_owned_result_operation(conn, operation_uuid, owner_epoch)
+            if operation is None:
+                raise ManagedConflict("not_found", "operation not found")
+            if operation["owner_epoch"] != owner_epoch:
+                raise ManagedConflict("stale_session_owner", "operation epoch changed")
+            if operation["state"] in TERMINAL_STATES:
+                return dict(operation)
+            updated = await conn.fetchrow(
+                """
+                UPDATE podium_runtime.managed_operations
+                   SET state='checkpointing',phase='checkpointing',
+                       error_code='provider_state_checkpoint_failed',
+                       error_message=$4,updated_at=now()
+                 WHERE enterprise_id=$1 AND operation_id=$2 AND owner_epoch=$3
+                 RETURNING *
+                """,
+                self.identity.enterprise_id,
+                operation_uuid,
+                owner_epoch,
+                message,
+            )
+            if updated is None:
+                raise ManagedConflict("stale_session_owner", "operation epoch changed")
+            return dict(updated)
+
     async def cancel(self, operation_id: str, reason: str) -> tuple[dict[str, Any], bool]:
         """Persist cancellation, including a tombstone when DELETE arrives first."""
         operation_uuid = UUID(operation_id)
@@ -1127,8 +1418,12 @@ class ManagedStore:
                     """
                     UPDATE podium_runtime.managed_operations
                        SET state='incomplete',phase=NULL,processes_reaped=TRUE,
-                           error_code='server_restarted',
-                           error_message='the previous instance boot stopped during execution',
+                           error_code=CASE WHEN state='checkpointing'
+                               THEN 'provider_state_checkpoint_failed'
+                               ELSE 'server_restarted' END,
+                           error_message=CASE WHEN state='checkpointing'
+                               THEN 'the previous instance boot lost unsaved provider state'
+                               ELSE 'the previous instance boot stopped during execution' END,
                            updated_at=now()
                      WHERE enterprise_id=$1 AND operation_id=$2
                     """,
@@ -1139,8 +1434,13 @@ class ManagedStore:
                     await conn.execute(
                         """
                         UPDATE podium_runtime.jobs
-                           SET status='incomplete',error_code='server_restarted',
-                               error_message='the previous instance boot stopped during execution',
+                           SET status='incomplete',
+                               error_code=CASE WHEN $3::boolean
+                                   THEN 'provider_state_checkpoint_failed'
+                                   ELSE 'server_restarted' END,
+                               error_message=CASE WHEN $3::boolean
+                                   THEN 'the previous instance boot lost unsaved provider state'
+                                   ELSE 'the previous instance boot stopped during execution' END,
                                finished_at=now()::text,wait_kind=NULL,
                                waiting_request_json=NULL,waiting_revision=NULL
                          WHERE enterprise_id=$1 AND turn_id=$2
@@ -1148,17 +1448,24 @@ class ManagedStore:
                         """,
                         self.identity.enterprise_id,
                         operation["turn_id"],
+                        operation["state"] == "checkpointing",
                     )
                     await conn.execute(
                         """
                         UPDATE podium_runtime.turns
-                           SET status='incomplete',error_code='server_restarted',
-                               error_message='the previous instance boot stopped during execution',
+                           SET status='incomplete',
+                               error_code=CASE WHEN $3::boolean
+                                   THEN 'provider_state_checkpoint_failed'
+                                   ELSE 'server_restarted' END,
+                               error_message=CASE WHEN $3::boolean
+                                   THEN 'the previous instance boot lost unsaved provider state'
+                                   ELSE 'the previous instance boot stopped during execution' END,
                                finished_at=now()::text
                          WHERE enterprise_id=$1 AND turn_id=$2
                         """,
                         self.identity.enterprise_id,
                         operation["turn_id"],
+                        operation["state"] == "checkpointing",
                     )
                 recovered += 1
         return recovered

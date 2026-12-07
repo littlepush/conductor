@@ -118,6 +118,9 @@ class ActiveTurn:
     # baton settles the provider default. Orchestration step jobs keep it None (the step-level model
     # field is a later template-DSL extension).
     model: str | None = None
+    # Per-turn native provider directories. Managed execution sets these after
+    # restoring the selected provider checkpoint and before any process starts.
+    spawn_env: dict[str, str] = field(default_factory=dict, repr=False)
 
     first_token_timeout_seconds: float | None = None
     event_gap_timeout_seconds: float | None = None
@@ -399,7 +402,12 @@ class JobRunner:
         """Spawn the baton subprocess (injecting the job-level token). On failure returns (None, error message)."""
         if getattr(ctx, "stop_requested", False):
             return None, None
-        env = {**os.environ, **self._spawn_env, "BATON_AUTH_TOKEN": ctx.token}
+        env = {
+            **os.environ,
+            **self._spawn_env,
+            **getattr(ctx, "spawn_env", {}),
+            "BATON_AUTH_TOKEN": ctx.token,
+        }
         spawn_task = asyncio.create_task(
             self._baton_limiter.spawn(
                 ctx.turn_id,
@@ -556,6 +564,9 @@ class JobRunner:
             if baton_limiter is not None:
                 if proc.returncode is None:
                     await self.terminate_job(ctx)
+                # Stop any descendant that kept a Baton output descriptor open
+                # before waiting for the output readers to reach EOF.
+                await baton_limiter.ensure_exited(proc)
                 await asyncio.gather(stdout_task, stderr_task, return_exceptions=True)
                 await baton_limiter.complete(proc, output_complete=True)
 

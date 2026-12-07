@@ -15,6 +15,7 @@ from podium.ids import now_ts
 from podium.managed_store import TERMINAL_STATES, ManagedConflict, ManagedStore, request_hash
 from podium.metadata_service import MetadataCollectError
 from podium.postgres_store import runtime_owner_scope
+from podium.provider_checkpoint import ProviderCheckpointManager, ProviderStateError
 
 logger = logging.getLogger("podium.managed")
 
@@ -24,9 +25,15 @@ BOOT_RECOVERY_INTERVAL_SECONDS = 1.0
 class ManagedService:
     """Connect durable managed admission to the existing turn executor."""
 
-    def __init__(self, app, managed_store: ManagedStore) -> None:
+    def __init__(
+        self,
+        app,
+        managed_store: ManagedStore,
+        provider_state: ProviderCheckpointManager | None = None,
+    ) -> None:
         self.app = app
         self.store = managed_store
+        self.provider_state = provider_state
         self._tasks: dict[str, asyncio.Task] = {}
         self._operation_locks: dict[str, asyncio.Lock] = {}
         self._recovery_task: asyncio.Task | None = None
@@ -63,6 +70,13 @@ class ManagedService:
         row, created = await self.store.admit(operation_id, body, request_hash(body), owner_epoch)
         if row["state"] == "accepted" and not row["ever_spawned"]:
             self._schedule(operation_id, body, owner_epoch)
+        elif (
+            self.provider_state is not None
+            and row["state"] == "checkpointing"
+            and row.get("processes_reaped")
+            and row.get("pending_result") is not None
+        ):
+            self._schedule_checkpoint(operation_id, owner_epoch)
         return row, created
 
     def _schedule(self, operation_id: str, body: dict[str, Any], owner_epoch: int) -> None:
@@ -70,6 +84,14 @@ class ManagedService:
         if current is not None and not current.done():
             return
         task = asyncio.create_task(self._launch(operation_id, body, owner_epoch))
+        self._tasks[operation_id] = task
+        task.add_done_callback(lambda _task: self._task_done(operation_id))
+
+    def _schedule_checkpoint(self, operation_id: str, owner_epoch: int) -> None:
+        current = self._tasks.get(operation_id)
+        if current is not None and not current.done():
+            return
+        task = asyncio.create_task(self._checkpoint_only(operation_id, owner_epoch))
         self._tasks[operation_id] = task
         task.add_done_callback(lambda _task: self._task_done(operation_id))
 
@@ -150,10 +172,27 @@ class ManagedService:
             if row is None or not row.get("session_id") or not row.get("turn_id"):
                 raise ManagedConflict("not_found", "managed execution identity is missing")
             deadline = datetime.fromisoformat(body["deadline_at"].replace("Z", "+00:00"))
-            agent_error = await self._agent_validation_error(body)
             if deadline <= datetime.now(UTC):
                 await self.cancel(operation_id, "deadline_exceeded")
                 return
+            spawn_env: dict[str, str] = {}
+            if self.provider_state is not None:
+                await self.store.set_phase(operation_id, owner_epoch, "restoring")
+                reference = await self.store.checkpoint_reference(operation_id, owner_epoch)
+                restored = await self.provider_state.restore(
+                    str(row["site_session_id"]),
+                    body["provider_home"],
+                    reference,
+                )
+                await self.store.restore_checkpoint_bindings(
+                    operation_id,
+                    owner_epoch,
+                    generation=restored.generation,
+                    manifest_sha256=reference.manifest_sha256,
+                    bindings=restored.bindings,
+                )
+                spawn_env = self.provider_state.environment(str(row["site_session_id"]))
+            agent_error = await self._agent_validation_error(body)
             if agent_error is not None:
                 code, message = agent_error
                 await self.store.update_operation(
@@ -164,6 +203,9 @@ class ManagedService:
                     error_code=code,
                     error_message=message,
                 )
+                return
+            if deadline <= datetime.now(UTC):
+                await self.cancel(operation_id, "deadline_exceeded")
                 return
             session_id = await self._local_session(body, row["session_id"])
             manager = self.app[KEY_TURN_MANAGER]
@@ -180,6 +222,7 @@ class ManagedService:
                 model=body["model"],
                 turn_id=row["turn_id"],
             )
+            ctx.spawn_env = spawn_env
             async with self._operation_lock(operation_id):
                 if deadline <= datetime.now(UTC):
                     await self.store.cancel(operation_id, "deadline_exceeded")
@@ -206,20 +249,110 @@ class ManagedService:
                 with contextlib.suppress(TimeoutError):
                     await asyncio.wait_for(asyncio.shield(task), timeout=min(remaining, 0.1))
             await task
-            await self.sync(operation_id, processes_reaped=True)
-        except ManagedConflict:
-            logger.info("managed operation %s stopped because its ownership changed", operation_id)
-        except Exception as exc:
-            logger.exception("managed operation %s failed before completion", operation_id)
+            staged = await self.sync(operation_id, processes_reaped=True)
+            if (
+                staged is not None
+                and staged.get("state") == "checkpointing"
+                and self.provider_state is not None
+            ):
+                await self._checkpoint_only(operation_id, owner_epoch)
+        except ProviderStateError as exc:
+            logger.warning("managed operation %s provider state failed: %s", operation_id, exc)
             with contextlib.suppress(ManagedConflict):
                 await self.store.update_operation(
                     operation_id,
                     owner_epoch,
                     state="incomplete",
                     processes_reaped=True,
-                    error_code="managed_launch_failed",
+                    error_code=exc.code,
                     error_message=str(exc),
                 )
+        except ManagedConflict as exc:
+            if exc.code == "session_state_unavailable":
+                with contextlib.suppress(ManagedConflict):
+                    await self.store.update_operation(
+                        operation_id,
+                        owner_epoch,
+                        state="incomplete",
+                        processes_reaped=True,
+                        error_code=exc.code,
+                        error_message=str(exc),
+                    )
+            else:
+                logger.info(
+                    "managed operation %s stopped because its ownership changed", operation_id
+                )
+        except Exception as exc:
+            logger.exception("managed operation %s failed before completion", operation_id)
+            with contextlib.suppress(ManagedConflict):
+                current = await self.store.get(operation_id)
+                if current is not None and current.get("ever_spawned"):
+                    await self.store.update_operation(
+                        operation_id,
+                        owner_epoch,
+                        state="running",
+                        processes_reaped=False,
+                        error_code="provider_process_cleanup_failed",
+                        error_message=str(exc),
+                    )
+                else:
+                    await self.store.update_operation(
+                        operation_id,
+                        owner_epoch,
+                        state="incomplete",
+                        processes_reaped=True,
+                        error_code="managed_launch_failed",
+                        error_message=str(exc),
+                    )
+
+    async def _checkpoint_only(self, operation_id: str, owner_epoch: int) -> None:
+        """Save local provider state without running the agent again."""
+
+        if self.provider_state is None:
+            return
+        from podium.appkeys import KEY_STORE
+
+        row = await self.store.get(operation_id)
+        if (
+            row is None
+            or row.get("state") != "checkpointing"
+            or not row.get("processes_reaped")
+            or row.get("pending_result") is None
+        ):
+            return
+        try:
+            reference = await self.store.checkpoint_reference(operation_id, owner_epoch)
+            bindings = await self.app[KEY_STORE].list_bindings(row["session_id"])
+            artifact = await self.provider_state.save(
+                site_session_id=str(row["site_session_id"]),
+                task_id=operation_id,
+                owner_epoch=owner_epoch,
+                base_image_id=reference.base_image_id,
+                provider_versions=reference.provider_versions,
+                bindings=bindings,
+            )
+            await self.store.commit_checkpoint(
+                operation_id,
+                owner_epoch,
+                generation=artifact.generation,
+                manifest_sha256=artifact.manifest_sha256,
+                bindings=artifact.bindings,
+            )
+        except ProviderStateError as exc:
+            await self.store.mark_checkpoint_failed(operation_id, owner_epoch, str(exc))
+        except ManagedConflict as exc:
+            if exc.code == "session_state_unavailable":
+                with contextlib.suppress(ManagedConflict):
+                    await self.store.mark_checkpoint_failed(operation_id, owner_epoch, str(exc))
+            else:
+                logger.info(
+                    "managed operation %s checkpoint stopped because its ownership changed",
+                    operation_id,
+                )
+        except Exception as exc:
+            logger.exception("managed operation %s checkpoint failed", operation_id)
+            with contextlib.suppress(ManagedConflict):
+                await self.store.mark_checkpoint_failed(operation_id, owner_epoch, str(exc))
 
     async def sync(
         self, operation_id: str, *, processes_reaped: bool = False

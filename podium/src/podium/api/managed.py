@@ -12,6 +12,7 @@ from aiohttp import web
 
 from podium.appkeys import KEY_BATON_LIMITER, KEY_CONFIG, KEY_MANAGED_SERVICE
 from podium.managed_store import ManagedConflict
+from podium.provider_checkpoint import validate_provider_home
 
 PREFIX = "/api/managed/v1"
 
@@ -85,6 +86,8 @@ def _validate_task(body: dict[str, Any]) -> str | None:
             return f"{name} must be a non-empty string or null"
     if not os.path.isabs(body["workdir"]) or not os.path.isabs(body["provider_home"]):
         return "workdir and provider_home must be absolute paths"
+    if not validate_provider_home(body["site_session_id"], body["provider_home"]):
+        return "provider_home does not match the managed session path"
     try:
         deadline = datetime.fromisoformat(body.get("deadline_at", "").replace("Z", "+00:00"))
     except (ValueError, AttributeError):

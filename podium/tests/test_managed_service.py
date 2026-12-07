@@ -13,6 +13,12 @@ from podium.appkeys import KEY_METADATA, KEY_STORE, KEY_TURN_MANAGER
 from podium.managed_service import ManagedService
 from podium.managed_store import ManagedConflict
 from podium.metadata_service import CollectResult, MetadataCollectError
+from podium.provider_checkpoint import (
+    CheckpointArtifact,
+    CheckpointReference,
+    ProviderStateError,
+    RestoreResult,
+)
 
 
 @dataclass
@@ -61,6 +67,15 @@ class FakeLocalStore:
 
     async def has_managed_answer_receipt(self, _turn_id, answer_id):
         return answer_id in self.managed_answer_receipts
+
+    async def list_bindings(self, _session_id):
+        return [
+            {
+                "provider": "fake",
+                "conversation": "main",
+                "agent_session_id": "native-session",
+            }
+        ]
 
 
 class FakeManager:
@@ -126,6 +141,8 @@ class FakeManagedStore:
         self.released_answers: list[tuple[str, str]] = []
         self.finish_errors: list[BaseException] = []
         self.recovery_calls = 0
+        self.restored_bindings: tuple[dict[str, str], ...] | None = None
+        self.committed_generation: str | None = None
 
     async def get(self, _operation_id):
         return dict(self.row)
@@ -148,6 +165,50 @@ class FakeManagedStore:
 
     async def update_operation(self, _operation_id, _owner_epoch, **values):
         self.row.update(values)
+        return dict(self.row)
+
+    async def set_phase(self, _operation_id, _owner_epoch, phase):
+        self.row["phase"] = phase
+        return dict(self.row)
+
+    async def checkpoint_reference(self, _operation_id, _owner_epoch):
+        return CheckpointReference(
+            generation=None,
+            manifest_sha256=None,
+            bindings=(),
+            base_image_id=str(uuid4()),
+            provider_versions={"fake": "1.0"},
+            has_prior_execution=False,
+        )
+
+    async def restore_checkpoint_bindings(
+        self, _operation_id, _owner_epoch, *, bindings, **_values
+    ):
+        self.restored_bindings = bindings
+
+    async def commit_checkpoint(
+        self, _operation_id, _owner_epoch, *, generation, bindings, **_values
+    ):
+        pending = self.row["pending_result"]
+        self.committed_generation = generation
+        self.row.update(
+            state=pending["state"],
+            phase=None,
+            checkpoint_generation=generation,
+            pending_result=None,
+            response=pending.get("response"),
+            error_code=(pending.get("error") or {}).get("code"),
+            error_message=(pending.get("error") or {}).get("message"),
+        )
+        return dict(self.row)
+
+    async def mark_checkpoint_failed(self, _operation_id, _owner_epoch, message):
+        self.row.update(
+            state="checkpointing",
+            phase="checkpointing",
+            error_code="provider_state_checkpoint_failed",
+            error_message=message,
+        )
         return dict(self.row)
 
     async def stage_result(self, _operation_id, _owner_epoch, **values):
@@ -209,6 +270,7 @@ def task_body(deadline_at: str) -> dict:
         "agent": None,
         "thought_level": None,
         "workdir": "/workspace",
+        "provider_home": "/runtime/provider-home",
         "deadline_at": deadline_at,
     }
 
@@ -232,7 +294,7 @@ class FakeMetadata:
         return CollectResult(cache_status="hit", envelope=self.entry)
 
 
-def make_service(managed_store: FakeManagedStore, *, metadata=None):
+def make_service(managed_store: FakeManagedStore, *, metadata=None, provider_state=None):
     app = web.Application()
     local_store = FakeLocalStore()
     manager = FakeManager(local_store)
@@ -240,7 +302,34 @@ def make_service(managed_store: FakeManagedStore, *, metadata=None):
     app[KEY_TURN_MANAGER] = manager
     if metadata is not None:
         app[KEY_METADATA] = metadata
-    return ManagedService(app, managed_store), local_store, manager
+    return ManagedService(app, managed_store, provider_state), local_store, manager
+
+
+class FakeProviderState:
+    def __init__(self) -> None:
+        self.restored = False
+        self.saved = False
+
+    async def restore(self, _session_id, _provider_home, _reference):
+        self.restored = True
+        return RestoreResult(generation=None, bindings=())
+
+    def environment(self, _session_id):
+        return {"CODEX_HOME": "/runtime/provider-home/codex"}
+
+    async def save(self, **_values):
+        self.saved = True
+        return CheckpointArtifact(
+            generation=str(uuid4()),
+            manifest_sha256="a" * 64,
+            bindings=(
+                {
+                    "provider": "fake",
+                    "conversation": "main",
+                    "agent_session_id": "native-session",
+                },
+            ),
+        )
 
 
 @pytest.mark.asyncio
@@ -335,6 +424,86 @@ async def test_terminal_turn_waits_for_process_reaping_before_staging_result():
     assert staged["state"] == "checkpointing"
     assert staged["processes_reaped"] is True
     assert staged["pending_result"]["state"] == "completed"
+
+
+@pytest.mark.asyncio
+async def test_managed_execution_restores_and_commits_provider_checkpoint():
+    deadline = (datetime.now(UTC) + timedelta(milliseconds=30)).isoformat()
+    managed_store = FakeManagedStore(deadline_at=deadline)
+    provider_state = FakeProviderState()
+    service, _local_store, manager = make_service(
+        managed_store,
+        provider_state=provider_state,
+    )
+
+    await service._launch(managed_store.row["operation_id"], task_body(deadline), 2)
+
+    assert provider_state.restored is True
+    assert provider_state.saved is True
+    assert managed_store.restored_bindings == ()
+    assert managed_store.committed_generation is not None
+    assert managed_store.row["state"] == "cancelled"
+    assert managed_store.row["checkpoint_generation"] == managed_store.committed_generation
+    assert manager.context is not None
+    assert manager.context.spawn_env == {"CODEX_HOME": "/runtime/provider-home/codex"}
+
+
+@pytest.mark.asyncio
+async def test_checkpoint_failure_keeps_pending_result_and_active_state():
+    class FailingProviderState(FakeProviderState):
+        async def save(self, **_values):
+            raise ProviderStateError(
+                "provider_state_checkpoint_failed",
+                "shared storage is unavailable",
+            )
+
+    deadline = (datetime.now(UTC) + timedelta(seconds=5)).isoformat()
+    managed_store = FakeManagedStore(deadline_at=deadline)
+    managed_store.row.update(
+        state="checkpointing",
+        phase="checkpointing",
+        ever_spawned=True,
+        processes_reaped=True,
+        pending_result={
+            "state": "completed",
+            "response": "done",
+            "error": None,
+            "finished_at": datetime.now(UTC).isoformat(),
+        },
+    )
+    service, _local_store, _manager = make_service(
+        managed_store,
+        provider_state=FailingProviderState(),
+    )
+
+    await service._checkpoint_only(managed_store.row["operation_id"], 2)
+
+    assert managed_store.row["state"] == "checkpointing"
+    assert managed_store.row["pending_result"]["state"] == "completed"
+    assert managed_store.row["error_code"] == "provider_state_checkpoint_failed"
+
+
+@pytest.mark.asyncio
+async def test_missing_confirmed_state_blocks_execution_before_spawn():
+    class MissingStateStore(FakeManagedStore):
+        async def checkpoint_reference(self, _operation_id, _owner_epoch):
+            raise ManagedConflict(
+                "session_state_unavailable",
+                "a prior execution has no confirmed provider checkpoint",
+            )
+
+    deadline = (datetime.now(UTC) + timedelta(seconds=5)).isoformat()
+    managed_store = MissingStateStore(deadline_at=deadline)
+    service, _local_store, manager = make_service(
+        managed_store,
+        provider_state=FakeProviderState(),
+    )
+
+    await service._launch(managed_store.row["operation_id"], task_body(deadline), 2)
+
+    assert manager.start_calls == 0
+    assert managed_store.row["state"] == "incomplete"
+    assert managed_store.row["error_code"] == "session_state_unavailable"
 
 
 @pytest.mark.asyncio

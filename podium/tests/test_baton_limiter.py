@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import sys
 
 import pytest
@@ -302,6 +303,34 @@ async def test_termination_drains_output_while_waiting_for_exit(
 
 
 @pytest.mark.asyncio
+async def test_cleanup_failure_keeps_capacity_reserved(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Capacity remains held when a descendant process cannot be confirmed stopped."""
+
+    limiter = BatonProcessLimiter(1)
+    process = _CallerOwnedProcess()
+    process.finish_communicate.set()
+
+    async def create_process(*_argv, **_kwargs):
+        return process
+
+    async def fail_group_cleanup(_process):
+        raise RuntimeError("process group remains")
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", create_process)
+    spawned = await limiter.spawn("turn-a", "baton")
+    monkeypatch.setattr(limiter, "_stop_remaining_process_group", fail_group_cleanup)
+
+    with pytest.raises(RuntimeError, match="process group remains"):
+        await limiter.complete(spawned, output_complete=False)
+
+    assert limiter.snapshot().live_processes == 1
+    await limiter.release(spawned)
+    await limiter.close()
+
+
+@pytest.mark.asyncio
 async def test_close_waits_for_caller_owned_cleanup(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -360,3 +389,33 @@ async def test_close_rejects_queued_and_future_requests() -> None:
     with pytest.raises(BatonLimiterClosedError):
         await limiter.acquire("turn-c")
     await active.release()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="process groups require POSIX")
+@pytest.mark.asyncio
+async def test_terminate_reaps_baton_descendant_process_group() -> None:
+    """A provider child cannot survive after its Baton process is complete."""
+
+    limiter = BatonProcessLimiter(1)
+    script = (
+        "import subprocess,sys,time; "
+        "child=subprocess.Popen([sys.executable,'-c','import time; time.sleep(60)']); "
+        "print(child.pid,flush=True); time.sleep(60)"
+    )
+    process = await limiter.spawn(
+        "turn-a",
+        sys.executable,
+        "-c",
+        script,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    assert process.stdout is not None
+    child_pid = int((await process.stdout.readline()).decode().strip())
+
+    await asyncio.wait_for(limiter.terminate(process), timeout=2)
+
+    with pytest.raises(ProcessLookupError):
+        os.kill(child_pid, 0)
+    assert limiter.snapshot().live_processes == 0
+    await limiter.close()
