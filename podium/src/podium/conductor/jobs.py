@@ -142,6 +142,7 @@ class ActiveTurn:
     execution_index: int | None = None
     process: asyncio.subprocess.Process | None = None
     stop_requested: bool = False
+    stop_event: asyncio.Event = field(default_factory=asyncio.Event, repr=False)
     stop_cause: str | None = None
     # Set by shutdown_gracefully on contexts without an orchestration handle
     # (simple turns, Issue #242): their finalize must override the baton's
@@ -187,6 +188,13 @@ class ActiveTurn:
     # the real delivered prompt stays verbatim, only the recorded display copy is
     # masked. Empty for jobs without a prompt dispatch record (the simple turn).
     prompt_redaction_secrets: list[tuple[str, str]] = field(default_factory=list, repr=False)
+
+    def request_stop(self, cause: str | None = None) -> None:
+        """Record a stop request and wake a process waiting for capacity."""
+        self.stop_requested = True
+        if cause is not None:
+            self.stop_cause = cause
+        self.stop_event.set()
 
 
 def reconcile_exit(
@@ -389,17 +397,47 @@ class JobRunner:
 
     async def spawn(self, ctx) -> tuple[asyncio.subprocess.Process | None, str | None]:
         """Spawn the baton subprocess (injecting the job-level token). On failure returns (None, error message)."""
+        if getattr(ctx, "stop_requested", False):
+            return None, None
         env = {**os.environ, **self._spawn_env, "BATON_AUTH_TOKEN": ctx.token}
-        try:
-            proc = await self._baton_limiter.spawn(
+        spawn_task = asyncio.create_task(
+            self._baton_limiter.spawn(
                 ctx.turn_id,
                 *self.build_spawn_argv(ctx),
                 env=env,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
             )
+        )
+        stop_event = getattr(ctx, "stop_event", None)
+        stop_task = asyncio.create_task(stop_event.wait()) if stop_event is not None else None
+        try:
+            if stop_task is not None:
+                done, _ = await asyncio.wait(
+                    {spawn_task, stop_task}, return_when=asyncio.FIRST_COMPLETED
+                )
+                if stop_task in done:
+                    if spawn_task.done():
+                        proc = spawn_task.result()
+                        await self._baton_limiter.terminate(proc)
+                    else:
+                        spawn_task.cancel()
+                        with contextlib.suppress(asyncio.CancelledError):
+                            await spawn_task
+                    return None, None
+            proc = await spawn_task
+        except asyncio.CancelledError:
+            spawn_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await spawn_task
+            raise
         except OSError as exc:
             return None, str(exc)
+        finally:
+            if stop_task is not None:
+                stop_task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await stop_task
         return proc, None
 
     # ---- execution (spawn -> set running -> wait for exit -> reconcile) ----
@@ -436,7 +474,10 @@ class JobRunner:
 
         Example: await runner.terminate_job(ctx)
         """
-        ctx.stop_requested = True
+        if hasattr(ctx, "request_stop"):
+            ctx.request_stop()
+        else:
+            ctx.stop_requested = True
         proc = ctx.process
         if proc is None or proc.returncode is not None:
             return
@@ -510,10 +551,13 @@ class JobRunner:
             if getattr(ctx, "stop_requested", False):
                 await self.terminate_job(ctx)
             return await self._run_and_reconcile(ctx, proc, stdout_task, stderr_task)
-        except BaseException:
-            stdout_task.cancel()
-            stderr_task.cancel()
-            raise
+        finally:
+            baton_limiter = getattr(self, "_baton_limiter", None)
+            if baton_limiter is not None:
+                if proc.returncode is None:
+                    await self.terminate_job(ctx)
+                await asyncio.gather(stdout_task, stderr_task, return_exceptions=True)
+                await baton_limiter.complete(proc, output_complete=True)
 
     async def _run_and_reconcile(
         self,

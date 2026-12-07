@@ -263,14 +263,19 @@ class MetadataService:
                 "metadata_unavailable",
                 f"baton unavailable (cannot start the providers list subprocess): {exc}",
             ) from exc
+        output_complete = False
         try:
             stdout, _stderr = await asyncio.wait_for(proc.communicate(), NAMES_TIMEOUT_SECONDS)
+            output_complete = True
         except TimeoutError:
             proc.kill()
-            await proc.wait()
+            await proc.communicate()
+            output_complete = True
             raise MetadataCollectError(
                 "metadata_timeout", "providers list probe timed out; the subprocess was killed"
             ) from None
+        finally:
+            await self._baton_limiter.complete(proc, output_complete=output_complete)
         names = parse_provider_names(stdout)
         if names is None:
             raise MetadataCollectError(
@@ -333,15 +338,20 @@ class MetadataService:
                 f"baton unavailable (cannot start the collection subprocess): {exc}",
             ) from exc
         timeout = self.single_timeout
+        output_complete = False
         try:
             stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout)
+            output_complete = True
         except TimeoutError:
             proc.kill()  # hard kill
-            await proc.wait()
+            await proc.communicate()
+            output_complete = True
             raise MetadataCollectError(
                 "metadata_timeout",
                 f"metadata collection timed out ({timeout:.0f} s); the subprocess was killed",
             ) from None
+        finally:
+            await self._baton_limiter.complete(proc, output_complete=output_complete)
         envelope = parse_envelope(stdout)
         if envelope is None:
             stderr_tail = stderr.decode("utf-8", errors="replace").strip()[-2000:]

@@ -3,14 +3,17 @@
 Every Podium component that starts Baton shares one limiter. Waiting requests
 are FIFO within one owner and owners are selected in round-robin order. A
 reservation is counted before process creation and becomes a live process once
-``create_subprocess_exec`` returns. Capacity is released only after the child
-has exited.
+``create_subprocess_exec`` returns. The caller releases capacity after the
+child has exited and its output and cleanup work are complete.
 
 Usage example::
 
     limiter = BatonProcessLimiter(10)
     process = await limiter.spawn("turn-1", "baton", "--version")
-    await process.wait()
+    try:
+        await process.communicate()
+    finally:
+        await limiter.complete(process, output_complete=True)
 """
 
 from __future__ import annotations
@@ -22,6 +25,7 @@ from dataclasses import dataclass
 from typing import Any
 
 DEFAULT_MAX_BATON_PROCESSES = 10
+PROCESS_TERMINATE_TIMEOUT_SECONDS = 5.0
 
 
 class BatonLimiterClosedError(RuntimeError):
@@ -89,7 +93,8 @@ class BatonProcessLimiter:
         self._owners: deque[str] = deque()
         self._lock = asyncio.Lock()
         self._closed = False
-        self._exit_watchers: set[asyncio.Task[None]] = set()
+        self._processes: dict[asyncio.subprocess.Process, BatonProcessLease] = {}
+        self._spawn_tasks: set[asyncio.Task[asyncio.subprocess.Process]] = set()
 
     @property
     def max_processes(self) -> int:
@@ -144,6 +149,8 @@ class BatonProcessLimiter:
         """Start a limited Baton subprocess and track it through process exit."""
         lease = await self.acquire(owner)
         spawn_task = asyncio.create_task(asyncio.create_subprocess_exec(*argv, **kwargs))
+        self._spawn_tasks.add(spawn_task)
+        spawn_task.add_done_callback(self._spawn_tasks.discard)
         try:
             process = await asyncio.shield(spawn_task)
         except asyncio.CancelledError as cancellation:
@@ -153,17 +160,54 @@ class BatonProcessLimiter:
                 await lease.release()
                 raise cancellation from None
             lease.mark_started()
-            self._watch_exit(process, lease)
-            if process.returncode is None:
-                with contextlib.suppress(ProcessLookupError):
-                    process.terminate()
+            self._processes[process] = lease
+            await self.terminate(process)
             raise cancellation
         except BaseException:
             await lease.release()
             raise
         lease.mark_started()
-        self._watch_exit(process, lease)
+        self._processes[process] = lease
         return process
+
+    async def release(self, process: asyncio.subprocess.Process) -> None:
+        """Release a process after it has exited and caller cleanup is complete."""
+        lease = self._processes.get(process)
+        if lease is None:
+            return
+        if process.returncode is None:
+            raise RuntimeError("cannot release Baton capacity before the process exits")
+        del self._processes[process]
+        await lease.release()
+
+    async def terminate(self, process: asyncio.subprocess.Process) -> None:
+        """Terminate, force-stop when needed, reap, and release one tracked process."""
+        await self.complete(process, output_complete=False)
+
+    async def complete(self, process: asyncio.subprocess.Process, *, output_complete: bool) -> None:
+        """Ensure exit, finish unread output, and release one tracked process."""
+        await self.ensure_exited(process)
+        try:
+            if not output_complete:
+                await process.communicate()
+        finally:
+            await self.release(process)
+
+    async def ensure_exited(self, process: asyncio.subprocess.Process) -> None:
+        """Terminate and reap one process without releasing its capacity."""
+        if process.returncode is None:
+            with contextlib.suppress(ProcessLookupError):
+                process.terminate()
+            exit_task = asyncio.create_task(process.wait())
+            try:
+                await asyncio.wait_for(
+                    asyncio.shield(exit_task), timeout=PROCESS_TERMINATE_TIMEOUT_SECONDS
+                )
+            except TimeoutError:
+                if process.returncode is None:
+                    with contextlib.suppress(ProcessLookupError):
+                        process.kill()
+                await exit_task
 
     async def close(self) -> None:
         """Reject queued requests and wait for tracked children to exit."""
@@ -179,20 +223,12 @@ class BatonProcessLimiter:
                 self._queues.clear()
                 self._owners.clear()
                 self._waiting_requests = 0
-            watchers = tuple(self._exit_watchers)
-        if watchers:
-            await asyncio.gather(*watchers)
-
-    def _watch_exit(self, process: asyncio.subprocess.Process, lease: BatonProcessLease) -> None:
-        async def release_after_exit() -> None:
-            try:
-                await process.wait()
-            finally:
-                await lease.release()
-
-        watcher = asyncio.create_task(release_after_exit())
-        self._exit_watchers.add(watcher)
-        watcher.add_done_callback(self._exit_watchers.discard)
+        while self._spawn_tasks:
+            await asyncio.gather(*tuple(self._spawn_tasks), return_exceptions=True)
+            await asyncio.sleep(0)
+        processes = tuple(self._processes)
+        if processes:
+            await asyncio.gather(*(self.terminate(process) for process in processes))
 
     def _mark_started(self) -> None:
         self._spawn_reservations -= 1

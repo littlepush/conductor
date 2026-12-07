@@ -331,12 +331,17 @@ class ProvisioningService:
             stderr=asyncio.subprocess.PIPE,
             env=env,
         )
+        output_complete = False
         try:
             stdout, stderr = await asyncio.wait_for(proc.communicate(), self._timeout)
+            output_complete = True
         except TimeoutError:
             proc.kill()
-            await proc.wait()
+            await proc.communicate()
+            output_complete = True
             raise
+        finally:
+            await self._baton_limiter.complete(proc, output_complete=output_complete)
         envelope = None
         try:
             parsed = json.loads(stdout.decode("utf-8", errors="replace"))

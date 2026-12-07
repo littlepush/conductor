@@ -3332,7 +3332,10 @@ class Engine:
     async def _run_with_step_timeout(self, jctx, decider, timeout_seconds):
         """Run one job; a step-level timeout (§4.8) terminates the process through the existing cancel channel (the job cancelled can be routed by transition conditions) and never cancels the execution coroutine (the reconciliation writes must complete)."""
         if timeout_seconds is not None and timeout_seconds <= 0:
-            jctx.stop_requested = True
+            if hasattr(jctx, "request_stop"):
+                jctx.request_stop()
+            else:
+                jctx.stop_requested = True
         task = asyncio.get_running_loop().create_task(
             self._runner.run_job(jctx, retry_decider=decider)
         )
@@ -3347,8 +3350,11 @@ class Engine:
 
     async def _stop_job(self, jctx: ActiveTurn, *, cause: str) -> None:
         """Remember a stop request before or after subprocess registration."""
-        jctx.stop_requested = True
-        jctx.stop_cause = cause
+        if hasattr(jctx, "request_stop"):
+            jctx.request_stop(cause)
+        else:
+            jctx.stop_requested = True
+            jctx.stop_cause = cause
         if hasattr(self._runner, "terminate_job"):
             await self._runner.terminate_job(jctx)
         elif jctx.process is not None and jctx.process.returncode is None:

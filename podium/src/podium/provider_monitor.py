@@ -138,14 +138,19 @@ class ProviderMonitor:
         except OSError as exc:
             logger.warning("provider probe cannot start the baton subprocess: %s", exc)
             return None
+        output_complete = False
         try:
             stdout, _stderr = await asyncio.wait_for(proc.communicate(), PROBE_TIMEOUT_SECONDS)
+            output_complete = True
         except TimeoutError:
             proc.kill()
-            await proc.wait()
+            await proc.communicate()
+            output_complete = True
             logger.warning(
                 "provider probe timed out (%.0f s); the subprocess was killed",
                 PROBE_TIMEOUT_SECONDS,
             )
             return None
+        finally:
+            await self._baton_limiter.complete(proc, output_complete=output_complete)
         return parse_providers_snapshot(stdout)

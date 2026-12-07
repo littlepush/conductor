@@ -156,15 +156,21 @@ async def probe_baton(
             exc,
         )
         return None
+    output_complete = False
     try:
         stdout, _ = await asyncio.wait_for(proc.communicate(), BATON_PROBE_TIMEOUT_SECONDS)
+        output_complete = True
     except TimeoutError:
         proc.kill()
+        await proc.communicate()
+        output_complete = True
         _logger.warning(
             "baton --version timed out after %.0f seconds, skipping the version probe",
             BATON_PROBE_TIMEOUT_SECONDS,
         )
         return None
+    finally:
+        await limiter.complete(proc, output_complete=output_complete)
     if proc.returncode != 0:
         _logger.warning(
             "baton --version exited with code %s, skipping the version probe", proc.returncode

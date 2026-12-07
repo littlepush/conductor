@@ -7,7 +7,37 @@ import sys
 
 import pytest
 
+import podium.baton_limiter as baton_limiter_module
 from podium.baton_limiter import BatonLimiterClosedError, BatonProcessLimiter
+from podium.bus import Bus
+from podium.conductor.jobs import ActiveTurn, JobRunner
+from podium.ids import now_ts
+
+
+class _StubbornProcess:
+    """Process test double that exits only after kill."""
+
+    def __init__(self) -> None:
+        self.returncode = None
+        self.terminate_calls = 0
+        self.kill_calls = 0
+        self._exited = asyncio.Event()
+
+    def terminate(self) -> None:
+        self.terminate_calls += 1
+
+    def kill(self) -> None:
+        self.kill_calls += 1
+        self.returncode = -9
+        self._exited.set()
+
+    async def wait(self) -> int:
+        await self._exited.wait()
+        return self.returncode
+
+    async def communicate(self) -> tuple[bytes, bytes]:
+        await self.wait()
+        return b"", b""
 
 
 @pytest.mark.asyncio
@@ -68,8 +98,8 @@ async def test_cancelled_waiter_does_not_consume_capacity() -> None:
 
 
 @pytest.mark.asyncio
-async def test_process_exit_releases_capacity() -> None:
-    """A third child waits until one of two tracked children has exited."""
+async def test_capacity_stays_held_until_caller_cleanup_finishes() -> None:
+    """Process exit alone does not admit another child before explicit release."""
     limiter = BatonProcessLimiter(2)
     argv = (sys.executable, "-c", "import time; time.sleep(60)")
     first, second = await asyncio.gather(
@@ -86,20 +116,93 @@ async def test_process_exit_releases_capacity() -> None:
 
     first.terminate()
     await first.wait()
+    await asyncio.sleep(0)
+    assert not third_task.done()
+    assert limiter.snapshot().live_processes == 2
+
+    await limiter.release(first)
     third = await asyncio.wait_for(third_task, timeout=2)
     snapshot = limiter.snapshot()
     assert snapshot.live_processes == 2
     assert snapshot.spawn_reservations == 0
 
-    second.terminate()
-    third.terminate()
-    await asyncio.gather(second.wait(), third.wait())
-    for _ in range(10):
-        if limiter.snapshot().live_processes == 0:
-            break
-        await asyncio.sleep(0)
+    await asyncio.gather(limiter.terminate(second), limiter.terminate(third))
     assert limiter.snapshot().live_processes == 0
     await limiter.close()
+
+
+@pytest.mark.asyncio
+async def test_job_cancel_removes_capacity_waiter() -> None:
+    """Cancelling a job waiting for capacity finishes without starting Baton."""
+    limiter = BatonProcessLimiter(1)
+    active = await limiter.acquire("active-turn")
+    runner = JobRunner(
+        store=None,
+        bus=Bus(),
+        baton_exec="unused-baton",
+        baton_limiter=limiter,
+    )
+    ctx = ActiveTurn(
+        turn_id="waiting-turn",
+        session_id="session-1",
+        provider="fake",
+        agent=None,
+        workdir="/tmp",
+        prompt_blocks=[],
+        token="token",
+        created_at=now_ts(),
+    )
+
+    task = asyncio.create_task(runner._execute_once(ctx))  # noqa: SLF001
+    for _ in range(100):
+        if limiter.snapshot().waiting_requests == 1:
+            break
+        await asyncio.sleep(0)
+    assert limiter.snapshot().waiting_requests == 1
+
+    ctx.request_stop("user_cancel")
+    outcome = await asyncio.wait_for(task, timeout=1)
+    assert outcome.status == "cancelled"
+    assert ctx.process is None
+    assert limiter.snapshot().waiting_requests == 0
+    assert limiter.snapshot().live_processes == 0
+
+    await active.release()
+    await limiter.close()
+
+
+@pytest.mark.asyncio
+async def test_spawn_cancellation_force_stops_unregistered_process(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Cancellation during process creation terminates, kills, reaps, and releases."""
+    limiter = BatonProcessLimiter(1)
+    create_started = asyncio.Event()
+    allow_create = asyncio.Event()
+    process = _StubbornProcess()
+
+    async def create_process(*_argv, **_kwargs):
+        create_started.set()
+        await allow_create.wait()
+        return process
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", create_process)
+    monkeypatch.setattr(baton_limiter_module, "PROCESS_TERMINATE_TIMEOUT_SECONDS", 0.01)
+
+    spawn_task = asyncio.create_task(limiter.spawn("turn-a", "baton"))
+    await create_started.wait()
+    spawn_task.cancel()
+    allow_create.set()
+    with pytest.raises(asyncio.CancelledError):
+        await spawn_task
+
+    assert process.terminate_calls == 1
+    assert process.kill_calls == 1
+    assert process.returncode == -9
+    snapshot = limiter.snapshot()
+    assert snapshot.live_processes == 0
+    assert snapshot.spawn_reservations == 0
+    await asyncio.wait_for(limiter.close(), timeout=0.1)
 
 
 @pytest.mark.asyncio
