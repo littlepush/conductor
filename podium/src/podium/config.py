@@ -4,7 +4,8 @@ Precedence: CLI argument > environment variable > persisted value > default.
 
 - Environment variables: PODIUM_HOME / PODIUM_HOST / PODIUM_PORT /
   PODIUM_AUTH_USER / PODIUM_AUTH_PASSWORD / PODIUM_API_TOKEN /
-  PODIUM_BATON_EXEC / PODIUM_WEBROOT / PODIUM_CORS_ORIGIN;
+  PODIUM_BATON_EXEC / PODIUM_MAX_BATON_PROCESSES / PODIUM_WEBROOT /
+  PODIUM_CORS_ORIGIN;
 - Defaults: listen on 0.0.0.0:4099, data root $HOME/.conductor/podium,
   baton executable looked up next to the podium executable and then on PATH;
   when webroot is not configured it is derived automatically
@@ -28,6 +29,8 @@ from dataclasses import dataclass
 from math import isfinite
 from pathlib import Path
 
+from podium.baton_limiter import DEFAULT_MAX_BATON_PROCESSES
+
 ENV_HOME = "PODIUM_HOME"
 ENV_HOST = "PODIUM_HOST"
 ENV_PORT = "PODIUM_PORT"
@@ -35,6 +38,7 @@ ENV_AUTH_USER = "PODIUM_AUTH_USER"
 ENV_AUTH_PASSWORD = "PODIUM_AUTH_PASSWORD"
 ENV_API_TOKEN = "PODIUM_API_TOKEN"
 ENV_BATON_EXEC = "PODIUM_BATON_EXEC"
+ENV_MAX_BATON_PROCESSES = "PODIUM_MAX_BATON_PROCESSES"
 ENV_WEBROOT = "PODIUM_WEBROOT"
 ENV_CORS_ORIGIN = "PODIUM_CORS_ORIGIN"
 # Startup auto-continue switch (Issue #225): "0" / "false" / "no" / "off" turns it off
@@ -147,6 +151,7 @@ class Config:
     auth_password: str | None
     api_token: str | None
     baton_exec: str
+    max_baton_processes: int = DEFAULT_MAX_BATON_PROCESSES
     webroot: Path | None = None
     cors_origin: str | None = None
     # Provider availability polling (Issue #178): on in production; tests turn
@@ -338,6 +343,7 @@ def load_config(
     cli_auth_password: str | None = None,
     cli_api_token: str | None = None,
     cli_baton_exec: str | None = None,
+    cli_max_baton_processes: int | None = None,
     cli_webroot: str | None = None,
     cli_cors_origin: str | None = None,
 ) -> Config:
@@ -380,6 +386,24 @@ def load_config(
     )
     api_token = cli_api_token or _env(ENV_API_TOKEN) or _persisted_text(persisted, "api_token")
     baton_exec = cli_baton_exec or _env(ENV_BATON_EXEC) or _default_baton_exec()
+    max_baton_processes = cli_max_baton_processes
+    if max_baton_processes is None:
+        raw_max_baton_processes = _env(ENV_MAX_BATON_PROCESSES)
+        if raw_max_baton_processes is not None:
+            try:
+                max_baton_processes = int(raw_max_baton_processes)
+            except ValueError:
+                raise ValueError(
+                    f"environment variable {ENV_MAX_BATON_PROCESSES} must be an integer from 1 to 100"
+                ) from None
+    if max_baton_processes is None:
+        max_baton_processes = DEFAULT_MAX_BATON_PROCESSES
+    if (
+        not isinstance(max_baton_processes, int)
+        or isinstance(max_baton_processes, bool)
+        or not 1 <= max_baton_processes <= 100
+    ):
+        raise ValueError("max Baton processes must be an integer from 1 to 100")
 
     webroot_raw = cli_webroot or _env(ENV_WEBROOT)
     webroot = Path(webroot_raw).expanduser() if webroot_raw else None
@@ -421,6 +445,7 @@ def load_config(
         auth_password=auth_password,
         api_token=api_token,
         baton_exec=baton_exec,
+        max_baton_processes=max_baton_processes,
         webroot=webroot,
         cors_origin=cors_origin,
         auto_continue_restarted=auto_continue_restarted,

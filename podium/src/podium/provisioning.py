@@ -9,6 +9,7 @@ import logging
 import shutil
 from pathlib import Path
 
+from podium.baton_limiter import BatonProcessLimiter
 from podium.extensions import ExtensionStore
 from podium.ids import new_sync_run_id, now_ts
 from podium.metadata_service import MetadataCollectError, MetadataService
@@ -164,6 +165,7 @@ class ProvisioningService:
         *,
         spawn_env: dict[str, str] | None = None,
         timeout: float = SYNC_TIMEOUT_SECONDS,
+        baton_limiter: BatonProcessLimiter | None = None,
     ) -> None:
         self._store = store
         self._metadata = metadata_service
@@ -171,6 +173,7 @@ class ProvisioningService:
         self._baton_exec = baton_exec
         self._spawn_env = dict(spawn_env or {})
         self._timeout = timeout
+        self._baton_limiter = baton_limiter or BatonProcessLimiter()
         self._task: asyncio.Task | None = None
         self._rerun = False
         self._current_run_id: str | None = None
@@ -321,7 +324,8 @@ class ProvisioningService:
             for name in providers:
                 argv.extend(["--provider", name])
         env = {**self._spawn_env} if self._spawn_env else None
-        proc = await asyncio.create_subprocess_exec(
+        proc = await self._baton_limiter.spawn(
+            "configuration-sync",
             *argv,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,

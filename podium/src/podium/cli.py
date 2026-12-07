@@ -19,7 +19,13 @@ import asyncio
 import sys
 
 from podium import __version__
-from podium.config import DEFAULT_BATON_EXEC, DEFAULT_HOST, DEFAULT_PORT, load_config
+from podium.config import (
+    DEFAULT_BATON_EXEC,
+    DEFAULT_HOST,
+    DEFAULT_MAX_BATON_PROCESSES,
+    DEFAULT_PORT,
+    load_config,
+)
 from podium.remote import cli as remote_cli
 from podium.server import serve
 
@@ -30,7 +36,7 @@ def build_parser() -> argparse.ArgumentParser:
         prog="podium",
         description=(
             "podium — the local server of conductor: SQLite storage, HTTP + WebSocket, "
-            'spawns a baton per turn. Run "podium serve -h" for server options.'
+            'starts Baton subprocesses. Run "podium serve -h" for server options.'
         ),
     )
     parser.add_argument("--version", action="version", version=f"podium {__version__}")
@@ -67,6 +73,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="Path to the baton executable. Default lookup order: the baton next to the "
         f"podium executable, then PATH lookup of {DEFAULT_BATON_EXEC!r}. "
         "(environment variable PODIUM_BATON_EXEC)",
+    )
+    serve_parser.add_argument(
+        "--max-baton-processes",
+        type=int,
+        help="Instance-wide Baton process limit "
+        f"(default {DEFAULT_MAX_BATON_PROCESSES}; environment variable "
+        "PODIUM_MAX_BATON_PROCESSES)",
     )
     serve_parser.add_argument(
         "--webroot",
@@ -111,6 +124,7 @@ def main(argv: list[str] | None = None) -> int:
             cli_auth_password=args.auth_password,
             cli_api_token=args.api_token,
             cli_baton_exec=args.baton_exec,
+            cli_max_baton_processes=args.max_baton_processes,
             cli_webroot=args.webroot,
             cli_cors_origin=args.cors_origin,
         )

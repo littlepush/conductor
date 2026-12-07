@@ -47,6 +47,7 @@ from baton.app import STARTUP_TIMEOUT_STDOUT_MARKER
 from baton.providers.acp.rpc import RESPONSE_LINE_TOO_LARGE_MARKER
 from baton.providers.codex.session import RESUME_PHASE_STDOUT_MARKER
 from podium.aggregator import AggregatedMessage, TurnAggregator, message_origin
+from podium.baton_limiter import BatonProcessLimiter
 from podium.bus import Bus
 from podium.ids import now_ts
 from podium.serializers import job_api_view, turn_to_api
@@ -322,12 +323,14 @@ class JobRunner:
         *,
         spawn_env: dict[str, str] | None = None,
         startup_timeout_seconds: float | None | object = _DEFAULT_STARTUP_TIMEOUT,
+        baton_limiter: BatonProcessLimiter | None = None,
     ) -> None:
         self._store = store
         self._bus = bus
         self._baton_exec = baton_exec
         self._spawn_env = dict(spawn_env or {})
         self._startup_timeout_seconds = startup_timeout_seconds
+        self._baton_limiter = baton_limiter or BatonProcessLimiter()
         # The server address injected into spawns (set by serve() to the actual loopback address after listening starts)
         self.server_base_url = ""
         # The rerun trigger decision of format-repair reruns (the contract parsing wiring point of C3): the signature is
@@ -388,7 +391,8 @@ class JobRunner:
         """Spawn the baton subprocess (injecting the job-level token). On failure returns (None, error message)."""
         env = {**os.environ, **self._spawn_env, "BATON_AUTH_TOKEN": ctx.token}
         try:
-            proc = await asyncio.create_subprocess_exec(
+            proc = await self._baton_limiter.spawn(
+                ctx.turn_id,
                 *self.build_spawn_argv(ctx),
                 env=env,
                 stdout=asyncio.subprocess.PIPE,

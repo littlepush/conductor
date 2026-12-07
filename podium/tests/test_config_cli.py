@@ -181,6 +181,7 @@ def test_config_priority_matrix(clean_env, monkeypatch, tmp_path):
     assert config.port == 4099
     assert config.home == tmp_path / "home" / ".conductor" / "podium"
     assert config.baton_exec == "baton"
+    assert config.max_baton_processes == 10
     assert config.auth_user is None
     assert config.auth_password is None
     assert config.api_token is None
@@ -194,6 +195,7 @@ def test_config_priority_matrix(clean_env, monkeypatch, tmp_path):
     monkeypatch.setenv("PODIUM_AUTH_PASSWORD", "envpass")
     monkeypatch.setenv("PODIUM_API_TOKEN", "envtoken")
     monkeypatch.setenv("PODIUM_BATON_EXEC", "/opt/env-baton")
+    monkeypatch.setenv("PODIUM_MAX_BATON_PROCESSES", "12")
     config = load_config()
     assert config.host == "127.0.0.1"
     assert config.port == 5000
@@ -203,6 +205,7 @@ def test_config_priority_matrix(clean_env, monkeypatch, tmp_path):
     assert config.api_token == "envtoken"
     assert config.has_auth() is True
     assert config.baton_exec == "/opt/env-baton"
+    assert config.max_baton_processes == 12
 
     # 3) command-line arguments override environment variables
     config = load_config(
@@ -213,6 +216,7 @@ def test_config_priority_matrix(clean_env, monkeypatch, tmp_path):
         cli_auth_password="clipass",
         cli_api_token="clitoken",
         cli_baton_exec="/opt/cli-baton",
+        cli_max_baton_processes=7,
     )
     assert config.host == "0.0.0.0"
     assert config.port == 6000
@@ -221,6 +225,17 @@ def test_config_priority_matrix(clean_env, monkeypatch, tmp_path):
     assert config.auth_password == "clipass"
     assert config.api_token == "clitoken"
     assert config.baton_exec == "/opt/cli-baton"
+    assert config.max_baton_processes == 7
+
+
+@pytest.mark.parametrize("value", ["0", "101", "invalid"])
+def test_max_baton_processes_rejects_invalid_environment_value(
+    clean_env, monkeypatch, value
+) -> None:
+    """The instance process limit accepts only integers from 1 to 100."""
+    monkeypatch.setenv("PODIUM_MAX_BATON_PROCESSES", value)
+    with pytest.raises(ValueError, match="Baton processes|PODIUM_MAX_BATON_PROCESSES"):
+        load_config()
 
 
 def test_persisted_configuration_precedes_defaults_but_not_environment(

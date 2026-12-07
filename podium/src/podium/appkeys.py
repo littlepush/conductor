@@ -11,12 +11,16 @@ from pathlib import Path
 
 from aiohttp import web
 
+from podium.baton_limiter import BatonProcessLimiter
 from podium.config import Config
 from podium.db import Database
 from podium.webroot import WebrootState
 
 KEY_CONFIG: web.AppKey[Config] = web.AppKey("podium.config", Config)
 KEY_BATON_VERSION: web.AppKey[str | None] = web.AppKey("podium.baton_version", str | None)
+KEY_BATON_LIMITER: web.AppKey[BatonProcessLimiter] = web.AppKey(
+    "podium.baton_limiter", BatonProcessLimiter
+)
 KEY_DB: web.AppKey[Database] = web.AppKey("podium.db", Database)
 KEY_STORE: web.AppKey = web.AppKey("podium.store", object)
 KEY_BUS: web.AppKey = web.AppKey("podium.bus", object)

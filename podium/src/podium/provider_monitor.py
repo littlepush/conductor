@@ -8,6 +8,7 @@ import json
 import logging
 from collections.abc import Callable
 
+from podium.baton_limiter import BatonProcessLimiter
 from podium.bus import Bus
 
 logger = logging.getLogger("podium.provider_monitor")
@@ -44,11 +45,13 @@ class ProviderMonitor:
         baton_exec: str,
         interval: float = PROVIDER_MONITOR_INTERVAL_SECONDS,
         on_snapshot: Callable[[dict[str, bool]], None] | None = None,
+        baton_limiter: BatonProcessLimiter | None = None,
     ) -> None:
         self._bus = bus
         self._baton_exec = baton_exec
         self._interval = interval
         self._on_snapshot = on_snapshot
+        self._baton_limiter = baton_limiter or BatonProcessLimiter()
         self._task: asyncio.Task | None = None
 
         self._previous: dict[str, bool] | None = None
@@ -123,7 +126,8 @@ class ProviderMonitor:
     async def _probe(self) -> dict[str, bool] | None:
         """Probe."""
         try:
-            proc = await asyncio.create_subprocess_exec(
+            proc = await self._baton_limiter.spawn(
+                "provider-monitor",
                 self._baton_exec,
                 "providers",
                 "list",

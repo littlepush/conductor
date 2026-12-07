@@ -38,6 +38,7 @@ from pathlib import Path
 from typing import Any
 
 from baton.protocol.prompt import InvalidPromptBlock, validate_prompt_blocks
+from podium.baton_limiter import BatonProcessLimiter
 from podium.bus import Bus
 from podium.conductor.engine import Engine, OrchestrationHandle
 from podium.conductor.human_request import (
@@ -170,6 +171,7 @@ class TurnManager:
         llm_home: Path | None = None,
         startup_timeout_seconds: float | None | object = _DEFAULT_RUNTIME_TIMEOUT,
         submit_grace_seconds: float | None | object = _DEFAULT_RUNTIME_TIMEOUT,
+        baton_limiter: BatonProcessLimiter | None = None,
     ) -> None:
         self._store = store
         self._reconcile_task_timeout = reconcile_task_timeout
@@ -177,7 +179,9 @@ class TurnManager:
         runner_kwargs: dict[str, object] = {"spawn_env": spawn_env}
         if startup_timeout_seconds is not _DEFAULT_RUNTIME_TIMEOUT:
             runner_kwargs["startup_timeout_seconds"] = startup_timeout_seconds
-        self._runner = JobRunner(store, bus, baton_exec, **runner_kwargs)
+        self._runner = JobRunner(
+            store, bus, baton_exec, baton_limiter=baton_limiter, **runner_kwargs
+        )
         # llm_home: the podium home directory for the llm_endpoint channel to read llm.json (None disables the channel)
         self._engine = Engine(
             store=store,

@@ -43,6 +43,7 @@ import logging
 from dataclasses import dataclass
 from datetime import datetime
 
+from podium.baton_limiter import BatonProcessLimiter
 from podium.bus import Bus
 from podium.ids import now_ts
 from podium.store import VERSION_CACHE_KEY, Store
@@ -158,6 +159,7 @@ class MetadataService:
         ttl: int = TTL_SECONDS,
         single_timeout: float = SINGLE_TIMEOUT_SECONDS,
         concurrency: int = COLLECT_CONCURRENCY,
+        baton_limiter: BatonProcessLimiter | None = None,
     ) -> None:
         self._store = store
         self._baton_exec = baton_exec
@@ -165,6 +167,7 @@ class MetadataService:
         self.ttl = ttl
         self.single_timeout = single_timeout
         self.concurrency = concurrency
+        self._baton_limiter = baton_limiter or BatonProcessLimiter()
         self._inflight: dict[str, asyncio.Future] = {}
 
     # ---- single-provider collection (the only spawn shape, Issue #184) ----
@@ -246,7 +249,8 @@ class MetadataService:
         valid envelope — callers treat that as "cannot determine the layout".
         """
         try:
-            proc = await asyncio.create_subprocess_exec(
+            proc = await self._baton_limiter.spawn(
+                "metadata-provider-list",
                 self._baton_exec,
                 "providers",
                 "list",
@@ -317,7 +321,8 @@ class MetadataService:
 
     async def _spawn_collect(self, provider: str) -> dict:
         try:
-            proc = await asyncio.create_subprocess_exec(
+            proc = await self._baton_limiter.spawn(
+                f"metadata-{provider}",
                 *self.build_argv(provider),
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,

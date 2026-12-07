@@ -74,6 +74,7 @@ from podium.api import turns as api_turns
 from podium.api import uploads as api_uploads
 from podium.api import webroot as api_webroot
 from podium.appkeys import (
+    KEY_BATON_LIMITER,
     KEY_BATON_VERSION,
     KEY_BUS,
     KEY_CONFIG,
@@ -94,6 +95,7 @@ from podium.appkeys import (
     KEY_WS_CLIENTS,
 )
 from podium.auth import access_control, is_api_or_ws_path
+from podium.baton_limiter import BatonProcessLimiter
 from podium.bus import Bus
 from podium.conductor.artifacts import configure_artifact_byte_limit
 from podium.conductor.llm_extract import configure_request_timeout
@@ -131,14 +133,18 @@ SHUTDOWN_TOTAL_BUDGET_SECONDS = 45.0
 _logger = logging.getLogger("podium")
 
 
-async def probe_baton(baton_exec: str) -> str | None:
+async def probe_baton(
+    baton_exec: str, baton_limiter: BatonProcessLimiter | None = None
+) -> str | None:
     """Probe the baton version (`<baton_exec> --version`, hard kill on timeout).
 
     A probe failure only logs a warning and returns None; it never blocks
     startup (design doc D12 / §6.7).
     """
     try:
-        proc = await asyncio.create_subprocess_exec(
+        limiter = baton_limiter or BatonProcessLimiter()
+        proc = await limiter.spawn(
+            "startup-version-probe",
             baton_exec,
             "--version",
             stdout=asyncio.subprocess.PIPE,
@@ -237,7 +243,13 @@ async def _lifecycle(app: web.Application) -> None:
     await db.init_schema()
     store = Store(db.connection, db.txn_connection)
     bus = Bus()
-    metadata_service = MetadataService(store=store, baton_exec=config.baton_exec, bus=bus)
+    baton_limiter = app[KEY_BATON_LIMITER]
+    metadata_service = MetadataService(
+        store=store,
+        baton_exec=config.baton_exec,
+        bus=bus,
+        baton_limiter=baton_limiter,
+    )
     extensions = ExtensionStore(config.home)
     extensions.ensure_dirs()
 
@@ -250,6 +262,7 @@ async def _lifecycle(app: web.Application) -> None:
         extensions=extensions,
         baton_exec=config.baton_exec,
         spawn_env=app[KEY_SPAWN_ENV],
+        baton_limiter=baton_limiter,
     )
     turn_manager = TurnManager(
         store=store,
@@ -260,6 +273,7 @@ async def _lifecycle(app: web.Application) -> None:
         llm_home=config.home,
         startup_timeout_seconds=config.job_startup_timeout_seconds,
         submit_grace_seconds=config.submit_grace_seconds,
+        baton_limiter=baton_limiter,
     )
     app[KEY_DB] = db
     app[KEY_STORE] = store
@@ -317,7 +331,10 @@ async def _lifecycle(app: web.Application) -> None:
     monitor: ProviderMonitor | None = None
     if config.provider_monitor_enabled:
         monitor = ProviderMonitor(
-            baton_exec=config.baton_exec, bus=bus, on_snapshot=metadata_refresher.observe_snapshot
+            baton_exec=config.baton_exec,
+            bus=bus,
+            on_snapshot=metadata_refresher.observe_snapshot,
+            baton_limiter=baton_limiter,
         )
         metadata_refresher.start()
         monitor.start()
@@ -334,6 +351,7 @@ async def _lifecycle(app: web.Application) -> None:
     if KEY_REMOTE in app:
         await app[KEY_REMOTE].stop()
     await turn_manager.shutdown_gracefully()
+    await baton_limiter.close()
     await db.close()
 
 
@@ -342,6 +360,7 @@ def create_app(
     *,
     baton_version: str | None = None,
     spawn_env: dict[str, str] | None = None,
+    baton_limiter: BatonProcessLimiter | None = None,
 ) -> web.Application:
     """Assemble the aiohttp Application (route table + middleware + lifecycle).
 
@@ -361,6 +380,7 @@ def create_app(
     )
     app[KEY_CONFIG] = config
     app[KEY_BATON_VERSION] = baton_version
+    app[KEY_BATON_LIMITER] = baton_limiter or BatonProcessLimiter(config.max_baton_processes)
     app[KEY_SPAWN_ENV] = dict(spawn_env or {})
     app.cleanup_ctx.append(_lifecycle)
 
@@ -613,8 +633,9 @@ async def serve(config: Config) -> None:
     """
     config.ensure_dirs()
     log_path = configure_logging(config)
-    baton_version = await probe_baton(config.baton_exec)
-    app = create_app(config, baton_version=baton_version)
+    baton_limiter = BatonProcessLimiter(config.max_baton_processes)
+    baton_version = await probe_baton(config.baton_exec, baton_limiter)
+    app = create_app(config, baton_version=baton_version, baton_limiter=baton_limiter)
     runner = web.AppRunner(
         app,
         access_log_class=AccessLogger,
