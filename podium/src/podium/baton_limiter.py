@@ -22,160 +22,18 @@ import asyncio
 import contextlib
 import os
 import signal
-import sys
 from collections import deque
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any
-from uuid import uuid4
 
 DEFAULT_MAX_BATON_PROCESSES = 10
 PROCESS_TERMINATE_TIMEOUT_SECONDS = 5.0
 _TERMINATE_SIGNAL = signal.SIGTERM
 _KILL_SIGNAL = getattr(signal, "SIGKILL", signal.SIGTERM)
-CGROUP_V2_MOUNT = Path("/sys/fs/cgroup")
-CGROUP_MEMBERSHIP = Path("/proc/self/cgroup")
-PROCESS_SCOPE_START_TIMEOUT_SECONDS = 5.0
-_SCOPE_LAUNCHER = ("/bin/sh", "-c", 'kill -STOP $$; exec "$@"', "podium-scope")
 
 
 class BatonLimiterClosedError(RuntimeError):
     """Raised when a process request reaches a limiter that is closing."""
-
-
-class ProcessScopeUnavailableError(RuntimeError):
-    """Raised when managed execution cannot create complete process scopes."""
-
-
-def _current_cgroup_parent() -> Path:
-    """Return this process's cgroup v2 directory."""
-
-    try:
-        lines = CGROUP_MEMBERSHIP.read_text(encoding="utf-8").splitlines()
-    except OSError as exc:
-        raise ProcessScopeUnavailableError(
-            "managed Baton execution requires cgroup v2 membership information"
-        ) from exc
-    for line in lines:
-        parts = line.split(":", 2)
-        if len(parts) != 3:
-            continue
-        hierarchy, controllers, relative = parts
-        if hierarchy == "0" and controllers == "":
-            path = Path(relative.lstrip("/"))
-            if any(part == ".." for part in path.parts):
-                break
-            return CGROUP_V2_MOUNT / path
-    raise ProcessScopeUnavailableError(
-        "managed Baton execution requires a unified cgroup v2 hierarchy"
-    )
-
-
-class _LinuxCgroupScope:
-    """One kernel-enforced process scope inherited by every descendant."""
-
-    def __init__(self, path: Path) -> None:
-        self.path = path
-
-    def _read(self, name: str) -> str:
-        try:
-            return (self.path / name).read_text(encoding="utf-8")
-        except OSError as exc:
-            raise RuntimeError(f"cannot read process cgroup {name}: {exc}") from exc
-
-    def _write(self, name: str, value: str) -> None:
-        try:
-            (self.path / name).write_text(value, encoding="utf-8")
-        except OSError as exc:
-            raise RuntimeError(f"cannot write process cgroup {name}: {exc}") from exc
-
-    def attach(self, process_id: int) -> None:
-        self._write("cgroup.procs", str(process_id))
-        if process_id not in self.pids():
-            raise RuntimeError("Baton process did not enter its cgroup")
-
-    def pids(self) -> set[int]:
-        values = self._read("cgroup.procs").splitlines()
-        try:
-            return {int(value) for value in values if value}
-        except ValueError as exc:
-            raise RuntimeError("process cgroup contains an invalid process ID") from exc
-
-    def populated(self) -> bool:
-        for line in self._read("cgroup.events").splitlines():
-            name, _, value = line.partition(" ")
-            if name == "populated" and value in ("0", "1"):
-                return value == "1"
-        raise RuntimeError("process cgroup has no valid populated event")
-
-    def signal_all(self, sig: int) -> None:
-        for process_id in self.pids():
-            try:
-                os.kill(process_id, sig)
-            except ProcessLookupError:
-                continue
-            except PermissionError as exc:
-                raise RuntimeError(
-                    f"cannot signal process {process_id} in Baton cgroup"
-                ) from exc
-
-    def kill_all(self) -> None:
-        self._write("cgroup.kill", "1")
-
-    def destroy(self) -> None:
-        if self.populated():
-            raise RuntimeError("cannot remove a populated Baton cgroup")
-        try:
-            self.path.rmdir()
-        except OSError as exc:
-            raise RuntimeError(f"cannot remove process cgroup: {exc}") from exc
-
-
-class _LinuxCgroupManager:
-    """Create an isolated cgroup v2 directory for every Baton launch."""
-
-    def __init__(self, parent: Path | None = None) -> None:
-        parent = parent or _current_cgroup_parent()
-        if not (parent / "cgroup.controllers").is_file():
-            raise ProcessScopeUnavailableError(
-                "managed Baton execution requires a delegated cgroup v2 directory"
-            )
-        self.path = parent / f"podium-{os.getpid()}-{uuid4()}"
-        try:
-            self.path.mkdir(mode=0o700)
-            self._validate_scope_files(self.path)
-        except (OSError, RuntimeError) as exc:
-            with contextlib.suppress(OSError):
-                self.path.rmdir()
-            raise ProcessScopeUnavailableError(
-                "managed Baton execution requires a writable delegated cgroup v2 directory"
-            ) from exc
-
-    @staticmethod
-    def _validate_scope_files(path: Path) -> None:
-        required = ("cgroup.procs", "cgroup.events", "cgroup.kill")
-        missing = [name for name in required if not (path / name).is_file()]
-        if missing:
-            raise RuntimeError(f"cgroup v2 controls are missing: {', '.join(missing)}")
-
-    def create_scope(self) -> _LinuxCgroupScope:
-        path = self.path / str(uuid4())
-        try:
-            path.mkdir(mode=0o700)
-            self._validate_scope_files(path)
-        except (OSError, RuntimeError) as exc:
-            with contextlib.suppress(OSError):
-                path.rmdir()
-            raise ProcessScopeUnavailableError(
-                "cannot create a Baton cgroup in the delegated directory"
-            ) from exc
-        return _LinuxCgroupScope(path)
-
-    def close(self) -> None:
-        try:
-            self.path.rmdir()
-        except OSError as exc:
-            raise RuntimeError(f"cannot remove Podium process cgroup: {exc}") from exc
 
 
 @dataclass(frozen=True)
@@ -226,14 +84,7 @@ class BatonProcessLease:
 class BatonProcessLimiter:
     """Limit all Baton child processes started by one Podium instance."""
 
-    def __init__(
-        self,
-        max_processes: int = DEFAULT_MAX_BATON_PROCESSES,
-        *,
-        require_complete_process_tree: bool = False,
-        process_scope_cgroup_root: Path | None = None,
-        process_status_root: Path = Path("/proc"),
-    ) -> None:
+    def __init__(self, max_processes: int = DEFAULT_MAX_BATON_PROCESSES) -> None:
         if not isinstance(max_processes, int) or isinstance(max_processes, bool):
             raise TypeError("max_processes must be an integer")
         if max_processes < 1:
@@ -251,15 +102,6 @@ class BatonProcessLimiter:
         self._completion_events: dict[asyncio.subprocess.Process, asyncio.Event] = {}
         self._cleanup_tasks: dict[asyncio.subprocess.Process, asyncio.Task[None]] = {}
         self._spawn_tasks: set[asyncio.Task[asyncio.subprocess.Process]] = set()
-        self._process_scopes: dict[asyncio.subprocess.Process, _LinuxCgroupScope] = {}
-        self._process_scope_manager: _LinuxCgroupManager | None = None
-        self._process_status_root = process_status_root
-        if require_complete_process_tree and not sys.platform.startswith("linux"):
-            raise ProcessScopeUnavailableError(
-                "managed Baton execution requires Linux cgroup v2"
-            )
-        if require_complete_process_tree:
-            self._process_scope_manager = _LinuxCgroupManager(process_scope_cgroup_root)
 
     @property
     def max_processes(self) -> int:
@@ -313,20 +155,9 @@ class BatonProcessLimiter:
     ) -> asyncio.subprocess.Process:
         """Start a limited Baton subprocess and track it through process exit."""
         lease = await self.acquire(owner)
-        try:
-            process_scope = (
-                self._process_scope_manager.create_scope()
-                if self._process_scope_manager is not None
-                else None
-            )
-        except BaseException:
-            await lease.release()
-            raise
         if os.name == "posix":
             kwargs.setdefault("start_new_session", True)
-        spawn_task = asyncio.create_task(
-            self._create_process(argv, kwargs, process_scope)
-        )
+        spawn_task = asyncio.create_task(asyncio.create_subprocess_exec(*argv, **kwargs))
         self._spawn_tasks.add(spawn_task)
         spawn_task.add_done_callback(self._spawn_tasks.discard)
         try:
@@ -339,7 +170,7 @@ class BatonProcessLimiter:
                 raise cancellation from None
             lease.mark_started()
             self._processes[process] = lease
-            self._record_process_scope(process, kwargs, process_scope)
+            self._record_process_group(process, kwargs)
             self._completion_events[process] = asyncio.Event()
             await self.terminate(process)
             raise cancellation
@@ -348,105 +179,27 @@ class BatonProcessLimiter:
             raise
         lease.mark_started()
         self._processes[process] = lease
-        self._record_process_scope(process, kwargs, process_scope)
+        self._record_process_group(process, kwargs)
         self._completion_events[process] = asyncio.Event()
         return process
 
-    async def _create_process(
-        self,
-        argv: tuple[str, ...],
-        kwargs: dict[str, Any],
-        process_scope: _LinuxCgroupScope | None,
-    ) -> asyncio.subprocess.Process:
-        """Create a child and attach it before its requested program starts."""
-
-        launch_argv = (*_SCOPE_LAUNCHER, *argv) if process_scope is not None else argv
-        process: asyncio.subprocess.Process | None = None
-        try:
-            process = await asyncio.create_subprocess_exec(*launch_argv, **kwargs)
-            if process_scope is not None:
-                await self._attach_stopped_process(process, process_scope)
-            return process
-        except BaseException:
-            if process is not None:
-                await self._abort_process_creation(process, process_scope)
-            elif process_scope is not None:
-                with contextlib.suppress(RuntimeError):
-                    process_scope.destroy()
-            raise
-
-    async def _attach_stopped_process(
-        self,
-        process: asyncio.subprocess.Process,
-        process_scope: _LinuxCgroupScope,
-    ) -> None:
-        process_id = getattr(process, "pid", None)
-        if not isinstance(process_id, int):
-            raise RuntimeError("Baton launcher has no process ID")
-        loop = asyncio.get_running_loop()
-        deadline = loop.time() + PROCESS_SCOPE_START_TIMEOUT_SECONDS
-        stat_path = self._process_status_root / str(process_id) / "stat"
-        while True:
-            if process.returncode is not None:
-                raise RuntimeError("Baton launcher exited before cgroup attachment")
-            try:
-                stat_value = stat_path.read_text(encoding="utf-8")
-            except OSError:
-                stat_value = ""
-            suffix = stat_value.rpartition(") ")[2]
-            if suffix.startswith("T "):
-                break
-            if loop.time() >= deadline:
-                raise RuntimeError("Baton launcher did not stop for cgroup attachment")
-            await asyncio.sleep(0.01)
-        process_scope.attach(process_id)
-        os.kill(process_id, signal.SIGCONT)
-
-    async def _abort_process_creation(
-        self,
-        process: asyncio.subprocess.Process,
-        process_scope: _LinuxCgroupScope | None,
-    ) -> None:
-        if process_scope is not None:
-            with contextlib.suppress(RuntimeError):
-                process_scope.kill_all()
-        with contextlib.suppress(ProcessLookupError):
-            process.kill()
-        with contextlib.suppress(Exception):
-            await process.communicate()
-        if process_scope is not None:
-            with contextlib.suppress(RuntimeError):
-                if not process_scope.populated():
-                    process_scope.destroy()
-
-    def _record_process_scope(
-        self,
-        process: asyncio.subprocess.Process,
-        kwargs: dict[str, Any],
-        process_scope: _LinuxCgroupScope | None,
+    def _record_process_group(
+        self, process: asyncio.subprocess.Process, kwargs: dict[str, Any]
     ) -> None:
         process_id = getattr(process, "pid", None)
         if os.name == "posix" and kwargs.get("start_new_session") and isinstance(process_id, int):
             self._process_groups[process] = process_id
-        if process_scope is not None:
-            self._process_scopes[process] = process_scope
 
     async def release(self, process: asyncio.subprocess.Process) -> None:
         """Release a process after it has exited and caller cleanup is complete."""
-        lease = self._processes.get(process)
+        lease = self._processes.pop(process, None)
         if lease is None:
             return
         if process.returncode is None:
+            self._processes[process] = lease
             raise RuntimeError("cannot release Baton capacity before the process exits")
-        process_scope = self._process_scopes.get(process)
-        if process_scope is not None:
-            if process_scope.populated():
-                raise RuntimeError("cannot release Baton capacity while its cgroup is populated")
-            process_scope.destroy()
-        self._processes.pop(process, None)
         completion_event = self._completion_events.pop(process, None)
         self._process_groups.pop(process, None)
-        self._process_scopes.pop(process, None)
         try:
             await lease.release()
         finally:
@@ -487,7 +240,7 @@ class BatonProcessLimiter:
 
     async def _terminate_and_drain(self, process: asyncio.subprocess.Process) -> None:
         """Drain output while waiting for a requested process termination."""
-        if self._process_tree_exists(process):
+        if self._process_group_exists(process):
             self._signal_process_tree(process, _TERMINATE_SIGNAL)
         communicate_task = asyncio.create_task(process.communicate())
         try:
@@ -495,14 +248,14 @@ class BatonProcessLimiter:
                 asyncio.shield(communicate_task), timeout=PROCESS_TERMINATE_TIMEOUT_SECONDS
             )
         except TimeoutError:
-            if self._process_tree_exists(process):
+            if self._process_group_exists(process):
                 self._signal_process_tree(process, _KILL_SIGNAL, force=True)
             await communicate_task
         await self._stop_remaining_process_group(process)
 
     async def ensure_exited(self, process: asyncio.subprocess.Process) -> None:
         """Terminate and reap one process without releasing its capacity."""
-        if self._process_tree_exists(process):
+        if self._process_group_exists(process):
             self._signal_process_tree(process, _TERMINATE_SIGNAL)
             exit_task = asyncio.create_task(process.wait())
             try:
@@ -523,31 +276,19 @@ class BatonProcessLimiter:
         force: bool = False,
     ) -> None:
         process_group = self._process_groups.get(process)
-        sent = False
         if process_group is not None:
             with contextlib.suppress(ProcessLookupError):
                 os.killpg(process_group, sig)
-                sent = True
-        process_scope = self._process_scopes.get(process)
-        if process_scope is not None:
+            return
+        with contextlib.suppress(ProcessLookupError):
             if force:
-                process_scope.kill_all()
+                process.kill()
+            elif sig == _TERMINATE_SIGNAL:
+                process.terminate()
             else:
-                process_scope.signal_all(sig)
-            sent = True
-        if not sent:
-            with contextlib.suppress(ProcessLookupError):
-                if force:
-                    process.kill()
-                elif sig == _TERMINATE_SIGNAL:
-                    process.terminate()
-                else:
-                    process.send_signal(sig)
+                process.send_signal(sig)
 
-    def _process_tree_exists(self, process: asyncio.subprocess.Process) -> bool:
-        process_scope = self._process_scopes.get(process)
-        if process_scope is not None:
-            return process_scope.populated()
+    def _process_group_exists(self, process: asyncio.subprocess.Process) -> bool:
         process_group = self._process_groups.get(process)
         if process_group is None:
             return process.returncode is None
@@ -557,45 +298,27 @@ class BatonProcessLimiter:
             return False
         return True
 
-    async def _wait_process_tree(
+    async def _wait_process_group(
         self, process: asyncio.subprocess.Process, timeout: float
     ) -> bool:
         loop = asyncio.get_running_loop()
         deadline = loop.time() + timeout
-        empty_checks = 0
-        while True:
-            if self._process_tree_exists(process):
-                empty_checks = 0
-            else:
-                empty_checks += 1
-                if empty_checks >= 2:
-                    return True
+        while self._process_group_exists(process):
             remaining = deadline - loop.time()
             if remaining <= 0:
                 return False
             await asyncio.sleep(min(0.02, remaining))
+        return True
 
     async def _stop_remaining_process_group(self, process: asyncio.subprocess.Process) -> None:
-        if not self._process_tree_exists(process) and await self._wait_process_tree(process, 0.05):
+        if not self._process_group_exists(process):
             return
         self._signal_process_tree(process, _TERMINATE_SIGNAL)
-        if await self._wait_process_tree(process, PROCESS_TERMINATE_TIMEOUT_SECONDS):
+        if await self._wait_process_group(process, PROCESS_TERMINATE_TIMEOUT_SECONDS):
             return
         self._signal_process_tree(process, _KILL_SIGNAL, force=True)
-        if not await self._wait_process_tree(process, PROCESS_TERMINATE_TIMEOUT_SECONDS):
-            raise RuntimeError("Baton process scope did not exit after SIGKILL")
-
-    def _process_group_exists(self, process: asyncio.subprocess.Process) -> bool:
-        """Compatibility helper for tests that inspect process-group state."""
-
-        return self._process_tree_exists(process)
-
-    async def _wait_process_group(
-        self, process: asyncio.subprocess.Process, timeout: float
-    ) -> bool:
-        """Compatibility helper for the previous process-group implementation."""
-
-        return await self._wait_process_tree(process, timeout)
+        if not await self._wait_process_group(process, PROCESS_TERMINATE_TIMEOUT_SECONDS):
+            raise RuntimeError("Baton process group did not exit after SIGKILL")
 
     async def close(self) -> None:
         """Reject queued requests and wait for tracked children to exit."""
@@ -617,16 +340,13 @@ class BatonProcessLimiter:
         processes = tuple(self._processes)
         if processes:
             await asyncio.gather(*(self._stop_for_close(process) for process in processes))
-        if self._process_scope_manager is not None:
-            self._process_scope_manager.close()
-            self._process_scope_manager = None
 
     async def _stop_for_close(self, process: asyncio.subprocess.Process) -> None:
         """Request process exit and wait for its caller-owned cleanup sequence."""
         completion_event = self._completion_events.get(process)
         if completion_event is None:
             return
-        if self._process_tree_exists(process):
+        if self._process_group_exists(process):
             self._signal_process_tree(process, _TERMINATE_SIGNAL)
         try:
             await asyncio.wait_for(
@@ -634,7 +354,7 @@ class BatonProcessLimiter:
                 timeout=PROCESS_TERMINATE_TIMEOUT_SECONDS,
             )
         except TimeoutError:
-            if self._process_tree_exists(process):
+            if self._process_group_exists(process):
                 self._signal_process_tree(process, _KILL_SIGNAL, force=True)
             await completion_event.wait()
 
