@@ -3,6 +3,7 @@ from __future__ import annotations
 import io
 import json
 from pathlib import Path
+from typing import Any
 from uuid import uuid4
 
 import pytest
@@ -17,6 +18,7 @@ from podium.provider_auth import (
     MANAGED_PROVIDER_ENV,
     MANAGED_PROVIDER_HOME_ENV,
     ManagedProviderAuth,
+    ProviderAuthPreparation,
     validate_provider_start,
 )
 
@@ -64,11 +66,25 @@ def test_prepare_reads_token_and_generates_valid_provider_config(
     assert config["model"] == "enterprise/managed-model"
 
 
-def test_check_runs_real_configuration_generation(capsys) -> None:
+def test_check_runs_every_declared_provider_protocol(monkeypatch, capsys) -> None:
+    observed: set[tuple[str, str]] = set()
+    original_prepare = ManagedProviderAuth.prepare
+
+    def prepare(self: ManagedProviderAuth, **kwargs: Any) -> ProviderAuthPreparation:
+        observed.add((kwargs["provider"], kwargs["llm"]["protocol"]))
+        return original_prepare(self, **kwargs)
+
+    monkeypatch.setattr(ManagedProviderAuth, "prepare", prepare)
+
     assert provider_auth_cli.run("check", None, []) == 0
     capability = json.loads(capsys.readouterr().out)
     assert capability["auth_modes"] == ["token"]
     assert capability["provider_checkpoint_version"] == 1
+    assert observed == {
+        ("codex", "openai_responses"),
+        ("opencode", "openai_chat"),
+        ("opencode", "openai_responses"),
+    }
 
 
 def test_exec_validates_config_and_starts_fixed_provider(tmp_path: Path, monkeypatch) -> None:

@@ -94,8 +94,13 @@ def _check() -> None:
         root = Path(temporary)
         workdir = root / "workspace"
         workdir.mkdir()
-        for provider, protocol in (("codex", "openai_responses"), ("opencode", "openai_chat")):
-            home = _provider_home(root / provider)
+        checks = (
+            ("codex", "openai_responses"),
+            ("opencode", "openai_chat"),
+            ("opencode", "openai_responses"),
+        )
+        for provider, protocol in checks:
+            home = _provider_home(root / f"{provider}-{protocol}")
             preparation = ManagedProviderAuth(use_environment=False).prepare(
                 provider_home=home,
                 workdir=workdir,
