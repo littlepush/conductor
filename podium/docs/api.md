@@ -1916,3 +1916,172 @@ Known tool failures preserve the HTTP-style status, error code, message, and any
 | `409 request_id_conflict` | The same write request ID was previously used with different arguments. |
 
 Unexpected failures return a general message without a stack trace. HTTP authentication and transport failures occur before JSON-RPC dispatch and use the normal API error object.
+
+## 24. Hosted Podium Mode and Private API
+
+Hosted Podium mode lets Site admit and observe enterprise tasks through a private API while every Podium instance uses the shared PostgreSQL runtime store. This API is for Site-to-Podium traffic inside the enterprise runtime cluster. It is not an enterprise customer API.
+
+### 24.1 Startup configuration and public write restrictions
+
+Hosted mode is enabled only when all five settings below are present. A partial configuration stops startup with a configuration error.
+
+| Environment variable | Meaning |
+| --- | --- |
+| `PODIUM_MANAGED_DATABASE_URL` | PostgreSQL connection URL used by the Podium runtime store and hosted operation store. |
+| `PODIUM_MANAGED_ENTERPRISE_ID` | Enterprise UUID applied to every PostgreSQL connection. |
+| `PODIUM_MANAGED_INSTANCE_ID` | Stable runtime instance UUID. |
+| `PODIUM_MANAGED_BOOT_ID` | UUID for the current instance boot. A restart must use a new value. |
+| `PODIUM_MANAGED_TOKEN` | Bearer token accepted only by the private hosted API. |
+
+`PODIUM_MAX_BATON_PROCESSES` sets both the instance admission limit and the shared Baton process limit. Hosted mode disables automatic continuation after a Podium restart. Site must repeat the same operation instead.
+
+When hosted mode is active, task-changing requests to `/api/sessions...` and `/mcp` return `403 managed_mode_required`. Read requests remain available under their existing authentication rules. Site must use `/api/managed/v1` for hosted task changes.
+
+### 24.2 Authentication, boot identity, and `owner_epoch`
+
+Every private request requires both headers below:
+
+```http
+Authorization: Bearer <PODIUM_MANAGED_TOKEN>
+X-Podium-Boot-ID: <current boot UUID>
+```
+
+Missing or invalid Bearer credentials return `401 unauthorized`. A boot ID that differs from `PODIUM_MANAGED_BOOT_ID` returns `409 instance_restarted`.
+
+Task admission and answer submission also require:
+
+```http
+X-Podium-Session-Epoch: <non-negative integer>
+```
+
+Site increments `owner_epoch` when it assigns a Site session to another instance or boot. Before a hosted write, Podium locks the matching `enterprise_agent_sessions` row and verifies all three values: `owner_instance_id`, `owner_boot_id`, and `owner_epoch`. A mismatch returns `409 stale_session_owner`.
+
+The epoch is not a task revision or an idempotency key. An operation keeps its UUID when ownership changes. The epoch prevents a previous owner from changing runtime records after a newer owner has been recorded. PostgreSQL write triggers apply the same check to session-owned runtime tables, so an internal Store write cannot bypass the API check.
+
+`GET` and `DELETE` operation requests do not carry an epoch. They still require the current boot header. Reads do not change execution state, and cancellation is serialized against the operation record in PostgreSQL.
+
+### 24.3 Private endpoints
+
+| Method and path | Required extra header | Success | Purpose |
+| --- | --- | --- | --- |
+| `PUT /api/managed/v1/tasks/{operation_id}` | `X-Podium-Session-Epoch` | `202` for a new operation; `200` for a replay | Admit one task or replay the same admission. |
+| `GET /api/managed/v1/tasks/{operation_id}` | None | `200` | Read the persisted operation without synchronizing or changing it. |
+| `DELETE /api/managed/v1/tasks/{operation_id}` | Optional `X-Podium-Cancel-Reason` | `200` | Cancel an operation. The reason is `user_cancelled` by default and may be `deadline_exceeded`. |
+| `POST /api/managed/v1/tasks/{operation_id}/answers` | `X-Podium-Session-Epoch` | `202` | Submit one answer to the current waiting revision. |
+| `GET /api/managed/v1/runtime` | None | `200` | Read admission and Baton process counts for the instance. |
+
+`operation_id` is a UUID supplied by Site. Repeating `PUT` with the same operation UUID and the same JSON content returns the original operation and never starts a second turn. Reusing the UUID with different content returns `409 operation_conflict`. A cancellation received before admission creates a durable cancelled operation; a later `PUT` returns that record and does not start work.
+
+Only one active operation may exist for a Site session. `session_seq` must increase for each newly admitted operation. Podium rejects concurrent work with `409 session_busy` and a repeated or older sequence with `409 sequence_conflict`. Admission also verifies that the instance still accepts work, the instance has capacity, the current owner is valid, and the session directories have not changed.
+
+### 24.4 Admission request and operation response
+
+A task admission body has this form:
+
+```json
+{
+  "site_session_id": "7cf80bc7-f25b-49f5-93fb-bb509986104a",
+  "session_seq": 3,
+  "podium_session_id": "cs_existing_or_null",
+  "text": "Run the enterprise task.",
+  "provider": "codex",
+  "model": "gpt-example",
+  "agent": null,
+  "thought_level": null,
+  "workdir": "/data/sessions/7cf80bc7-f25b-49f5-93fb-bb509986104a/workspace",
+  "provider_home": "/run/conductor/sessions/7cf80bc7-f25b-49f5-93fb-bb509986104a/provider-home",
+  "deadline_at": "2030-01-01T00:00:00Z",
+  "llm": {
+    "endpoint_id": "4bd02ed6-25f5-4f67-98af-6299d1a6ea9c",
+    "revision": 2,
+    "auth_mode": "token",
+    "protocol": "openai_responses",
+    "base_url": "https://llm.example.test/v1",
+    "api_key": "runtime-secret"
+  }
+}
+```
+
+`site_session_id`, `text`, `provider`, `model`, `workdir`, and `provider_home` are required non-empty strings. `site_session_id` must be a UUID, and `session_seq` must be a positive integer. `podium_session_id` may be null on first admission; Podium then creates the Podium session ID and returns it as `session_id`. `agent` and `thought_level` may be null. `deadline_at` must include a time zone.
+
+`workdir` and `provider_home` must be absolute. The provider directory has one allowed value for each Site session:
+
+```text
+/run/conductor/sessions/<site_session_id>/provider-home
+```
+
+The LLM object requires a UUID `endpoint_id`, a positive `revision`, non-empty `protocol` and `base_url`, and `auth_mode: "token"`. `api_key` may be omitted or null; when present, it must be a string no larger than 8192 UTF-8 bytes. Hosted mode rejects account, OAuth, and device-code authentication with `400 unsupported_auth_mode`. Podium redacts the API key from the stored request copy and supplies the credential only to the isolated provider process environment.
+
+Operation responses use this complete shape:
+
+```json
+{
+  "operation_id": "78275aa2-c719-4b3e-9cb9-0f9b4a8131c8",
+  "site_session_id": "7cf80bc7-f25b-49f5-93fb-bb509986104a",
+  "session_seq": 3,
+  "session_id": "cs_example",
+  "turn_id": "tn_example",
+  "state": "running",
+  "boot_id": "954bf7bb-682b-419f-b42d-d410f32b4c7b",
+  "owner_epoch": 8,
+  "ever_spawned": true,
+  "processes_reaped": false,
+  "phase": "executing",
+  "checkpoint_generation": null,
+  "waiting": null,
+  "response": null,
+  "error": null,
+  "updated_at": "2030-01-01T00:00:01+00:00"
+}
+```
+
+Operation states are `accepted`, `running`, `waiting_input`, `checkpointing`, `completed`, `failed`, `cancelled`, and `incomplete`. Terminal states are the last four values. A non-null `waiting` object includes the provider request plus `token`, which is the waiting revision to return as `expected_waiting_revision`. `phase` is null or `restoring`, `executing`, or `checkpointing`.
+
+An answer body contains UUID fields `answer_id` and `expected_waiting_revision`, plus an `answer` object with exactly one of `text`, `choice`, `answers`, or `decline`. `decline`, when used, must be `true`. Reusing an answer ID with different content returns `409 answer_conflict`; an obsolete waiting revision returns `409 not_waiting`.
+
+The runtime response contains `instance_id`, `boot_id`, `ready`, `max_baton_processes`, `admitted_turns`, `live_baton_processes`, `spawn_reservations`, `waiting_jobs`, `failure_code`, and `updated_at`. `admitted_turns` counts operations in `accepted`, `running`, `waiting_input`, or `checkpointing`. The Baton counts come from the process limiter and are separate from admitted turns.
+
+### 24.5 PostgreSQL runtime backend
+
+Hosted mode replaces the local SQLite runtime database with PostgreSQL. Both the normal Podium Store and hosted operation records use `PODIUM_MANAGED_DATABASE_URL`; Podium creates and selects the `podium_runtime` schema at startup. Standalone mode continues to use `$PODIUM_HOME/podium.db` and does not use this private API.
+
+Every Podium runtime table has `enterprise_id` in its primary key. PostgreSQL row-level security is enabled and forced on all runtime tables, and each connection sets the current enterprise, instance, and boot identifiers. The policy permits only rows whose `enterprise_id` matches the connection setting.
+
+Session-owned tables also have write triggers. A hosted execution attaches its Site session UUID and `owner_epoch` to the transaction before Store writes. The trigger locks the Site session ownership record and rejects missing, stale, or mismatched owner information. Operation admission, process-start marking, answer delivery, result staging, checkpoint commits, and restart recovery use PostgreSQL transactions and row locks rather than instance memory as their authority.
+
+The PostgreSQL backend translates the existing Store query interface so the session, turn, job, message, event, binding, template, and statistics APIs continue to use the same Podium Store. A hosted deployment must not place a SQLite WAL database on the shared volume.
+
+### 24.6 Provider checkpointing
+
+Each hosted Site session runs provider state from its local provider directory under `/run/conductor/sessions/<site_session_id>/provider-home`. Confirmed immutable checkpoints are stored under `/data/provider-checkpoints/<site_session_id>/<generation>/`. Provider databases are never opened for active use from the shared checkpoint directory.
+
+Before the first process starts, Podium reads the checkpoint pointer, manifest digest, bindings, base image identity, and provider versions from PostgreSQL. It verifies the manifest and every file, restores into a temporary local directory, and atomically replaces the provider directory. A session with no previous execution receives an empty provider directory. A session with previous execution but no valid confirmed checkpoint becomes `incomplete` with `session_state_unavailable`.
+
+After execution reaches a result, Podium waits until all session processes have been reaped. It then stages the result in PostgreSQL, keeps the public operation in `state: "checkpointing"` and `phase: "checkpointing"`, and writes a new immutable checkpoint generation. The manifest contains the schema version, Site session UUID, generation UUID, operation UUID, `owner_epoch`, base image UUID, provider versions, native conversation bindings, and file metadata.
+
+Checkpoint content excludes credentials, authentication files, logs, caches, temporary files, sockets, and PID files. Absolute paths, parent-directory traversal, duplicate paths, unsafe symbolic links, changed file digests, image mismatches, and provider-version mismatches are rejected.
+
+After the files and manifest have been written and synchronized, Podium renames the temporary generation directory to its final UUID. One PostgreSQL transaction then verifies the current owner, updates `checkpoint_generation`, `checkpoint_manifest_sha256`, and `checkpoint_bindings`, replaces the active bindings, and commits the staged terminal result. PostgreSQL is the current-generation authority; no shared `latest` file is used.
+
+If saving fails, the operation remains in `checkpointing`, preserves its staged result, and reports `provider_state_checkpoint_failed`. Repeating the same `PUT` schedules checkpoint saving again without rerunning the agent. Cancellation after result staging does not discard the staged result or the only local provider state. A boot that is lost during checkpointing is recovered as `incomplete` with `provider_state_checkpoint_failed`.
+
+### 24.7 Hosted API errors
+
+Hosted API errors use the standard `{"error":{"code":"...","message":"..."}}` object. Important hosted codes are:
+
+| HTTP | Code | Meaning |
+| --- | --- | --- |
+| 400 | `bad_request` | A UUID, header, JSON body, path, timestamp, or field value is invalid. |
+| 400 | `unsupported_auth_mode` | The LLM configuration does not use Token authentication. |
+| 401 | `unauthorized` | The private Bearer token is missing or invalid. |
+| 404 | `not_found` | The operation does not exist. |
+| 409 | `instance_restarted` | The request or database record names another boot. |
+| 409 | `stale_session_owner` | The instance, boot, or `owner_epoch` no longer owns the Site session. |
+| 409 | `operation_conflict` | The operation UUID was already used with different admission content. |
+| 409 | `admission_stopped` | The instance is not accepting new work. |
+| 409 | `capacity_full` | The instance has reached its admitted-turn limit. |
+| 409 | `session_busy` | The Site session already has an active operation. |
+| 409 | `sequence_conflict` | `session_seq` did not increase. |
+| 409 | `session_contract_conflict` | The session's Podium ID, work directory, or provider directory changed. |
+| 409 | `not_waiting` | The operation is no longer waiting at the supplied revision. |
+| 409 | `answer_conflict` | The answer UUID was already used with different content. |
