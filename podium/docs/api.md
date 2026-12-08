@@ -1933,7 +1933,7 @@ Hosted mode is enabled only when all five settings below are present. A partial 
 | `PODIUM_MANAGED_BOOT_ID` | UUID for the current instance boot. A restart must use a new value. |
 | `PODIUM_MANAGED_TOKEN` | Bearer token accepted only by the private hosted API. |
 
-`PODIUM_MAX_BATON_PROCESSES` sets both the instance admission limit and the shared Baton process limit. Hosted mode disables automatic continuation after a Podium restart. Site must repeat the same operation instead.
+`PODIUM_MAX_BATON_PROCESSES` sets both the instance admission limit and the shared Baton process limit. Hosted mode disables automatic continuation after a Podium restart. An accepted operation with `ever_spawned: false` waits for Site to repeat the same `PUT`; Podium then resumes that operation once with the same operation, session, and turn identifiers if its deadline has not passed. An operation with `ever_spawned: true` is never run again after a restart. Recovery records it as `incomplete` with `error.code: "runtime_restarted"`; a later task may use the same session only after its confirmed checkpoint can be restored.
 
 When hosted mode is active, task-changing requests to `/api/sessions...` and `/mcp` return `403 managed_mode_required`. Read requests remain available under their existing authentication rules. Site must use `/api/managed/v1` for hosted task changes.
 
@@ -1969,10 +1969,19 @@ The epoch is not a task revision or an idempotency key. An operation keeps its U
 | `DELETE /api/managed/v1/tasks/{operation_id}` | Optional `X-Podium-Cancel-Reason` | `200` | Cancel an operation. The reason is `user_cancelled` by default and may be `deadline_exceeded`. |
 | `POST /api/managed/v1/tasks/{operation_id}/answers` | `X-Podium-Session-Epoch` | `202` | Submit one answer to the current waiting revision. |
 | `GET /api/managed/v1/runtime` | None | `200` | Read admission and Baton process counts for the instance. |
+| `PUT /api/managed/v1/admission` | None | `200` | Set the instance admission state during runtime scaling. |
 
 `operation_id` is a UUID supplied by Site. Repeating `PUT` with the same operation UUID and the same JSON content returns the original operation and never starts a second turn. Reusing the UUID with different content returns `409 operation_conflict`. A cancellation received before admission creates a durable cancelled operation; a later `PUT` returns that record and does not start work.
 
 Only one active operation may exist for a Site session. `session_seq` must increase for each newly admitted operation. Podium rejects concurrent work with `409 session_busy` and a repeated or older sequence with `409 sequence_conflict`. Admission also verifies that the instance still accepts work, the instance has capacity, the current owner is valid, and the session directories have not changed.
+
+The admission-state request is:
+
+```json
+{"state":"draining","scale_operation_id":"84aa512c-a743-4dc1-ae80-187a79576a77"}
+```
+
+`state` is `active` or `draining`, and `scale_operation_id` is the UUID of the Site scaling operation. The response is `{"state":"draining"}`. Podium persists the state in PostgreSQL and rejects a stale notification that would replace a newer scaling operation. `draining` rejects newly reserved work but still allows an operation reserved before draining to be replayed, and it does not interrupt operations in `running`, `waiting_input`, or `checkpointing`. Site marks an instance `stopped` only after it has confirmed that the instance processes have ended; `stopped` is not accepted by this endpoint.
 
 ### 24.4 Admission request and operation response
 
@@ -2010,7 +2019,7 @@ A task admission body has this form:
 /run/conductor/sessions/<site_session_id>/provider-home
 ```
 
-The LLM object requires a UUID `endpoint_id`, a positive `revision`, non-empty `protocol` and `base_url`, and `auth_mode: "token"`. `api_key` may be omitted or null; when present, it must be a string no larger than 8192 UTF-8 bytes. Hosted mode rejects account, OAuth, and device-code authentication with `400 unsupported_auth_mode`. Podium redacts the API key from the stored request copy and supplies the credential only to the isolated provider process environment.
+The LLM object requires a UUID `endpoint_id`, a positive `revision`, non-empty `protocol` and `base_url`, and `auth_mode: "token"`. `api_key` is required and must be a non-empty string from 1 through 8192 UTF-8 bytes; omission, null, and an empty string are invalid. If a previously admitted operation reaches provider authentication without a non-empty Token, it ends as `failed` with `provider_auth_missing`. Hosted mode rejects account, OAuth, and device-code authentication with `400 unsupported_auth_mode`. Podium redacts the API key from the stored request copy and supplies the credential only to the isolated provider process environment.
 
 Operation responses use this complete shape:
 
@@ -2028,6 +2037,7 @@ Operation responses use this complete shape:
   "processes_reaped": false,
   "phase": "executing",
   "checkpoint_generation": null,
+  "waiting_revision": null,
   "waiting": null,
   "response": null,
   "error": null,
@@ -2035,13 +2045,23 @@ Operation responses use this complete shape:
 }
 ```
 
-Operation states are `accepted`, `running`, `waiting_input`, `checkpointing`, `completed`, `failed`, `cancelled`, and `incomplete`. Terminal states are the last four values. A non-null `waiting` object includes the provider request plus `token`, which is the waiting revision to return as `expected_waiting_revision`. `phase` is null or `restoring`, `executing`, or `checkpointing`.
+Operation states are `accepted`, `running`, `waiting_input`, `checkpointing`, `completed`, `failed`, `cancelled`, and `incomplete`. Terminal states are the last four values. When an operation is waiting, the top-level `waiting_revision` is the UUID to return as `expected_waiting_revision`; `waiting` contains the provider request and does not replace that revision field. Both fields are null when the operation is not waiting. `phase` is null or `restoring`, `executing`, or `checkpointing`.
 
 An answer body contains UUID fields `answer_id` and `expected_waiting_revision`, plus an `answer` object with exactly one of `text`, `choice`, `answers`, or `decline`. `decline`, when used, must be `true`. Reusing an answer ID with different content returns `409 answer_conflict`; an obsolete waiting revision returns `409 not_waiting`.
 
 The runtime response contains `instance_id`, `boot_id`, `ready`, `max_baton_processes`, `admitted_turns`, `live_baton_processes`, `spawn_reservations`, `waiting_jobs`, `failure_code`, and `updated_at`. `admitted_turns` counts operations in `accepted`, `running`, `waiting_input`, or `checkpointing`. The Baton counts come from the process limiter and are separate from admitted turns.
 
-### 24.5 PostgreSQL runtime backend
+### 24.5 Cancellation and deadlines
+
+The deadline starts when Site accepts the enterprise task, so time spent in the Site queue and in `waiting_input` counts toward it. Podium persists `deadline_at` and enforces it independently after admission, including while Site is disconnected. Site may also send `DELETE` with `X-Podium-Cancel-Reason: deadline_exceeded`; both paths use the same persisted cancellation result.
+
+If the deadline has already passed when `PUT` is admitted, Podium records `state: "cancelled"` with `error.code: "deadline_exceeded"` and does not start a turn. If the deadline passes after work starts, Podium stops the operation, reaps its processes, and saves the provider checkpoint before it commits the same private result. The private protocol has no `timed_out` state. Site maps the confirmed `cancelled` and `deadline_exceeded` combination to its public `timed_out` task state.
+
+The first cancellation reason that starts termination is retained. A later user cancellation or deadline notification cannot replace it. If `completed`, `failed`, or `incomplete` was committed first, a later `DELETE` or deadline does not change that terminal result. A cancellation received during `checkpointing` also leaves the staged execution result unchanged and waits for checkpoint completion.
+
+Until termination, process reaping, and required checkpoint saving are confirmed, Site keeps the session and admission reservation. A request timeout, lost connection, or missing observation does not authorize Site to release capacity or run the same operation elsewhere.
+
+### 24.6 PostgreSQL runtime backend
 
 Hosted mode replaces the local SQLite runtime database with PostgreSQL. Both the normal Podium Store and hosted operation records use `PODIUM_MANAGED_DATABASE_URL`; Podium creates and selects the `podium_runtime` schema at startup. Standalone mode continues to use `$PODIUM_HOME/podium.db` and does not use this private API.
 
@@ -2051,7 +2071,7 @@ Session-owned tables also have write triggers. A hosted execution attaches its S
 
 The PostgreSQL backend translates the existing Store query interface so the session, turn, job, message, event, binding, template, and statistics APIs continue to use the same Podium Store. A hosted deployment must not place a SQLite WAL database on the shared volume.
 
-### 24.6 Provider checkpointing
+### 24.7 Provider checkpointing
 
 Each hosted Site session runs provider state from its local provider directory under `/run/conductor/sessions/<site_session_id>/provider-home`. Confirmed immutable checkpoints are stored under `/data/provider-checkpoints/<site_session_id>/<generation>/`. Provider databases are never opened for active use from the shared checkpoint directory.
 
@@ -2065,7 +2085,7 @@ After the files and manifest have been written and synchronized, Podium renames 
 
 If saving fails, the operation remains in `checkpointing`, preserves its staged result, and reports `provider_state_checkpoint_failed`. Repeating the same `PUT` schedules checkpoint saving again without rerunning the agent. Cancellation after result staging does not discard the staged result or the only local provider state. A boot that is lost during checkpointing is recovered as `incomplete` with `provider_state_checkpoint_failed`.
 
-### 24.7 Hosted API errors
+### 24.8 Hosted API errors
 
 Hosted API errors use the standard `{"error":{"code":"...","message":"..."}}` object. Important hosted codes are:
 
