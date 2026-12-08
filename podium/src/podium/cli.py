@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import json
 import sys
 
 from podium import __version__
@@ -27,6 +28,7 @@ from podium.config import (
     load_config,
 )
 from podium.remote import cli as remote_cli
+from podium.runtime_contract import managed_runtime_capability
 from podium.server import serve
 
 
@@ -41,6 +43,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--version", action="version", version=f"podium {__version__}")
     subparsers = parser.add_subparsers(dest="command", required=True, metavar="command")
+
+    subparsers.add_parser(
+        "managed-runtime-capability",
+        help=argparse.SUPPRESS,
+    )
 
     serve_parser = subparsers.add_parser("serve", help="Start the podium server (HTTP + WebSocket)")
     serve_parser.add_argument(
@@ -101,6 +108,9 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     """Command-line entry: parse flags, merge config, run serve. Returns the process exit code."""
     args = build_parser().parse_args(argv)
+    if args.command == "managed-runtime-capability":
+        print(json.dumps(managed_runtime_capability(), separators=(",", ":"), sort_keys=True))
+        return 0
     if args.command == "account":
         handlers = {
             "login": remote_cli.run_account_login,

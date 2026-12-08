@@ -1,0 +1,9 @@
+#!/bin/sh
+set -eu
+
+if [ "$#" -ne 1 ] || [ "$1" != "check" ]; then
+    echo "usage: token-auth check" >&2
+    exit 2
+fi
+
+exec /opt/conductor/podium/podium managed-runtime-capability

@@ -1,0 +1,21 @@
+#!/bin/sh
+set -eu
+
+umask 077
+
+export PODIUM_BATON_EXEC=/opt/conductor/baton/baton
+export BATON_PROVIDER_BIN_CODEX=/opt/conductor/providers/codex
+export BATON_PROVIDER_BIN_OPENCODE=/opt/conductor/providers/opencode
+export PODIUM_AUTO_CONTINUE=0
+export PODIUM_DATABASE_BACKEND=postgres
+export PODIUM_MANAGED_MODE=1
+export PODIUM_PROVIDER_AUTH_MODE=token
+export PODIUM_HOME=/run/conductor/podium
+
+mkdir -p /run/conductor/podium /run/conductor/sessions
+
+python3 /opt/conductor/bin/runtime-contract.py verify \
+    --data-root /data \
+    --runtime-root /run/conductor
+
+exec /opt/conductor/podium/podium serve "$@"
