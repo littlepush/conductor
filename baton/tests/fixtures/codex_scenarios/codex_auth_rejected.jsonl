@@ -1,0 +1,2 @@
+{"op": "thread", "id": "thread_auth_rejected"}
+{"op": "events", "events": [{"method": "turn/completed", "params": {"turn": {"status": "failed", "error": {"type": "invalid_api_key", "message": "credential rejected"}}}}]}

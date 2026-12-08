@@ -106,6 +106,7 @@ class TurnOutcome:
     stop_reason: str | None = None
     failed: bool = False
     error_message: str | None = None
+    error_data: object = None
     usage: dict[str, Any] | None = None
 
 
@@ -224,6 +225,7 @@ class CodexEventTranslator:
         if status == "failed":
             outcome.failed = True
             error = turn.get("error")
+            outcome.error_data = error
             if isinstance(error, dict):
                 outcome.error_message = str(error.get("message") or error.get("code") or "unknown")
             elif error is not None:

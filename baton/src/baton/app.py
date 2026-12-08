@@ -66,6 +66,12 @@ from baton.metadata.render import render_human, render_json
 from baton.protocol.prompt import validate_prompt_blocks
 from baton.providers.acp.rpc import RpcError
 from baton.providers.acp.session import new_baton_instance
+from baton.providers.auth import (
+    PROVIDER_AUTH_FAILED,
+    managed_provider_error_message,
+    managed_token_auth_enabled,
+    provider_auth_rejected,
+)
 from baton.providers.base import Binding, TurnContext, kill_child_sync
 from baton.providers.no_response import NoResponsePolicy
 from baton.providers.registry import build_provider, probe_install
@@ -270,6 +276,8 @@ def model_error_event(
     provider: str,
     baton_instance: str,
     agent_session_id: str,
+    *,
+    recoverable: bool = True,
 ) -> BatonEvent | None:
     """Model error event."""
     reason = getattr(session, "model_apply_error", None)
@@ -277,7 +285,7 @@ def model_error_event(
         return None
     return make_event(
         EVENT_ERROR,
-        {"code": "model_apply_failed", "message": reason, "recoverable": True},
+        {"code": "model_apply_failed", "message": reason, "recoverable": recoverable},
         ctx_session_id=session_id,
         provider=provider,
         baton_instance=baton_instance,
@@ -539,6 +547,7 @@ async def run_main(
     binding_state = {"written": False, "client": None}
 
     async def establish() -> AsyncIterator[BatonEvent]:
+        managed_token_auth = managed_token_auth_enabled()
         client = BindingClient(server_url, auth_token=auth_token)
         binding_state["client"] = client
 
@@ -570,35 +579,34 @@ async def run_main(
         logging.getLogger("baton.app").info(
             "establish: opening the agent session (provider=%s)", provider_name
         )
-        session = await provider.open_session(
-            workdir,
-            Binding(agent_session_id),
-            agent=agent_cli,
-            thought_level=thought_level_cli,
-            model=model_cli,
-        )
-        holder["session"] = session
-        logging.getLogger("baton.app").info(
-            "establish: agent session opened (resumed=%s)", session.resumed
-        )
-        if entry.mode != "exec" and session.resumed == "new" and session.agent_session_id:
-            written = await client.put(
-                session_id, provider_name, session.agent_session_id, conversation
+        try:
+            session = await provider.open_session(
+                workdir,
+                Binding(agent_session_id),
+                agent=agent_cli,
+                thought_level=thought_level_cli,
+                model=model_cli,
             )
-            binding_state["written"] = written
-            if not written:
+        except RpcError as exc:
+            if managed_token_auth and provider_auth_rejected(exc):
+                message = managed_provider_error_message(exc)
                 yield make_event(
                     EVENT_ERROR,
                     {
-                        "code": "binding_write_failed",
-                        "message": "binding write-back failed (already retried)",
-                        "recoverable": True,
+                        "code": PROVIDER_AUTH_FAILED,
+                        "message": message,
+                        "recoverable": False,
                     },
                     ctx_session_id=session_id,
                     provider=provider_name,
                     baton_instance=baton_instance,
-                    agent_session_id=session.agent_session_id,
                 )
+                raise StartupCheckError(message) from exc
+            raise
+        holder["session"] = session
+        logging.getLogger("baton.app").info(
+            "establish: agent session opened (resumed=%s)", session.resumed
+        )
         if entry.mode == "exec":
             capabilities = session.capability_summary()
         else:
@@ -620,9 +628,31 @@ async def run_main(
             provider_name,
             baton_instance,
             session.agent_session_id,
+            recoverable=not managed_token_auth,
         )
         if model_event is not None:
             yield model_event
+            if managed_token_auth:
+                raise StartupCheckError("the managed provider rejected the selected model")
+
+        if entry.mode != "exec" and session.resumed == "new" and session.agent_session_id:
+            written = await client.put(
+                session_id, provider_name, session.agent_session_id, conversation
+            )
+            binding_state["written"] = written
+            if not written:
+                yield make_event(
+                    EVENT_ERROR,
+                    {
+                        "code": "binding_write_failed",
+                        "message": "binding write-back failed (already retried)",
+                        "recoverable": True,
+                    },
+                    ctx_session_id=session_id,
+                    provider=provider_name,
+                    baton_instance=baton_instance,
+                    agent_session_id=session.agent_session_id,
+                )
 
         sandbox_event = sandbox_error_event(
             session,

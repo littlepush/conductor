@@ -585,6 +585,7 @@ def test_turn_completed_interrupted_and_failed() -> None:
     assert outcome3.turn.failed
     assert outcome3.turn.stop_reason == "error"
     assert outcome3.turn.error_message == "quota"
+    assert outcome3.turn.error_data == {"message": "quota"}
 
 
 def test_foreign_turn_completed_ignored() -> None:

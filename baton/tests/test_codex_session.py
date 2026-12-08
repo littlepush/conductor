@@ -141,6 +141,24 @@ async def test_new_flow_end_to_end(workdir: str, codex_shim: Path) -> None:
 
 
 @pytest.mark.asyncio
+async def test_managed_token_rejection_has_public_error_code(
+    workdir: str, codex_shim: Path, monkeypatch
+) -> None:
+    monkeypatch.setenv("CONDUCTOR_MANAGED_AUTH_MODE", "token")
+    provider = make_provider("codex_auth_rejected.jsonl", codex_shim)
+    await provider.start()
+    _session, events = await run_turn(provider, workdir, Binding(None))
+
+    error = next(event for event in events if event.event == EVENT_ERROR)
+    assert error.data == {
+        "code": "provider_auth_failed",
+        "message": "the provider rejected the managed API token",
+        "recoverable": False,
+    }
+    assert events[-1].data["stop_reason"] == "error"
+
+
+@pytest.mark.asyncio
 async def test_resume_flow_binding(workdir: str, codex_shim: Path) -> None:
     """Test that resume flow binding."""
     provider = make_provider("codex_resume_interrupt.jsonl", codex_shim)

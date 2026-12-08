@@ -269,6 +269,39 @@ async def test_prompt_delivered_after_session_started(podium_config) -> None:
         assert await pod.store.get_binding(session_id, "fake") == "sess_provider_1"
 
 
+@pytest.mark.asyncio
+async def test_managed_fatal_error_is_saved_for_exit_reconciliation(podium_config) -> None:
+    async with running_podium(podium_config) as pod:
+        session_id = await make_session(pod.store)
+        ctx = await open_active_turn(pod, session_id)
+        ctx.spawn_env["CONDUCTOR_MANAGED_AUTH_MODE"] = "token"
+        ws_session = await connect_ws(pod, ctx.token)
+        ws = ws_session[0]
+        try:
+            reply = await attach(ws, ctx, instance="baton@test/fatal1")
+            assert reply.type == aiohttp.WSMsgType.TEXT
+            await send_event(
+                ws,
+                make_event(
+                    "error",
+                    event_id="ev_fatal",
+                    session_id=session_id,
+                    instance="baton@test/fatal1",
+                    code="provider_auth_failed",
+                    message="the provider rejected the managed API token",
+                    recoverable=False,
+                ),
+            )
+            for _ in range(50):
+                if ctx.fatal_error_code is not None:
+                    break
+                await asyncio.sleep(0.01)
+            assert ctx.fatal_error_code == "provider_auth_failed"
+            assert ctx.fatal_error_message == "the provider rejected the managed API token"
+        finally:
+            await close_ws(ws_session)
+
+
 async def open_orchestrated_job_turn(
     pod,
     session_id: str,

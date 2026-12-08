@@ -10,6 +10,11 @@ import pytest
 from baton import app as app_module
 from baton.catalog import CATALOG, ProviderEntry
 from baton.config import ENV_AUTH_TOKEN
+from baton.providers.acp.rpc import RpcError
+from baton.providers.auth import (
+    managed_provider_error_code,
+    provider_auth_rejected_data,
+)
 from baton.upstream.buffer import EventBuffer
 from baton.upstream.http import BindingClient, BindingHttpError
 from baton.upstream.ws import AttachRejected, WsChannel
@@ -21,6 +26,31 @@ SCENARIOS = TESTS_DIR / "fixtures" / "scenarios"
 WORKDIR = str(TESTS_DIR)
 RUN_TIMEOUT = 60
 TOKEN = "turn-token-0123456789abcdef"
+
+
+def test_managed_provider_auth_rejection_uses_public_error_code(monkeypatch) -> None:
+    monkeypatch.setenv("CONDUCTOR_MANAGED_AUTH_MODE", "token")
+
+    assert managed_provider_error_code(RpcError(401, "rejected"), "agent_error") == (
+        "provider_auth_failed"
+    )
+    assert (
+        managed_provider_error_code(
+            RpcError(-32000, "rejected", {"error": {"type": "invalid_api_key"}}),
+            "agent_error",
+        )
+        == "provider_auth_failed"
+    )
+
+
+def test_provider_auth_rejection_requires_structured_data(monkeypatch) -> None:
+    monkeypatch.setenv("CONDUCTOR_MANAGED_AUTH_MODE", "token")
+
+    assert not provider_auth_rejected_data({"message": "request returned 401"})
+    assert (
+        managed_provider_error_code(RpcError(-32000, "request returned 401"), "agent_error")
+        == "agent_error"
+    )
 
 
 def make_entry(name: str, scenario: str) -> ProviderEntry:
@@ -178,6 +208,52 @@ async def test_run_e2e_with_token_full_turn(monkeypatch) -> None:
         assert server.bindings[("cs_1", "fake_a")] == "sess_fake_1"
         assert server.ws_reject_403 == 0
         assert server.binding_reject_401 == 0
+    finally:
+        await server.stop()
+
+
+@pytest.mark.asyncio
+async def test_managed_prompt_auth_rejection_has_public_error_code(monkeypatch) -> None:
+    monkeypatch.setenv("CONDUCTOR_MANAGED_AUTH_MODE", "token")
+    server = MockServer()
+    await server.start()
+    try:
+        code = await run_once(
+            server,
+            make_entry("fake_auth_rejected", "auth_rejected.jsonl"),
+            "cs_1",
+            monkeypatch,
+        )
+        assert code == app_module.EXIT_TURN_ERROR
+        error = next(event for event in server.events if event["event"] == "error")
+        assert error["data"] == {
+            "code": "provider_auth_failed",
+            "message": "the provider rejected the managed API token",
+            "recoverable": False,
+        }
+    finally:
+        await server.stop()
+
+
+@pytest.mark.asyncio
+async def test_managed_startup_auth_rejection_has_public_error_code(monkeypatch) -> None:
+    monkeypatch.setenv("CONDUCTOR_MANAGED_AUTH_MODE", "token")
+    server = MockServer()
+    await server.start()
+    try:
+        code = await run_once(
+            server,
+            make_entry("fake_startup_auth_rejected", "auth_rejected_startup.jsonl"),
+            "cs_1",
+            monkeypatch,
+        )
+        assert code == app_module.EXIT_STARTUP_CHECK
+        assert server.event_types() == ["error"]
+        assert server.events[0]["data"] == {
+            "code": "provider_auth_failed",
+            "message": "the provider rejected the managed API token",
+            "recoverable": False,
+        }
     finally:
         await server.stop()
 

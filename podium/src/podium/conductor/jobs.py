@@ -155,6 +155,8 @@ class ActiveTurn:
     # user decision. Orchestration turns carry the same flag on their handle.
     shutdown_requested: bool = False
     stop_reason: str | None = None  # the turn_finished event sets the state first
+    fatal_error_code: str | None = None
+    fatal_error_message: str | None = None
     # One process execution contributes usage once. A distinct event ID may
     # still repeat turn_finished, so event deduplication alone is insufficient.
     turn_finished_received: bool = False
@@ -203,7 +205,13 @@ class ActiveTurn:
 
 
 def reconcile_exit(
-    exit_code: int, stop_reason: str | None, stderr_tail: str, stdout_tail: str = ""
+    exit_code: int,
+    stop_reason: str | None,
+    stderr_tail: str,
+    stdout_tail: str = "",
+    *,
+    fatal_error_code: str | None = None,
+    fatal_error_message: str | None = None,
 ) -> tuple[str, str | None, str | None]:
     """The exit-code reconciliation matrix (§6.4 authoritative table). Returns (terminal state, error_code, error_message).
 
@@ -211,6 +219,8 @@ def reconcile_exit(
     event sets the state first (stop_reason), and this does the final
     validation and backfill.
     """
+    if fatal_error_code is not None:
+        return "failed", fatal_error_code, fatal_error_message
     if exit_code == 0:
         if stop_reason == "cancelled":
             return "cancelled", None, None
@@ -532,6 +542,8 @@ class JobRunner:
         ctx.launch_id = str(uuid.uuid4())
         ctx.execution_index = None
         ctx.turn_finished_received = False
+        ctx.fatal_error_code = None
+        ctx.fatal_error_message = None
         # Fresh startup guard per execution: a same-job format-repair rerun must
         # be guarded again (the previous round's session_started stays set otherwise).
         # Tolerant access: minimal test doubles may omit the flag — the guard is
@@ -615,7 +627,12 @@ class JobRunner:
         # Fallback flush on process exit (§7.3: the aggregation buffer is not lost; unclosed -> ended_at=None)
         await self.flush_aggregator(ctx, None)
         status, error_code, error_message = reconcile_exit(
-            exit_code, ctx.stop_reason, stderr_tail, stdout_tail
+            exit_code,
+            ctx.stop_reason,
+            stderr_tail,
+            stdout_tail,
+            fatal_error_code=ctx.fatal_error_code,
+            fatal_error_message=ctx.fatal_error_message,
         )
         if getattr(ctx, "stop_cause", None) == "step_timeout":
             status, error_code, error_message = "cancelled", None, None

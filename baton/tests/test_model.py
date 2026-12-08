@@ -176,6 +176,36 @@ async def test_run_error_event_precedes_session_started(tmp_path, monkeypatch) -
 
 
 @pytest.mark.asyncio
+async def test_managed_run_stops_when_model_is_rejected(tmp_path, monkeypatch) -> None:
+    install_catalog_provider(monkeypatch, "fake_managed_model", "model_select.jsonl")
+    monkeypatch.setenv("CONDUCTOR_MANAGED_AUTH_MODE", "token")
+    server = MockServer()
+    await server.start()
+    try:
+        code = await asyncio.wait_for(
+            app_module.run_main(
+                "fake_managed_model",
+                "cs_1",
+                str(tmp_path),
+                server.http_url,
+                model_cli="acme/nope",
+            ),
+            timeout=60,
+        )
+        assert code == app_module.EXIT_STARTUP_CHECK
+        assert server.event_types() == ["error"]
+        error = server.events[0]
+        assert error["data"] == {
+            "code": "model_apply_failed",
+            "message": error["data"]["message"],
+            "recoverable": False,
+        }
+        assert marker_text(tmp_path) == ""
+    finally:
+        await server.stop()
+
+
+@pytest.mark.asyncio
 async def test_run_valid_model_no_error_event(tmp_path, monkeypatch) -> None:
     """Test that run valid model no error event."""
     install_catalog_provider(monkeypatch, "fake_model_run_ok", "model_select.jsonl")

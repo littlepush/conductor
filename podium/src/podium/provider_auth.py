@@ -329,6 +329,64 @@ def _opencode_provider(expected: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+def _merge_opencode_config(base: dict[str, Any], update: Mapping[str, Any]) -> dict[str, Any]:
+    """Apply OpenCode's recursive object merge while preserving unrelated keys."""
+
+    merged = dict(base)
+    for key, value in update.items():
+        existing = merged.get(key)
+        if isinstance(existing, dict) and isinstance(value, Mapping):
+            merged[key] = _merge_opencode_config(existing, value)
+        else:
+            merged[key] = value
+    return merged
+
+
+def _opencode_project_candidates(workdir: Path) -> list[Path]:
+    """Return project configuration files from the filesystem root to the workdir."""
+
+    candidates: list[Path] = []
+    directories = list(reversed((workdir, *workdir.parents)))
+    for directory in directories:
+        candidates.extend(
+            (
+                directory / "opencode.json",
+                directory / "opencode.jsonc",
+                directory / ".opencode/opencode.json",
+                directory / ".opencode/opencode.jsonc",
+            )
+        )
+    return candidates
+
+
+def _validate_effective_opencode_config(
+    effective: Mapping[str, Any], desired_provider: Mapping[str, Any], expected_model: str
+) -> None:
+    """Check the provider and model that OpenCode will use after source merging."""
+
+    providers = effective.get("provider")
+    enterprise = providers.get("enterprise") if isinstance(providers, Mapping) else None
+    if not isinstance(enterprise, Mapping) or effective.get("model") != expected_model:
+        raise ProviderAuthError(
+            "provider_config_conflict",
+            "effective OpenCode provider or model does not match the session snapshot",
+        )
+    options = enterprise.get("options") if isinstance(enterprise, Mapping) else None
+    models = enterprise.get("models") if isinstance(enterprise, Mapping) else None
+    expected_options = desired_provider["options"]
+    expected_models = desired_provider["models"]
+    if (
+        enterprise.get("name") != desired_provider["name"]
+        or enterprise.get("package") != desired_provider["package"]
+        or options != expected_options
+        or models != expected_models
+    ):
+        raise ProviderAuthError(
+            "provider_config_conflict",
+            "effective OpenCode endpoint, token source, package, or model conflicts",
+        )
+
+
 def _opencode_config(provider_home: Path, workdir: Path, expected: dict[str, Any]) -> None:
     path = provider_home / "xdg/config/opencode/opencode.jsonc"
     current = _read_jsonc(path) if path.exists() else {}
@@ -346,20 +404,13 @@ def _opencode_config(provider_home: Path, workdir: Path, expected: dict[str, Any
             "provider_config_conflict", "OpenCode enterprise provider config conflicts"
         )
 
-    candidates = [
+    system_candidates = [
         Path("/etc/opencode/opencode.json"),
         Path("/etc/opencode/opencode.jsonc"),
     ]
-    for directory in (workdir, *workdir.parents):
-        candidates.extend(
-            (
-                directory / "opencode.json",
-                directory / "opencode.jsonc",
-                directory / ".opencode/opencode.json",
-                directory / ".opencode/opencode.jsonc",
-            )
-        )
-    for candidate in candidates:
+    project_candidates = _opencode_project_candidates(workdir)
+    effective: dict[str, Any] = {}
+    for candidate in system_candidates:
         if not candidate.is_file():
             continue
         external = _read_jsonc(candidate)
@@ -369,10 +420,28 @@ def _opencode_config(provider_home: Path, workdir: Path, expected: dict[str, Any
                 "provider_config_conflict",
                 "system or project config cannot redefine the managed OpenCode provider",
             )
+        effective = _merge_opencode_config(effective, external)
 
     providers["enterprise"] = desired_provider
     current["provider"] = providers
     current["model"] = f"enterprise/{expected['model']}"
+    effective = _merge_opencode_config(effective, current)
+    for candidate in project_candidates:
+        if not candidate.is_file():
+            continue
+        external = _read_jsonc(candidate)
+        external_providers = external.get("provider")
+        if isinstance(external_providers, dict) and "enterprise" in external_providers:
+            raise ProviderAuthError(
+                "provider_config_conflict",
+                "system or project config cannot redefine the managed OpenCode provider",
+            )
+        effective = _merge_opencode_config(effective, external)
+    _validate_effective_opencode_config(
+        effective,
+        desired_provider,
+        f"enterprise/{expected['model']}",
+    )
     _atomic_write(path, json.dumps(current, ensure_ascii=False, indent=2, sort_keys=True) + "\n")
 
 

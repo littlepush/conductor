@@ -126,6 +126,21 @@ def test_reconcile_exit_turn_error_fallback_when_both_empty() -> None:
     )
 
 
+@pytest.mark.parametrize("error_code", ["model_apply_failed", "provider_auth_failed"])
+def test_reconcile_exit_preserves_managed_fatal_error(error_code: str) -> None:
+    status, actual_code, message = reconcile_exit(
+        2,
+        None,
+        "startup check failed",
+        fatal_error_code=error_code,
+        fatal_error_message="managed provider rejected the request",
+    )
+
+    assert status == "failed"
+    assert actual_code == error_code
+    assert message == "managed provider rejected the request"
+
+
 def test_validate_prompt_blocks() -> None:
     """Block whitelist: text / resource_link pass; empty lists / non-whitelist / non-blocks are rejected."""
     validate_prompt_blocks([{"type": "text", "text": "hi"}])

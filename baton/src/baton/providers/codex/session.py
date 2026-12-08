@@ -30,6 +30,13 @@ from baton.providers.acp.normalizer import Normalizer
 from baton.providers.acp.rpc import RpcConnection, RpcError
 from baton.providers.acp.session import new_baton_instance
 from baton.providers.acp.transport import AgentTransport
+from baton.providers.auth import (
+    PROVIDER_AUTH_FAILED,
+    managed_provider_error_code,
+    managed_provider_error_message,
+    managed_token_auth_enabled,
+    provider_auth_rejected_data,
+)
 from baton.providers.base import Binding, TurnContext
 from baton.providers.codex.events import CodexEventTranslator, TurnOutcome
 from baton.providers.codex.patch import CodexPatch
@@ -458,10 +465,15 @@ class CodexSession:
                     stop_reason = round_outcome.get("stop_reason")
                     failed_message = round_outcome.get("failed_message")
                     if failed_message:
+                        auth_rejected = bool(round_outcome.get("auth_rejected"))
                         yield self._error_event(
                             turn,
-                            code="agent_turn_failed",
-                            message=failed_message,
+                            code=(PROVIDER_AUTH_FAILED if auth_rejected else "agent_turn_failed"),
+                            message=(
+                                "the provider rejected the managed API token"
+                                if auth_rejected
+                                else failed_message
+                            ),
                             recoverable=False,
                         )
                     break
@@ -532,11 +544,13 @@ class CodexSession:
             elif recoverable:
                 code = "agent_connection_lost"
             else:
-                code = "agent_error"
+                code = managed_provider_error_code(failure, "agent_error")
+            if code == PROVIDER_AUTH_FAILED:
+                recoverable = False
             yield self._error_event(
                 turn,
                 code=code,
-                message=str(failure),
+                message=managed_provider_error_message(failure),
                 recoverable=recoverable,
             )
             stop_reason = "error"
@@ -660,6 +674,12 @@ class CodexSession:
         outcome["usage"] = terminal.usage if terminal else None
         outcome["failed_message"] = (
             terminal.error_message if terminal is not None and terminal.failed else None
+        )
+        outcome["auth_rejected"] = bool(
+            terminal is not None
+            and terminal.failed
+            and managed_token_auth_enabled()
+            and provider_auth_rejected_data(terminal.error_data)
         )
         outcome["failure"] = failure
         outcome["async_questions"] = async_items

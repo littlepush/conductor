@@ -37,6 +37,11 @@ from baton.providers.acp.normalizer import Normalizer
 from baton.providers.acp.patches import AgentCompatibilityPatch, match_patch
 from baton.providers.acp.rpc import RpcConnection, RpcError
 from baton.providers.acp.transport import AgentTransport
+from baton.providers.auth import (
+    PROVIDER_AUTH_FAILED,
+    managed_provider_error_code,
+    managed_provider_error_message,
+)
 from baton.providers.base import Binding, TurnContext, build_turn_usage
 from baton.providers.human_request import (
     ACP_ELICITATION_CREATE,
@@ -754,11 +759,13 @@ class AcpSession:
             elif recoverable:
                 code = "agent_connection_lost"
             else:
-                code = "agent_error"
+                code = managed_provider_error_code(failure, "agent_error")
+            if code == PROVIDER_AUTH_FAILED:
+                recoverable = False
             yield self._error_event(
                 turn,
                 code=code,
-                message=str(failure),
+                message=managed_provider_error_message(failure),
                 recoverable=recoverable,
             )
             stop_reason = _STOP_ERROR

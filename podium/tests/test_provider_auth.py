@@ -251,6 +251,49 @@ def test_project_cannot_redefine_managed_opencode_provider(tmp_path: Path) -> No
     assert conflict.value.code == "provider_config_conflict"
 
 
+def test_project_cannot_replace_managed_opencode_model(tmp_path: Path) -> None:
+    home = provider_home(tmp_path)
+    workdir = tmp_path / "workspace"
+    workdir.mkdir()
+    (workdir / "opencode.json").write_text(
+        json.dumps({"model": "other/model", "mcp": {"files": {"type": "local"}}}),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ProviderAuthError) as conflict:
+        ManagedProviderAuth().prepare(
+            provider_home=home,
+            workdir=workdir,
+            provider="opencode",
+            model="model",
+            llm=llm(),
+        )
+
+    assert conflict.value.code == "provider_config_conflict"
+
+
+def test_project_opencode_config_may_add_unrelated_settings(tmp_path: Path) -> None:
+    home = provider_home(tmp_path)
+    workdir = tmp_path / "workspace"
+    workdir.mkdir()
+    (workdir / "opencode.json").write_text(
+        json.dumps({"mcp": {"files": {"type": "local"}}}),
+        encoding="utf-8",
+    )
+
+    ManagedProviderAuth().prepare(
+        provider_home=home,
+        workdir=workdir,
+        provider="opencode",
+        model="model",
+        llm=llm(),
+    )
+
+    config = json.loads((home / "xdg/config/opencode/opencode.jsonc").read_text(encoding="utf-8"))
+    assert config["model"] == "enterprise/model"
+    assert config["provider"]["enterprise"]["options"]["apiKey"] == ("{env:CONDUCTOR_LLM_API_KEY}")
+
+
 @pytest.mark.asyncio
 async def test_job_process_receives_token_without_platform_credentials() -> None:
     class CapturingLimiter:

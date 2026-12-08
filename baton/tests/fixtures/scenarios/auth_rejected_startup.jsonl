@@ -1,0 +1,1 @@
+{"op": "reject", "method": "initialize", "code": 401, "message": "credential rejected", "data": {"type": "invalid_api_key"}}

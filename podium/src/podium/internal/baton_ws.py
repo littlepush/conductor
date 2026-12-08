@@ -902,16 +902,24 @@ async def _apply_event(
             if ctx.orchestration is None:
                 await store.update_turn(ctx.turn_id, usage_json=usage_json(merged or usage))
     elif event == "error":
+        error_code = data.get("code")
+        error_message = str(data.get("message", ""))[:4096] or None
+        if ctx.spawn_env.get("CONDUCTOR_MANAGED_AUTH_MODE") == "token" and error_code in {
+            "model_apply_failed",
+            "provider_auth_failed",
+        }:
+            ctx.fatal_error_code = str(error_code)
+            ctx.fatal_error_message = error_message
         await store.update_turn(
             ctx.turn_id,
-            error_code=data.get("code"),
-            error_message=str(data.get("message", ""))[:4096] or None,
+            error_code=error_code,
+            error_message=error_message,
         )
         if ctx.job_id is not None:
             await store.update_job(
                 ctx.job_id,
-                error_code=data.get("code"),
-                error_message=str(data.get("message", ""))[:4096] or None,
+                error_code=error_code,
+                error_message=error_message,
             )
     elif event == "session_title":
         title = data.get("title")
