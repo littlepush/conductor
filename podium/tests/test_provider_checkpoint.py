@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from uuid import uuid4
 
@@ -25,7 +26,13 @@ def empty_reference(image_id: str) -> CheckpointReference:
 
 
 @pytest.mark.asyncio
-async def test_checkpoint_round_trip_uses_local_provider_directories(tmp_path: Path) -> None:
+async def test_checkpoint_round_trip_uses_local_provider_directories(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def unavailable_path_chmod(*_args: object, **_kwargs: object) -> None:
+        raise NotImplementedError("path chmod is unavailable")
+
+    monkeypatch.setattr(os, "chmod", unavailable_path_chmod)
     session_id = str(uuid4())
     task_id = str(uuid4())
     image_id = str(uuid4())

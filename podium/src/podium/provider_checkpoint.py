@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import errno
 import hashlib
 import json
 import os
@@ -135,6 +136,26 @@ def _fsync_directory(path: Path) -> None:
     descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
     try:
         os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+
+
+def _chmod_no_follow(path: Path, mode: int, *, directory: bool) -> None:
+    no_follow = getattr(os, "O_NOFOLLOW", None)
+    if no_follow is None:
+        raise OSError(
+            errno.ENOTSUP, "setting permissions without following symlinks is unavailable"
+        )
+    flags = os.O_RDONLY | no_follow | getattr(os, "O_CLOEXEC", 0)
+    if directory:
+        flags |= getattr(os, "O_DIRECTORY", 0)
+    descriptor = os.open(path, flags)
+    try:
+        info = os.fstat(descriptor)
+        expected_type = stat.S_ISDIR if directory else stat.S_ISREG
+        if not expected_type(info.st_mode):
+            raise OSError(errno.EINVAL, f"checkpoint path has an unexpected type: {path}")
+        os.fchmod(descriptor, mode)
     finally:
         os.close(descriptor)
 
@@ -473,7 +494,7 @@ class ProviderCheckpointManager:
                         "provider_state_invalid", "checkpoint file verification failed"
                     )
                 shutil.copyfile(source, target, follow_symlinks=False)
-                os.chmod(target, raw["mode"], follow_symlinks=False)
+                _chmod_no_follow(target, raw["mode"], directory=False)
                 os.utime(target, ns=(raw["mtime_ns"], raw["mtime_ns"]), follow_symlinks=False)
             else:
                 symlink_target = _validate_symlink_target(relative, raw.get("target"))
@@ -486,7 +507,7 @@ class ProviderCheckpointManager:
             directories, key=lambda item: (-len(item[0].parts), item[0].as_posix())
         ):
             target = staging / relative
-            os.chmod(target, raw["mode"], follow_symlinks=False)
+            _chmod_no_follow(target, raw["mode"], directory=True)
             os.utime(target, ns=(raw["mtime_ns"], raw["mtime_ns"]), follow_symlinks=False)
 
     def _replace_provider_home(self, provider_home: Path, staging: Path) -> None:
@@ -631,7 +652,7 @@ class ProviderCheckpointManager:
                     entry = _entry_metadata(child_relative, info, "directory")
                     entries.append(entry)
                     visit(child_relative)
-                    os.chmod(target, entry["mode"], follow_symlinks=False)
+                    _chmod_no_follow(target, entry["mode"], directory=True)
                     os.utime(
                         target,
                         ns=(entry["mtime_ns"], entry["mtime_ns"]),
@@ -657,7 +678,7 @@ class ProviderCheckpointManager:
                             "provider_state_checkpoint_failed",
                             f"provider state changed while saving: {child_relative.as_posix()}",
                         )
-                    os.chmod(target, stat.S_IMODE(info.st_mode), follow_symlinks=False)
+                    _chmod_no_follow(target, stat.S_IMODE(info.st_mode), directory=False)
                     os.utime(
                         target,
                         ns=(info.st_mtime_ns, info.st_mtime_ns),
