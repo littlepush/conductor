@@ -41,7 +41,7 @@ def task_body(*, session_id: UUID = SESSION_ID, seq: int = 1) -> dict:
             "endpoint_id": str(uuid4()),
             "revision": 1,
             "auth_mode": "token",
-            "protocol": "openai",
+            "protocol": "openai_responses",
             "base_url": "https://llm.example.test/v1",
             "api_key": "secret",
         },
@@ -207,6 +207,27 @@ async def test_managed_put_rejects_shared_or_other_provider_home(podium_config):
 
     assert response.status == 400
     assert "provider_home" in payload["error"]["message"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("auth_mode", ["oauth", "account", "device_code"])
+async def test_managed_put_rejects_account_authentication_before_admission(
+    podium_config, auth_mode
+):
+    service = FakeManagedService()
+    body = task_body()
+    body["llm"]["auth_mode"] = auth_mode
+    async with client_for(podium_config, service) as client:
+        response = await client.put(
+            f"/api/managed/v1/tasks/{uuid4()}",
+            json=body,
+            headers=headers(epoch=4),
+        )
+        payload = await response.json()
+
+    assert response.status == 400
+    assert payload["error"]["code"] == "unsupported_auth_mode"
+    assert service.rows == {}
 
 
 @pytest.mark.asyncio

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 
 from baton.catalog import BinaryResolution, ProviderEntry, resolve_provider_binary
@@ -60,6 +61,12 @@ def probe_install(entry: ProviderEntry) -> InstallProbe:
                 f"auth_probe={entry.auth_probe} for provider {entry.name} is not supported"
             )
         if not logged_in:
+            if os.environ.get("CONDUCTOR_MANAGED_AUTH_MODE") == "token":
+                return InstallProbe(
+                    ok=False,
+                    detail=f"managed token authentication is unavailable ({reason})",
+                    binary=resolution,
+                )
             return InstallProbe(
                 ok=False,
                 detail=f"installed but not logged in; run {login_command} first ({reason})",

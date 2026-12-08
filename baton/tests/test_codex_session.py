@@ -321,6 +321,29 @@ def test_native_model_id_variants() -> None:
     assert _native_model_id("account:plan/gpt-x") == "gpt-x"
 
 
+def test_managed_codex_args_pin_token_endpoint() -> None:
+    """Managed Codex receives explicit endpoint and token-source overrides."""
+
+    from baton.providers.codex.session import managed_codex_args
+
+    args = managed_codex_args(
+        {
+            "CONDUCTOR_MANAGED_AUTH_MODE": "token",
+            "CONDUCTOR_MANAGED_PROVIDER": "codex",
+            "CONDUCTOR_MANAGED_BASE_URL": "https://llm.example.test/v1",
+            "CONDUCTOR_MANAGED_MODEL": "gpt-enterprise",
+            "CONDUCTOR_MANAGED_PROTOCOL": "openai_responses",
+        }
+    )
+
+    values = [args[index + 1] for index, value in enumerate(args[:-1]) if value == "-c"]
+    assert 'model_provider="enterprise"' in values
+    assert 'model="gpt-enterprise"' in values
+    assert 'model_providers.enterprise.base_url="https://llm.example.test/v1"' in values
+    assert 'model_providers.enterprise.env_key="CONDUCTOR_LLM_API_KEY"' in values
+    assert "model_providers.enterprise.requires_openai_auth=false" in values
+
+
 @pytest.mark.asyncio
 async def test_turn_start_sends_sandbox_policy(workdir: str, codex_shim: Path) -> None:
     """Test that turn start sends sandbox policy."""

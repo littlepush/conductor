@@ -13,6 +13,7 @@ from podium.appkeys import KEY_METADATA, KEY_STORE, KEY_TURN_MANAGER
 from podium.managed_service import ManagedService
 from podium.managed_store import ManagedConflict
 from podium.metadata_service import CollectResult, MetadataCollectError
+from podium.provider_auth import ProviderAuthError, ProviderAuthPreparation
 from podium.provider_checkpoint import (
     CheckpointArtifact,
     CheckpointReference,
@@ -289,6 +290,7 @@ class FakeMetadata:
         self.entry = entry
         self.error = error
         self.delay = delay
+        self.isolated_env: dict[str, str] | None = None
 
     async def collect(self, _provider):
         if self.delay:
@@ -297,8 +299,18 @@ class FakeMetadata:
             raise self.error
         return CollectResult(cache_status="hit", envelope=self.entry)
 
+    async def collect_isolated(self, _provider, *, env):
+        self.isolated_env = dict(env)
+        if self.delay:
+            await asyncio.sleep(self.delay)
+        if self.error is not None:
+            raise self.error
+        return CollectResult(cache_status="miss", envelope=self.entry)
 
-def make_service(managed_store: FakeManagedStore, *, metadata=None, provider_state=None):
+
+def make_service(
+    managed_store: FakeManagedStore, *, metadata=None, provider_state=None, provider_auth=None
+):
     app = web.Application()
     local_store = FakeLocalStore()
     manager = FakeManager(local_store)
@@ -306,7 +318,16 @@ def make_service(managed_store: FakeManagedStore, *, metadata=None, provider_sta
     app[KEY_TURN_MANAGER] = manager
     if metadata is not None:
         app[KEY_METADATA] = metadata
-    return ManagedService(app, managed_store, provider_state), local_store, manager
+    return (
+        ManagedService(
+            app,
+            managed_store,
+            provider_state,
+            provider_auth=provider_auth,
+        ),
+        local_store,
+        manager,
+    )
 
 
 class FakeProviderState:
@@ -341,6 +362,110 @@ class FakeProviderState:
                 },
             ),
         )
+
+
+class FakeProviderAuth:
+    def prepare(self, **_values):
+        return ProviderAuthPreparation(
+            environment={"CONDUCTOR_LLM_API_KEY": "session-token"},
+            removed_environment=frozenset({"PODIUM_MANAGED_DATABASE_URL"}),
+            runtime_model="enterprise/runtime-model",
+        )
+
+
+class MissingProviderAuth:
+    def prepare(self, **_values):
+        raise ProviderAuthError("provider_auth_missing", "managed provider token is missing")
+
+
+@pytest.mark.asyncio
+async def test_managed_authentication_is_attached_to_one_turn_context():
+    deadline = (datetime.now(UTC) + timedelta(milliseconds=30)).isoformat()
+    managed_store = FakeManagedStore(deadline_at=deadline)
+    service, _local, manager = make_service(
+        managed_store,
+        provider_state=FakeProviderState(),
+        provider_auth=FakeProviderAuth(),
+    )
+    body = task_body(deadline)
+    body["llm"] = {
+        "endpoint_id": str(uuid4()),
+        "revision": 1,
+        "auth_mode": "token",
+        "protocol": "openai_responses",
+        "base_url": "https://llm.example.test/v1",
+        "api_key": "session-token",
+    }
+
+    await service._launch(managed_store.row["operation_id"], body, 2)
+
+    assert manager.context is not None
+    assert manager.context.spawn_env["CONDUCTOR_LLM_API_KEY"] == "session-token"
+    assert manager.context.removed_environment == frozenset({"PODIUM_MANAGED_DATABASE_URL"})
+
+
+@pytest.mark.asyncio
+async def test_agent_metadata_uses_the_session_token_environment(monkeypatch):
+    monkeypatch.setenv("PODIUM_MANAGED_DATABASE_URL", "postgresql://private")
+    deadline = (datetime.now(UTC) + timedelta(milliseconds=30)).isoformat()
+    managed_store = FakeManagedStore(deadline_at=deadline)
+    metadata = FakeMetadata(
+        {
+            "provider": "fake",
+            "ok": True,
+            "agents": [{"id": "build", "kind": "primary"}],
+        }
+    )
+    service, _local, manager = make_service(
+        managed_store,
+        provider_state=FakeProviderState(),
+        provider_auth=FakeProviderAuth(),
+        metadata=metadata,
+    )
+    body = task_body(deadline)
+    body["agent"] = "build"
+    body["llm"] = {
+        "endpoint_id": str(uuid4()),
+        "revision": 1,
+        "auth_mode": "token",
+        "protocol": "openai_responses",
+        "base_url": "https://llm.example.test/v1",
+        "api_key": "session-token",
+    }
+
+    await service._launch(managed_store.row["operation_id"], body, 2)
+
+    assert manager.start_calls == 1
+    assert metadata.isolated_env is not None
+    assert metadata.isolated_env["CONDUCTOR_LLM_API_KEY"] == "session-token"
+    assert metadata.isolated_env["HOME"] == "/runtime/provider-home/home"
+    assert "PODIUM_MANAGED_DATABASE_URL" not in metadata.isolated_env
+
+
+@pytest.mark.asyncio
+async def test_authentication_failure_finishes_without_starting_provider():
+    deadline = (datetime.now(UTC) + timedelta(seconds=5)).isoformat()
+    managed_store = FakeManagedStore(deadline_at=deadline)
+    service, _local, manager = make_service(
+        managed_store,
+        provider_state=FakeProviderState(),
+        provider_auth=MissingProviderAuth(),
+    )
+    body = task_body(deadline)
+    body["llm"] = {
+        "endpoint_id": str(uuid4()),
+        "revision": 1,
+        "auth_mode": "token",
+        "protocol": "openai_responses",
+        "base_url": "https://llm.example.test/v1",
+    }
+
+    await service._launch(managed_store.row["operation_id"], body, 2)
+
+    assert manager.start_calls == 0
+    assert managed_store.row["state"] == "failed"
+    assert managed_store.row["processes_reaped"] is True
+    assert managed_store.row["error_code"] == "provider_auth_missing"
 
 
 @pytest.mark.asyncio

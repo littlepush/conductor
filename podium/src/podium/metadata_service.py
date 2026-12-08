@@ -40,6 +40,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -200,6 +201,24 @@ class MetadataService:
         finally:
             self._inflight.pop(key, None)
 
+    async def collect_isolated(self, provider: str, *, env: Mapping[str, str]) -> CollectResult:
+        """Collect provider metadata with one managed session environment.
+
+        Isolated results are not cached because their model and agent catalog
+        belongs to one endpoint snapshot and must not be shared with another
+        session.
+        """
+
+        envelope = await self._spawn_collect(provider, env=env)
+        entries = [
+            entry
+            for entry in envelope.get("providers", [])
+            if isinstance(entry, dict) and entry.get("provider") == provider
+        ]
+        if not entries:
+            raise MetadataEntryNotFoundError(provider)
+        return CollectResult(cache_status="miss", envelope=entries[0])
+
     async def collect_full(self) -> CollectResult:
         """Collect every catalog provider in parallel and return the assembled envelope.
 
@@ -324,11 +343,12 @@ class MetadataService:
         """
         return [self._baton_exec, "metadata", provider, "--json"]
 
-    async def _spawn_collect(self, provider: str) -> dict:
+    async def _spawn_collect(self, provider: str, *, env: Mapping[str, str] | None = None) -> dict:
         try:
             proc = await self._baton_limiter.spawn(
                 "metadata",
                 *self.build_argv(provider),
+                env=dict(env) if env is not None else None,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
             )

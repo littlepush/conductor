@@ -121,6 +121,8 @@ class ActiveTurn:
     # Per-turn native provider directories. Managed execution sets these after
     # restoring the selected provider checkpoint and before any process starts.
     spawn_env: dict[str, str] = field(default_factory=dict, repr=False)
+    # Managed jobs remove Podium and Site credentials inherited by the parent.
+    removed_environment: frozenset[str] = field(default_factory=frozenset, repr=False)
 
     first_token_timeout_seconds: float | None = None
     event_gap_timeout_seconds: float | None = None
@@ -402,9 +404,14 @@ class JobRunner:
         """Spawn the baton subprocess (injecting the job-level token). On failure returns (None, error message)."""
         if getattr(ctx, "stop_requested", False):
             return None, None
+        removed_environment = getattr(ctx, "removed_environment", frozenset())
+        inherited_environment = {**os.environ, **self._spawn_env}
         env = {
-            **os.environ,
-            **self._spawn_env,
+            **{
+                key: value
+                for key, value in inherited_environment.items()
+                if key not in removed_environment
+            },
             **getattr(ctx, "spawn_env", {}),
             "BATON_AUTH_TOKEN": ctx.token,
         }

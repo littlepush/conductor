@@ -6,7 +6,9 @@ import asyncio
 import contextlib
 import json
 import logging
+import os
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
@@ -15,6 +17,11 @@ from podium.ids import now_ts
 from podium.managed_store import TERMINAL_STATES, ManagedConflict, ManagedStore, request_hash
 from podium.metadata_service import MetadataCollectError
 from podium.postgres_store import runtime_owner_scope
+from podium.provider_auth import (
+    ManagedProviderAuth,
+    ProviderAuthError,
+    ProviderAuthPreparation,
+)
 from podium.provider_checkpoint import ProviderCheckpointManager, ProviderStateError
 
 logger = logging.getLogger("podium.managed")
@@ -30,10 +37,12 @@ class ManagedService:
         app,
         managed_store: ManagedStore,
         provider_state: ProviderCheckpointManager | None = None,
+        provider_auth: ManagedProviderAuth | None = None,
     ) -> None:
         self.app = app
         self.store = managed_store
         self.provider_state = provider_state
+        self.provider_auth = provider_auth
         self._tasks: dict[str, asyncio.Task] = {}
         self._operation_locks: dict[str, asyncio.Lock] = {}
         self._recovery_task: asyncio.Task | None = None
@@ -119,14 +128,27 @@ class ManagedService:
             )
         return session_id
 
-    async def _agent_validation_error(self, body: dict[str, Any]) -> tuple[str, str] | None:
+    async def _agent_validation_error(
+        self,
+        body: dict[str, Any],
+        auth: ProviderAuthPreparation | None = None,
+        spawn_env: dict[str, str] | None = None,
+    ) -> tuple[str, str] | None:
         agent = body.get("agent")
         if agent is None:
             return None
         from podium.appkeys import KEY_METADATA
 
         try:
-            result = await self.app[KEY_METADATA].collect(body["provider"])
+            if auth is None:
+                result = await self.app[KEY_METADATA].collect(body["provider"])
+            else:
+                isolated_env = auth.subprocess_environment(os.environ)
+                isolated_env.update(spawn_env or {})
+                result = await self.app[KEY_METADATA].collect_isolated(
+                    body["provider"],
+                    env=isolated_env,
+                )
         except MetadataCollectError as exc:
             return "agent_metadata_unavailable", exc.message
         entry = result.envelope
@@ -176,6 +198,7 @@ class ManagedService:
                 await self.cancel(operation_id, "deadline_exceeded")
                 return
             spawn_env: dict[str, str] = {}
+            auth_preparation: ProviderAuthPreparation | None = None
             if self.provider_state is not None:
                 await self.store.set_phase(operation_id, owner_epoch, "restoring")
                 reference = await self.store.checkpoint_reference(operation_id, owner_epoch)
@@ -192,7 +215,16 @@ class ManagedService:
                     bindings=restored.bindings,
                 )
                 spawn_env = self.provider_state.environment(str(row["site_session_id"]))
-            agent_error = await self._agent_validation_error(body)
+            if self.provider_auth is not None:
+                auth_preparation = self.provider_auth.prepare(
+                    provider_home=Path(body["provider_home"]),
+                    workdir=Path(body["workdir"]),
+                    provider=body["provider"],
+                    model=body["model"],
+                    llm=body.get("llm") if isinstance(body.get("llm"), dict) else {},
+                )
+                spawn_env.update(auth_preparation.environment)
+            agent_error = await self._agent_validation_error(body, auth_preparation, spawn_env)
             if agent_error is not None:
                 code, message = agent_error
                 await self.store.update_operation(
@@ -219,10 +251,16 @@ class ManagedService:
                 prompt_blocks=[{"type": "text", "text": body["text"]}],
                 agent=body.get("agent"),
                 thought_level=body.get("thought_level"),
-                model=body["model"],
+                model=(
+                    auth_preparation.runtime_model
+                    if auth_preparation is not None
+                    else body["model"]
+                ),
                 turn_id=row["turn_id"],
             )
             ctx.spawn_env = spawn_env
+            if auth_preparation is not None:
+                ctx.removed_environment = auth_preparation.removed_environment
             async with self._operation_lock(operation_id):
                 if deadline <= datetime.now(UTC):
                     await self.store.cancel(operation_id, "deadline_exceeded")
@@ -256,6 +294,19 @@ class ManagedService:
                 and self.provider_state is not None
             ):
                 await self._checkpoint_only(operation_id, owner_epoch)
+        except ProviderAuthError as exc:
+            logger.warning(
+                "managed operation %s provider authentication failed: %s", operation_id, exc
+            )
+            with contextlib.suppress(ManagedConflict):
+                await self.store.update_operation(
+                    operation_id,
+                    owner_epoch,
+                    state="failed",
+                    processes_reaped=True,
+                    error_code=exc.code,
+                    error_message=str(exc),
+                )
         except ProviderStateError as exc:
             logger.warning("managed operation %s provider state failed: %s", operation_id, exc)
             with contextlib.suppress(ManagedConflict):

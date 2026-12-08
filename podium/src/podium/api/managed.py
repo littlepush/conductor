@@ -99,13 +99,22 @@ def _validate_task(body: dict[str, Any]) -> str | None:
         return "llm must be an object"
     if not _uuid(llm.get("endpoint_id")):
         return "llm.endpoint_id must be a UUID"
-    if not isinstance(llm.get("revision"), int) or isinstance(llm.get("revision"), bool):
-        return "llm.revision must be an integer"
+    if (
+        not isinstance(llm.get("revision"), int)
+        or isinstance(llm.get("revision"), bool)
+        or llm["revision"] < 1
+    ):
+        return "llm.revision must be a positive integer"
     if llm.get("auth_mode") != "token":
         return "llm.auth_mode must be token"
-    for name in ("protocol", "base_url", "api_key"):
+    for name in ("protocol", "base_url"):
         if not isinstance(llm.get(name), str) or not llm[name].strip():
             return f"llm.{name} must be a non-empty string"
+    api_key = llm.get("api_key")
+    if api_key is not None and not isinstance(api_key, str):
+        return "llm.api_key must be a string when present"
+    if isinstance(api_key, str) and len(api_key.encode("utf-8")) > 8192:
+        return "llm.api_key must not exceed 8192 UTF-8 bytes"
     return None
 
 
@@ -168,6 +177,13 @@ async def put_task(request: web.Request) -> web.Response:
     body = await _json(request)
     if body is None:
         return _error(400, "bad_request", "request body must be a JSON object")
+    llm = body.get("llm")
+    if isinstance(llm, dict) and llm.get("auth_mode") != "token":
+        return _error(
+            400,
+            "unsupported_auth_mode",
+            "managed providers only accept token authentication",
+        )
     message = _validate_task(body)
     if message:
         return _error(400, "bad_request", message)

@@ -120,6 +120,7 @@ from podium.managed_store import ManagedIdentity, ManagedStore
 from podium.metadata_refresher import MetadataRefresher
 from podium.metadata_service import MetadataService
 from podium.postgres_store import PostgresDatabase
+from podium.provider_auth import ManagedProviderAuth
 from podium.provider_checkpoint import ProviderCheckpointManager
 from podium.provider_monitor import ProviderMonitor
 from podium.provisioning import ProvisioningService
@@ -338,6 +339,7 @@ async def _lifecycle(app: web.Application) -> None:
             app,
             managed_store,
             provider_state=ProviderCheckpointManager(),
+            provider_auth=ManagedProviderAuth(),
         )
         await managed_service.recover()
         app[KEY_MANAGED_SERVICE] = managed_service
@@ -371,7 +373,7 @@ async def _lifecycle(app: web.Application) -> None:
     cleanup_task = asyncio.create_task(_staging_cleanup_loop(upload_store))
 
     monitor: ProviderMonitor | None = None
-    if config.provider_monitor_enabled:
+    if config.provider_monitor_enabled and not config.managed_mode:
         monitor = ProviderMonitor(
             baton_exec=config.baton_exec,
             bus=bus,
@@ -380,7 +382,7 @@ async def _lifecycle(app: web.Application) -> None:
         )
         metadata_refresher.start()
         monitor.start()
-    else:
+    elif not config.managed_mode:
         metadata_refresher.start()
     yield
     # Shutdown order (§6.7): reap baton children first (SIGTERM + reap within 10s), then close the database

@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
+import os
 import re
 import time
 from dataclasses import replace
@@ -72,6 +74,40 @@ _FORCE_BLOCKING_QUESTION_ARGS: tuple[str, ...] = (
     "-c",
     "features.default_mode_request_user_input=true",
 )
+
+_MANAGED_AUTH_MODE_ENV = "CONDUCTOR_MANAGED_AUTH_MODE"
+_MANAGED_PROVIDER_ENV = "CONDUCTOR_MANAGED_PROVIDER"
+_MANAGED_BASE_URL_ENV = "CONDUCTOR_MANAGED_BASE_URL"
+_MANAGED_MODEL_ENV = "CONDUCTOR_MANAGED_MODEL"
+_MANAGED_PROTOCOL_ENV = "CONDUCTOR_MANAGED_PROTOCOL"
+
+
+def managed_codex_args(environment: dict[str, str] | None = None) -> list[str]:
+    """Build explicit Codex overrides for one managed token session."""
+
+    values = environment if environment is not None else os.environ
+    if (
+        values.get(_MANAGED_AUTH_MODE_ENV) != "token"
+        or values.get(_MANAGED_PROVIDER_ENV) != "codex"
+    ):
+        return []
+    base_url = values.get(_MANAGED_BASE_URL_ENV, "")
+    model = values.get(_MANAGED_MODEL_ENV, "")
+    if not base_url or not model or values.get(_MANAGED_PROTOCOL_ENV) != "openai_responses":
+        raise StartupCheckError("managed Codex endpoint configuration is incomplete")
+    overrides = (
+        ("model_provider", "enterprise"),
+        ("model", model),
+        ("model_providers.enterprise.name", "Enterprise"),
+        ("model_providers.enterprise.base_url", base_url),
+        ("model_providers.enterprise.wire_api", "responses"),
+        ("model_providers.enterprise.env_key", "CONDUCTOR_LLM_API_KEY"),
+    )
+    result: list[str] = []
+    for key, value in overrides:
+        result.extend(("-c", f"{key}={json.dumps(value, ensure_ascii=False)}"))
+    result.extend(("-c", "model_providers.enterprise.requires_openai_auth=false"))
+    return result
 
 
 _USER_AGENT_VERSION = re.compile(r"/(\d+\.\d+\.\d+\S*)")
@@ -142,7 +178,11 @@ class CodexProvider:
         command = self._entry.command
         transport = AgentTransport(
             command=command,
-            args=[*_FORCE_BLOCKING_QUESTION_ARGS, *self._entry.args],
+            args=[
+                *_FORCE_BLOCKING_QUESTION_ARGS,
+                *managed_codex_args(),
+                *self._entry.args,
+            ],
             cwd=workdir,
             on_line=lambda message: rpc.handle_message(message),
             on_malformed=lambda raw: rpc.handle_malformed(raw),
