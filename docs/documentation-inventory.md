@@ -6,6 +6,8 @@ Current repository documentation must be written in formal English. Historical c
 
 The retained Baton README, provider reference, architecture, metadata protocol, and report protocol include the Pi native RPC provider. No additional repository document was created for that provider.
 
+The root `README.md` is also the operator entry point for the official managed runtime base image contract. It defines immutable-digest selection, protected runtime paths, Token handling, enterprise image inheritance, and the related image and provider errors. Detailed Podium and provider behavior remains in the retained Podium architecture and Baton provider documents.
+
 ## Baseline disposition
 
 | Baseline path | Destination and treatment |
