@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from uuid import uuid4
 
 import pytest
@@ -10,7 +11,11 @@ from aiohttp import web
 
 from podium.api.turns import HumanInputResult
 from podium.appkeys import KEY_METADATA, KEY_STORE, KEY_TURN_MANAGER
-from podium.managed_service import ManagedService
+from podium.managed_service import (
+    ManagedService,
+    ManagedWorkdirError,
+    _prepare_managed_workdir,
+)
 from podium.managed_store import ManagedConflict
 from podium.metadata_service import CollectResult, MetadataCollectError
 from podium.provider_auth import ProviderAuthError, ProviderAuthPreparation
@@ -278,6 +283,84 @@ def task_body(deadline_at: str) -> dict:
         "provider_home": "/runtime/provider-home",
         "deadline_at": deadline_at,
     }
+
+
+def test_private_managed_workdir_is_created(tmp_path: Path) -> None:
+    data_root = tmp_path / "data"
+    data_root.mkdir()
+    session_id = str(uuid4())
+    workdir = data_root / "sessions" / session_id / "workspace"
+
+    prepared = _prepare_managed_workdir(
+        {
+            "site_session_id": session_id,
+            "workspace_kind": "private",
+            "workdir": str(workdir),
+        },
+        data_root=data_root,
+    )
+
+    assert prepared == str(workdir)
+    assert workdir.is_dir()
+
+
+def test_private_managed_workdir_does_not_follow_symbolic_links(tmp_path: Path) -> None:
+    data_root = tmp_path / "data"
+    sessions = data_root / "sessions"
+    sessions.mkdir(parents=True)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    session_id = str(uuid4())
+    (sessions / session_id).symlink_to(outside, target_is_directory=True)
+
+    with pytest.raises(ManagedWorkdirError, match="symbolic links"):
+        _prepare_managed_workdir(
+            {
+                "site_session_id": session_id,
+                "workspace_kind": "private",
+                "workdir": str(sessions / session_id / "workspace"),
+            },
+            data_root=data_root,
+        )
+
+    assert not (outside / "workspace").exists()
+
+
+def test_shared_managed_workdir_must_exist_inside_data(tmp_path: Path) -> None:
+    data_root = tmp_path / "data"
+    shared = data_root / "teams" / "alpha"
+    shared.mkdir(parents=True)
+    session_id = str(uuid4())
+    body = {
+        "site_session_id": session_id,
+        "workspace_kind": "shared",
+        "workdir": str(shared),
+    }
+
+    assert _prepare_managed_workdir(body, data_root=data_root) == str(shared)
+
+    body["workdir"] = str(data_root / "teams" / "missing")
+    with pytest.raises(ManagedWorkdirError, match="existing directory"):
+        _prepare_managed_workdir(body, data_root=data_root)
+
+
+def test_shared_managed_workdir_rejects_symbolic_link_escape(tmp_path: Path) -> None:
+    data_root = tmp_path / "data"
+    data_root.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    linked = data_root / "linked"
+    linked.symlink_to(outside, target_is_directory=True)
+
+    with pytest.raises(ManagedWorkdirError, match="outside managed storage"):
+        _prepare_managed_workdir(
+            {
+                "site_session_id": str(uuid4()),
+                "workspace_kind": "shared",
+                "workdir": str(linked),
+            },
+            data_root=data_root,
+        )
 
 
 class FakeMetadata:

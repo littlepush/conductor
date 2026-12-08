@@ -34,6 +34,7 @@ def task_body(*, session_id: UUID = SESSION_ID, seq: int = 1) -> dict:
         "model": "gpt-test",
         "agent": None,
         "thought_level": None,
+        "workspace_kind": "shared",
         "workdir": "/workspace/project",
         "provider_home": f"/run/conductor/sessions/{session_id}/provider-home",
         "deadline_at": "2030-01-01T00:00:00Z",
@@ -207,6 +208,24 @@ async def test_managed_put_rejects_shared_or_other_provider_home(podium_config):
 
     assert response.status == 400
     assert "provider_home" in payload["error"]["message"]
+
+
+@pytest.mark.asyncio
+async def test_managed_put_requires_workspace_kind(podium_config):
+    service = FakeManagedService()
+    body = task_body()
+    del body["workspace_kind"]
+    async with client_for(podium_config, service) as client:
+        response = await client.put(
+            f"/api/managed/v1/tasks/{uuid4()}",
+            json=body,
+            headers=headers(epoch=4),
+        )
+        payload = await response.json()
+
+    assert response.status == 400
+    assert payload["error"]["message"] == "workspace_kind must be private or shared"
+    assert service.rows == {}
 
 
 @pytest.mark.asyncio

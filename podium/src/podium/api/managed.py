@@ -72,6 +72,8 @@ def _validate_task(body: dict[str, Any]) -> str | None:
             return f"{name} must be a non-empty string"
     if not _uuid(body["site_session_id"]):
         return "site_session_id must be a UUID"
+    if body.get("workspace_kind") not in {"private", "shared"}:
+        return "workspace_kind must be private or shared"
     if body.get("podium_session_id") is not None and (
         not isinstance(body["podium_session_id"], str) or not body["podium_session_id"].strip()
     ):

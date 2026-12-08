@@ -27,6 +27,77 @@ from podium.provider_checkpoint import ProviderCheckpointManager, ProviderStateE
 logger = logging.getLogger("podium.managed")
 
 BOOT_RECOVERY_INTERVAL_SECONDS = 1.0
+_DATA_ROOT = Path("/data")
+
+
+class ManagedWorkdirError(Exception):
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+
+
+def _prepare_managed_workdir(body: dict[str, Any], *, data_root: Path = _DATA_ROOT) -> str:
+    """Create a private workdir or validate a shared workdir on managed storage."""
+
+    kind = body.get("workspace_kind")
+    raw_workdir = body.get("workdir")
+    site_session_id = body.get("site_session_id")
+    if kind not in {"private", "shared"} or not isinstance(raw_workdir, str):
+        raise ManagedWorkdirError("workdir_invalid", "managed workdir declaration is invalid")
+    if not isinstance(site_session_id, str):
+        raise ManagedWorkdirError("workdir_invalid", "managed session identity is invalid")
+
+    try:
+        resolved_root = data_root.resolve(strict=True)
+    except (OSError, RuntimeError) as exc:
+        raise ManagedWorkdirError("workdir_unavailable", "managed storage is unavailable") from exc
+    if not resolved_root.is_dir():
+        raise ManagedWorkdirError("workdir_unavailable", "managed storage is unavailable")
+
+    requested = Path(raw_workdir)
+    if kind == "private":
+        expected = data_root / "sessions" / site_session_id / "workspace"
+        if requested != expected:
+            raise ManagedWorkdirError(
+                "workdir_invalid", "private workdir does not match the managed session"
+            )
+        private_directories = (
+            (data_root / "sessions", resolved_root / "sessions"),
+            (
+                data_root / "sessions" / site_session_id,
+                resolved_root / "sessions" / site_session_id,
+            ),
+            (expected, resolved_root / "sessions" / site_session_id / "workspace"),
+        )
+        for directory, resolved_expected in private_directories:
+            try:
+                directory.mkdir(mode=0o700, exist_ok=True)
+                resolved = directory.resolve(strict=True)
+            except (OSError, RuntimeError) as exc:
+                raise ManagedWorkdirError(
+                    "workdir_unavailable", "private workdir could not be created"
+                ) from exc
+            if not resolved.is_dir() or resolved != resolved_expected:
+                raise ManagedWorkdirError(
+                    "workdir_invalid", "private workdir must not contain symbolic links"
+                )
+        return str(resolved_expected)
+
+    try:
+        resolved = requested.resolve(strict=True)
+    except (OSError, RuntimeError) as exc:
+        raise ManagedWorkdirError(
+            "workdir_unavailable", "shared workdir must be an existing directory"
+        ) from exc
+    if not resolved.is_dir():
+        raise ManagedWorkdirError(
+            "workdir_unavailable", "shared workdir must be an existing directory"
+        )
+    if resolved == resolved_root or resolved_root not in resolved.parents:
+        raise ManagedWorkdirError(
+            "workdir_invalid", "shared workdir resolves outside managed storage"
+        )
+    return str(resolved)
 
 
 class ManagedService:
@@ -197,6 +268,8 @@ class ManagedService:
             if deadline <= datetime.now(UTC):
                 await self.cancel(operation_id, "deadline_exceeded")
                 return
+            if "workspace_kind" in body:
+                body = {**body, "workdir": _prepare_managed_workdir(body)}
             spawn_env: dict[str, str] = {}
             auth_preparation: ProviderAuthPreparation | None = None
             if self.provider_state is not None:
@@ -294,6 +367,17 @@ class ManagedService:
                 and self.provider_state is not None
             ):
                 await self._checkpoint_only(operation_id, owner_epoch)
+        except ManagedWorkdirError as exc:
+            logger.warning("managed operation %s workdir failed: %s", operation_id, exc)
+            with contextlib.suppress(ManagedConflict):
+                await self.store.update_operation(
+                    operation_id,
+                    owner_epoch,
+                    state="failed",
+                    processes_reaped=True,
+                    error_code=exc.code,
+                    error_message=str(exc),
+                )
         except ProviderAuthError as exc:
             logger.warning(
                 "managed operation %s provider authentication failed: %s", operation_id, exc
