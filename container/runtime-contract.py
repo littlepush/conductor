@@ -20,6 +20,8 @@ BATON_PATH = CONTRACT_ROOT / "baton/baton"
 CODEX_PATH = CONTRACT_ROOT / "providers/codex"
 OPENCODE_PATH = CONTRACT_ROOT / "providers/opencode"
 AUTH_PATH = CONTRACT_ROOT / "auth/token-auth"
+CODEX_AUTH_PATH = CONTRACT_ROOT / "auth/codex"
+OPENCODE_AUTH_PATH = CONTRACT_ROOT / "auth/opencode"
 REQUIRED_PATHS = frozenset(
     {
         str(ENTRYPOINT_PATH),
@@ -28,6 +30,8 @@ REQUIRED_PATHS = frozenset(
         str(CODEX_PATH),
         str(OPENCODE_PATH),
         str(AUTH_PATH),
+        str(CODEX_AUTH_PATH),
+        str(OPENCODE_AUTH_PATH),
         str(CONTRACT_ROOT / "bin/runtime-contract.py"),
     }
 )

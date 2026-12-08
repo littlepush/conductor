@@ -1,9 +1,23 @@
 #!/bin/sh
 set -eu
 
-if [ "$#" -ne 1 ] || [ "$1" != "check" ]; then
-    echo "usage: token-auth check" >&2
+program=${0##*/}
+case "$program" in
+    codex|opencode)
+        exec /opt/conductor/podium/podium managed-provider-auth exec "$program" -- "$@"
+        ;;
+esac
+
+if [ "$#" -ne 1 ]; then
+    echo "usage: token-auth check|prepare" >&2
     exit 2
 fi
-
-exec /opt/conductor/podium/podium managed-runtime-capability
+case "$1" in
+    check|prepare)
+        exec /opt/conductor/podium/podium managed-provider-auth "$1"
+        ;;
+    *)
+        echo "usage: token-auth check|prepare" >&2
+        exit 2
+        ;;
+esac

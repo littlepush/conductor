@@ -19,7 +19,7 @@ import asyncio
 import json
 import sys
 
-from podium import __version__
+from podium import __version__, provider_auth_cli
 from podium.config import (
     DEFAULT_BATON_EXEC,
     DEFAULT_HOST,
@@ -48,6 +48,13 @@ def build_parser() -> argparse.ArgumentParser:
         "managed-runtime-capability",
         help=argparse.SUPPRESS,
     )
+    provider_auth_parser = subparsers.add_parser(
+        "managed-provider-auth",
+        help=argparse.SUPPRESS,
+    )
+    provider_auth_parser.add_argument("auth_command", choices=("check", "prepare", "exec"))
+    provider_auth_parser.add_argument("provider", nargs="?")
+    provider_auth_parser.add_argument("provider_args", nargs=argparse.REMAINDER)
 
     serve_parser = subparsers.add_parser("serve", help="Start the podium server (HTTP + WebSocket)")
     serve_parser.add_argument(
@@ -111,6 +118,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "managed-runtime-capability":
         print(json.dumps(managed_runtime_capability(), separators=(",", ":"), sort_keys=True))
         return 0
+    if args.command == "managed-provider-auth":
+        provider_args = args.provider_args
+        if provider_args[:1] == ["--"]:
+            provider_args = provider_args[1:]
+        return provider_auth_cli.run(args.auth_command, args.provider, provider_args)
     if args.command == "account":
         handlers = {
             "login": remote_cli.run_account_login,

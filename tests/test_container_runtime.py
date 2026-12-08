@@ -43,6 +43,8 @@ def _runtime_root(tmp_path: Path) -> Path:
         '"codex":["openai_responses"],"opencode":["openai_chat",'
         '"openai_responses"]},"runtime_contract_version":1}\'',
     )
+    (root / "auth/codex").symlink_to("token-auth")
+    (root / "auth/opencode").symlink_to("token-auth")
     _write_executable(root / "bin/runtime-start", "exit 0")
     (root / "bin").mkdir(parents=True, exist_ok=True)
     (root / "bin/runtime-contract.py").write_text("# verifier\n", encoding="utf-8")
@@ -73,6 +75,8 @@ def test_contract_generation_and_verification(tmp_path: Path) -> None:
     paths = {entry["path"] for entry in contract["files"]}
     assert "/opt/conductor/podium/podium" in paths
     assert "/opt/conductor/auth/token-auth" in paths
+    assert "/opt/conductor/auth/codex" in paths
+    assert "/opt/conductor/auth/opencode" in paths
     assert all(len(entry["sha256"]) == 64 for entry in contract["files"])
 
     module.verify_contract(root, data_root=data_root, runtime_root=runtime_root)
@@ -147,8 +151,9 @@ def test_official_entrypoint_enforces_managed_runtime_settings() -> None:
     entrypoint = (CONTAINER_DIR / "runtime-start").read_text(encoding="utf-8")
 
     assert "PODIUM_BATON_EXEC=/opt/conductor/baton/baton" in entrypoint
-    assert "BATON_PROVIDER_BIN_CODEX=/opt/conductor/providers/codex" in entrypoint
-    assert "BATON_PROVIDER_BIN_OPENCODE=/opt/conductor/providers/opencode" in entrypoint
+    assert "BATON_PROVIDER_BIN_CODEX=/opt/conductor/auth/codex" in entrypoint
+    assert "BATON_PROVIDER_BIN_OPENCODE=/opt/conductor/auth/opencode" in entrypoint
+    assert "PODIUM_PROVIDER_AUTH_EXEC=/opt/conductor/auth/token-auth" in entrypoint
     assert "PODIUM_AUTO_CONTINUE=0" in entrypoint
     assert "PODIUM_DATABASE_BACKEND=postgres" in entrypoint
     assert "PODIUM_MANAGED_MODE=1" in entrypoint
@@ -166,10 +171,21 @@ def test_dockerfile_installs_prebuilt_runtime_without_runtime_download() -> None
     assert "COPY dist/providers/opencode /opt/conductor/providers/opencode" in dockerfile
     assert "USER 10001:10001" in dockerfile
     assert 'ENTRYPOINT ["/opt/conductor/bin/runtime-start"]' in dockerfile
+    assert "ln -s token-auth /opt/conductor/auth/codex" in dockerfile
+    assert "ln -s token-auth /opt/conductor/auth/opencode" in dockerfile
     entrypoint = (CONTAINER_DIR / "runtime-start").read_text(encoding="utf-8")
     assert "curl" not in entrypoint
     assert "wget" not in entrypoint
     assert "pip install" not in entrypoint
+
+
+def test_authentication_component_prepares_and_starts_official_providers() -> None:
+    component = (CONTAINER_DIR / "token-auth").read_text(encoding="utf-8")
+
+    assert "check|prepare)" in component
+    assert 'managed-provider-auth "$1"' in component
+    assert 'managed-provider-auth exec "$program"' in component
+    assert "codex|opencode)" in component
 
 
 def test_contract_contains_no_environment_secret(tmp_path: Path) -> None:

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import sys
 import tomllib
 from pathlib import Path
 from uuid import uuid4
@@ -228,6 +229,36 @@ def test_tokens_stay_in_their_own_process_environment(tmp_path: Path) -> None:
     assert first.environment[LLM_API_KEY_ENV] == "token-one"
     assert second.environment[LLM_API_KEY_ENV] == "token-two"
     assert first.environment is not second.environment
+
+
+def test_protected_authentication_program_prepares_provider_config(tmp_path: Path) -> None:
+    helper = tmp_path / "token-auth"
+    podium_source = Path(__file__).resolve().parents[1] / "src"
+    helper.write_text(
+        f"#!{sys.executable}\n"
+        "import sys\n"
+        f"sys.path.insert(0, {str(podium_source)!r})\n"
+        "from podium.cli import main\n"
+        "raise SystemExit(main(['managed-provider-auth', 'prepare']))\n",
+        encoding="utf-8",
+    )
+    helper.chmod(0o755)
+    home = provider_home(tmp_path)
+
+    preparation = ManagedProviderAuth(helper_exec=helper).prepare(
+        provider_home=home,
+        workdir=tmp_path / "workspace",
+        provider="codex",
+        model="managed-model",
+        llm=llm(api_key="component-secret"),
+        parent_environment={"PODIUM_MANAGED_TOKEN": "private-runtime-token"},
+    )
+
+    config = tomllib.loads((home / "codex/config.toml").read_text(encoding="utf-8"))
+    assert config["model"] == "managed-model"
+    assert preparation.environment[LLM_API_KEY_ENV] == "component-secret"
+    assert "PODIUM_MANAGED_TOKEN" in preparation.removed_environment
+    assert "component-secret" not in (home / "codex/config.toml").read_text(encoding="utf-8")
 
 
 def test_project_cannot_redefine_managed_opencode_provider(tmp_path: Path) -> None:

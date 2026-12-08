@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 import tomllib
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -20,6 +21,8 @@ MANAGED_PROVIDER_ENV = "CONDUCTOR_MANAGED_PROVIDER"
 MANAGED_BASE_URL_ENV = "CONDUCTOR_MANAGED_BASE_URL"
 MANAGED_MODEL_ENV = "CONDUCTOR_MANAGED_MODEL"
 MANAGED_PROTOCOL_ENV = "CONDUCTOR_MANAGED_PROTOCOL"
+MANAGED_PROVIDER_HOME_ENV = "CONDUCTOR_MANAGED_PROVIDER_HOME"
+PROVIDER_AUTH_EXEC_ENV = "PODIUM_PROVIDER_AUTH_EXEC"
 
 AUTH_SNAPSHOT_NAME = ".conductor-token-auth.json"
 OPENCODE_CHAT_PACKAGE = "@opencode/ai/providers/openai-compatible"
@@ -448,6 +451,17 @@ def _opencode_config(provider_home: Path, workdir: Path, expected: dict[str, Any
 class ManagedProviderAuth:
     """Prepare token-only Codex and OpenCode processes without changing global state."""
 
+    def __init__(
+        self,
+        helper_exec: str | Path | None = None,
+        *,
+        use_environment: bool = True,
+    ) -> None:
+        configured = helper_exec
+        if configured is None and use_environment:
+            configured = os.environ.get(PROVIDER_AUTH_EXEC_ENV)
+        self.helper_exec = Path(configured) if configured else None
+
     def prepare(
         self,
         *,
@@ -459,6 +473,145 @@ class ManagedProviderAuth:
         parent_environment: Mapping[str, str] | None = None,
     ) -> ProviderAuthPreparation:
         """Validate one session snapshot and write credential-free provider config."""
+
+        if self.helper_exec is not None:
+            return self._prepare_external(
+                provider_home=provider_home,
+                workdir=workdir,
+                provider=provider,
+                model=model,
+                llm=llm,
+                parent_environment=parent_environment,
+            )
+        return self._prepare_local(
+            provider_home=provider_home,
+            workdir=workdir,
+            provider=provider,
+            model=model,
+            llm=llm,
+            parent_environment=parent_environment,
+        )
+
+    def _prepare_external(
+        self,
+        *,
+        provider_home: Path,
+        workdir: Path,
+        provider: str,
+        model: str,
+        llm: Mapping[str, Any],
+        parent_environment: Mapping[str, str] | None,
+    ) -> ProviderAuthPreparation:
+        """Ask the protected image component to prepare one provider process."""
+
+        helper = self.helper_exec
+        if helper is None or not helper.is_absolute() or not os.access(helper, os.X_OK):
+            raise ProviderAuthError(
+                "provider_auth_unsupported", "managed authentication component is unavailable"
+            )
+        parent = parent_environment if parent_environment is not None else os.environ
+        request = {
+            "provider_home": str(provider_home),
+            "workdir": str(workdir),
+            "provider": provider,
+            "model": model,
+            "llm": dict(llm),
+            "parent_environment_names": sorted(parent),
+        }
+        try:
+            completed = subprocess.run(
+                [str(helper), "prepare"],
+                input=json.dumps(request, separators=(",", ":")),
+                capture_output=True,
+                text=True,
+                timeout=15,
+                env={},
+                check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise ProviderAuthError(
+                "provider_auth_unsupported", "managed authentication component failed"
+            ) from exc
+        if len(completed.stdout) > 65536:
+            raise ProviderAuthError(
+                "provider_auth_unsupported", "managed authentication response is too large"
+            )
+        try:
+            response = json.loads(completed.stdout)
+        except json.JSONDecodeError as exc:
+            raise ProviderAuthError(
+                "provider_auth_unsupported", "managed authentication response is invalid"
+            ) from exc
+        if not isinstance(response, dict):
+            raise ProviderAuthError(
+                "provider_auth_unsupported", "managed authentication response is invalid"
+            )
+        if completed.returncode != 0 or response.get("ok") is not True:
+            error = response.get("error")
+            if isinstance(error, dict):
+                code = error.get("code")
+                message = error.get("message")
+                if isinstance(code, str) and isinstance(message, str):
+                    raise ProviderAuthError(code, message)
+            raise ProviderAuthError(
+                "provider_auth_unsupported", "managed authentication component rejected the task"
+            )
+        raw = response.get("preparation")
+        if not isinstance(raw, dict):
+            raise ProviderAuthError(
+                "provider_auth_unsupported", "managed authentication response is incomplete"
+            )
+        environment = raw.get("environment")
+        removed = raw.get("removed_environment")
+        runtime_model = raw.get("runtime_model")
+        expected_environment_keys = {
+            MANAGED_AUTH_MODE_ENV,
+            MANAGED_PROVIDER_ENV,
+            MANAGED_BASE_URL_ENV,
+            MANAGED_MODEL_ENV,
+            MANAGED_PROTOCOL_ENV,
+            MANAGED_PROVIDER_HOME_ENV,
+        }
+        if (
+            not isinstance(environment, dict)
+            or set(environment) != expected_environment_keys
+            or any(
+                not isinstance(key, str) or not isinstance(value, str)
+                for key, value in environment.items()
+            )
+            or environment.get(MANAGED_AUTH_MODE_ENV) != "token"
+            or environment.get(MANAGED_PROVIDER_ENV) != provider
+            or environment.get(MANAGED_PROVIDER_HOME_ENV) != str(provider_home)
+            or not isinstance(removed, list)
+            or any(not isinstance(name, str) for name in removed)
+            or set(removed) != set(platform_environment_names(parent))
+            or not isinstance(runtime_model, str)
+            or not runtime_model
+        ):
+            raise ProviderAuthError(
+                "provider_auth_unsupported", "managed authentication response is incomplete"
+            )
+        token = llm.get("api_key")
+        if not isinstance(token, str):
+            raise ProviderAuthError("provider_auth_missing", "managed provider token is missing")
+        environment[LLM_API_KEY_ENV] = token
+        return ProviderAuthPreparation(
+            environment=environment,
+            removed_environment=frozenset(removed),
+            runtime_model=runtime_model,
+        )
+
+    def _prepare_local(
+        self,
+        *,
+        provider_home: Path,
+        workdir: Path,
+        provider: str,
+        model: str,
+        llm: Mapping[str, Any],
+        parent_environment: Mapping[str, str] | None,
+    ) -> ProviderAuthPreparation:
+        """Run the shared token authentication implementation in this process."""
 
         if provider not in _SUPPORTED_PROTOCOLS:
             raise ProviderAuthError(
@@ -513,9 +666,56 @@ class ManagedProviderAuth:
             MANAGED_BASE_URL_ENV: base_url,
             MANAGED_MODEL_ENV: model,
             MANAGED_PROTOCOL_ENV: str(protocol),
+            MANAGED_PROVIDER_HOME_ENV: str(provider_home),
         }
         return ProviderAuthPreparation(
             environment=environment,
-            removed_environment=platform_environment_names(parent_environment or os.environ),
+            removed_environment=platform_environment_names(
+                parent_environment if parent_environment is not None else os.environ
+            ),
             runtime_model=runtime_model,
         )
+
+
+def validate_provider_start(
+    provider: str,
+    *,
+    environment: Mapping[str, str] | None = None,
+    workdir: Path | None = None,
+) -> None:
+    """Validate and refresh managed provider configuration before provider startup.
+
+    Example::
+
+        validate_provider_start("codex", environment=os.environ, workdir=Path.cwd())
+    """
+
+    values = environment if environment is not None else os.environ
+    provider_home_raw = values.get(MANAGED_PROVIDER_HOME_ENV)
+    token = values.get(LLM_API_KEY_ENV)
+    if not provider_home_raw:
+        raise ProviderAuthError("provider_auth_unsupported", "managed provider home is missing")
+    snapshot_path = Path(provider_home_raw) / AUTH_SNAPSHOT_NAME
+    snapshot = _read_jsonc(snapshot_path)
+    if snapshot.get("provider") != provider:
+        raise ProviderAuthError("provider_config_conflict", "managed provider snapshot is invalid")
+    expected_environment = {
+        "auth_mode": values.get(MANAGED_AUTH_MODE_ENV),
+        "provider": values.get(MANAGED_PROVIDER_ENV),
+        "base_url": values.get(MANAGED_BASE_URL_ENV),
+        "model": values.get(MANAGED_MODEL_ENV),
+        "protocol": values.get(MANAGED_PROTOCOL_ENV),
+    }
+    for name, expected in expected_environment.items():
+        if snapshot.get(name) != expected:
+            raise ProviderAuthError(
+                "provider_config_conflict", f"managed provider {name} does not match its snapshot"
+            )
+    ManagedProviderAuth(use_environment=False).prepare(
+        provider_home=Path(provider_home_raw),
+        workdir=workdir or Path.cwd(),
+        provider=provider,
+        model=str(snapshot.get("model") or ""),
+        llm={**snapshot, "api_key": token},
+        parent_environment=values,
+    )

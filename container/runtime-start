@@ -4,8 +4,9 @@ set -eu
 umask 077
 
 export PODIUM_BATON_EXEC=/opt/conductor/baton/baton
-export BATON_PROVIDER_BIN_CODEX=/opt/conductor/providers/codex
-export BATON_PROVIDER_BIN_OPENCODE=/opt/conductor/providers/opencode
+export BATON_PROVIDER_BIN_CODEX=/opt/conductor/auth/codex
+export BATON_PROVIDER_BIN_OPENCODE=/opt/conductor/auth/opencode
+export PODIUM_PROVIDER_AUTH_EXEC=/opt/conductor/auth/token-auth
 export PODIUM_AUTO_CONTINUE=0
 export PODIUM_DATABASE_BACKEND=postgres
 export PODIUM_MANAGED_MODE=1

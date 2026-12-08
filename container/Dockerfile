@@ -36,6 +36,8 @@ RUN chmod 0555 \
         /opt/conductor/bin/runtime-start \
         /opt/conductor/bin/runtime-contract.py \
         /opt/conductor/auth/token-auth \
+    && ln -s token-auth /opt/conductor/auth/codex \
+    && ln -s token-auth /opt/conductor/auth/opencode \
     && PYTHONDONTWRITEBYTECODE=1 python3 /opt/conductor/bin/runtime-contract.py generate \
         --podium-version "${PODIUM_VERSION}" \
         --baton-version "${BATON_VERSION}" \

@@ -17,6 +17,7 @@ PROVIDER_RUNTIME_ROOT = Path("/run/conductor/sessions")
 PROVIDER_CHECKPOINT_ROOT = Path("/data/provider-checkpoints")
 PROVIDER_HOME_NAME = "provider-home"
 MANIFEST_NAME = "manifest.json"
+CHECKPOINT_SCHEMA_VERSION = 1
 
 _STATE_DIRECTORIES = (
     Path("home"),
@@ -344,7 +345,10 @@ class ProviderCheckpointManager:
         generation: str,
         reference: CheckpointReference,
     ) -> None:
-        if not isinstance(manifest, dict) or manifest.get("schema_version") != 1:
+        if (
+            not isinstance(manifest, dict)
+            or manifest.get("schema_version") != CHECKPOINT_SCHEMA_VERSION
+        ):
             raise ProviderStateError(
                 "session_state_unavailable", "checkpoint schema version is unsupported"
             )
@@ -577,7 +581,7 @@ class ProviderCheckpointManager:
             staging.mkdir(mode=0o700)
             entries = self._copy_state(provider_home, staging)
             manifest = {
-                "schema_version": 1,
+                "schema_version": CHECKPOINT_SCHEMA_VERSION,
                 "session_id": session_id,
                 "generation": generation,
                 "owner_epoch": owner_epoch,
