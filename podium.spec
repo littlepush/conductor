@@ -23,7 +23,10 @@ a = Analysis(
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=[],
+    # Nothing in podium imports these modules. PIL and pygments enter the
+    # PyInstaller module graph through optional imports in httpx._main and
+    # the pygments image formatter; tkinter through an optional stdlib chain.
+    excludes=['PIL', 'pygments', 'tkinter'],
     noarchive=False,
     optimize=0,
 )
