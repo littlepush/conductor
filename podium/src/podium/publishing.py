@@ -46,7 +46,7 @@ def _invalid(message: str) -> PublishFailure:
 
 
 async def _remove_incomplete_session(store: Store, session_id: str) -> None:
-    """Remove a just-created session when first-turn publication wrote no turn."""
+    """Remove creation records when first-turn publication wrote no turn."""
     try:
         await store.delete_session_if_empty(session_id)
     except Exception:
@@ -83,13 +83,16 @@ async def create_published_session(app: web.Application, body: dict[str, Any]) -
 
     try:
         session_id = new_session_id()
-        await store.insert_session(
+        created_at = now_ts()
+        opened_at = created_at
+        await store.insert_session_and_opened_registration(
             session_id=session_id,
             title=title_from_blocks(params["blocks"]),
             default_provider=params["provider"],
             default_workdir=workdir,
             default_model=params["model"],
-            created_at=now_ts(),
+            created_at=created_at,
+            opened_at=opened_at,
         )
         try:
             if params["conductor_template"]:
@@ -141,6 +144,14 @@ async def create_published_session(app: web.Application, body: dict[str, Any]) -
     schedule_session_title(app, session_id=session_id, blocks=params["blocks"])
     app[KEY_BUS].publish_server(
         frame={"frame": "sessions_changed", "action": "created", "session_id": session_id}
+    )
+    app[KEY_BUS].publish_server(
+        frame={
+            "frame": "opened_sessions_changed",
+            "action": "registered",
+            "session_id": session_id,
+            "opened_at": opened_at,
+        }
     )
     return {"session_id": session_id, "turn_id": ctx.turn_id, "status": "pending"}
 

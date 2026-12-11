@@ -540,21 +540,69 @@ class Store:
         )
         await self._commit()
 
+    async def insert_session_and_opened_registration(
+        self,
+        *,
+        session_id: str,
+        title: str = "",
+        default_provider: str | None = None,
+        default_workdir: str | None = None,
+        default_model: str | None = None,
+        created_at: str,
+        opened_at: str,
+    ) -> None:
+        """Insert a session and its initial opened-session record atomically.
+
+        This operation is used when a session is created with its required
+        first turn. If either insert fails, neither row is retained.
+
+        Example::
+
+            await store.insert_session_and_opened_registration(
+                session_id=session_id,
+                created_at=created_at,
+                opened_at=created_at,
+            )
+        """
+        async with self._atomic_write() as conn:
+            await conn.execute(
+                "INSERT INTO sessions(session_id, title, default_provider, default_workdir,"
+                " default_model, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (
+                    session_id,
+                    title,
+                    default_provider,
+                    default_workdir,
+                    default_model,
+                    created_at,
+                    created_at,
+                ),
+            )
+            await conn.execute(
+                "INSERT INTO opened_sessions(session_id, opened_at) VALUES (?, ?)",
+                (session_id, opened_at),
+            )
+
     async def delete_session_if_empty(self, session_id: str) -> bool:
-        """Delete a session only when no turn has been written for it.
+        """Delete a session and opened-session record only when it has no turn.
 
         Session creation writes the session before publishing its required
         first turn. If publication fails before the turn insert, this method
-        removes only that incomplete session. A session with any turn is
-        preserved so a later publication error cannot delete accepted work.
+        removes both creation records. A session with any turn is preserved
+        so a later publication error cannot delete accepted work.
         """
-        cursor = await self._conn.execute(
-            "DELETE FROM sessions WHERE session_id = ?"
-            " AND NOT EXISTS (SELECT 1 FROM turns WHERE session_id = ?)",
-            (session_id, session_id),
-        )
-        await self._commit()
-        return cursor.rowcount > 0
+        async with self._atomic_write() as conn:
+            await conn.execute(
+                "DELETE FROM opened_sessions WHERE session_id = ?"
+                " AND NOT EXISTS (SELECT 1 FROM turns WHERE session_id = ?)",
+                (session_id, session_id),
+            )
+            cursor = await conn.execute(
+                "DELETE FROM sessions WHERE session_id = ?"
+                " AND NOT EXISTS (SELECT 1 FROM turns WHERE session_id = ?)",
+                (session_id, session_id),
+            )
+            return cursor.rowcount > 0
 
     async def get_session(self, session_id: str) -> dict[str, Any] | None:
         """Take the session row by id (None when absent; for the detail endpoint and the default value fallback)."""

@@ -14,6 +14,7 @@ appending after deletion), and concurrent delete vs append mutual exclusion
 import asyncio
 import json
 import os
+import sqlite3
 from dataclasses import replace
 
 import aiohttp
@@ -103,7 +104,7 @@ async def test_create_session_validation_400(podium_config) -> None:
 async def test_create_session_removes_row_when_first_turn_publish_fails(
     podium_config, monkeypatch
 ) -> None:
-    """A first-turn failure must not leave a session without any turns."""
+    """A first-turn failure removes the empty session and opened-session record."""
 
     async def fail_publish(**_kwargs: object) -> None:
         raise RuntimeError("test first-turn failure")
@@ -118,6 +119,67 @@ async def test_create_session_removes_row_when_first_turn_publish_fails(
         rows, total = await pod.store.list_sessions(50, 0)
         assert rows == []
         assert total == 0
+        assert await pod.store.list_opened_sessions() == []
+
+
+@pytest.mark.asyncio
+async def test_create_session_write_failure_does_not_publish_first_turn(
+    podium_config, monkeypatch
+) -> None:
+    """A failed initial database write must not dispatch the first turn."""
+    publish_called = False
+
+    async def fail_initial_write(**_kwargs: object) -> None:
+        raise RuntimeError("test initial write failure")
+
+    async def record_publish(**_kwargs: object) -> None:
+        nonlocal publish_called
+        publish_called = True
+
+    async with running_podium(fake_config(podium_config)) as pod:
+        monkeypatch.setattr(
+            pod.store,
+            "insert_session_and_opened_registration",
+            fail_initial_write,
+        )
+        monkeypatch.setattr(pod.turn_manager, "publish_turn", record_publish)
+        async with (
+            aiohttp.ClientSession() as session,
+            session.post(f"{pod.base_url}/api/sessions", json=create_body()) as resp,
+        ):
+            assert resp.status == 500
+        assert publish_called is False
+        rows, total = await pod.store.list_sessions(50, 0)
+        assert rows == []
+        assert total == 0
+        assert await pod.store.list_opened_sessions() == []
+
+
+@pytest.mark.asyncio
+async def test_session_and_opened_registration_writes_are_atomic(podium_config) -> None:
+    """An opened-session insert failure rolls back the new session row."""
+    session_id = "cs_atomic_registration"
+    original_opened_at = "2026-12-11T00:00:00.000Z"
+
+    async with running_podium(fake_config(podium_config)) as pod:
+        await pod.store._conn.execute(  # noqa: SLF001 - create a conflicting record
+            "INSERT INTO opened_sessions(session_id, opened_at) VALUES (?, ?)",
+            (session_id, original_opened_at),
+        )
+        await pod.store._conn.commit()  # noqa: SLF001
+
+        with pytest.raises(sqlite3.IntegrityError):
+            await pod.store.insert_session_and_opened_registration(
+                session_id=session_id,
+                created_at="2026-12-11T00:00:01.000Z",
+                opened_at="2026-12-11T00:00:01.000Z",
+            )
+
+        assert await pod.store.get_session(session_id) is None
+        assert await pod.store.get_opened_session(session_id) == {
+            "session_id": session_id,
+            "opened_at": original_opened_at,
+        }
 
 
 @pytest.mark.asyncio
@@ -593,6 +655,62 @@ async def test_create_session_broadcasts_sessions_changed(podium_config) -> None
                 "action": "created",
                 "session_id": created["session_id"],
             }
+        finally:
+            await ws.close()
+            await ws_session.close()
+
+
+@pytest.mark.asyncio
+async def test_create_session_registers_opened_session_and_broadcasts_registration(
+    podium_config,
+) -> None:
+    """Creation adds one opened-session record and sends its registration frame."""
+    from conftest import open_server_scope_ws, recv_ws_frame
+
+    async with running_podium(fake_config(podium_config)) as pod:
+        ws, ws_session = await open_server_scope_ws(pod)
+        try:
+            async with aiohttp.ClientSession() as session:
+                async with session.post(f"{pod.base_url}/api/sessions", json=create_body()) as resp:
+                    assert resp.status == 202
+                    created = await resp.json()
+                created_frame = await recv_ws_frame(ws)
+                assert created_frame == {
+                    "frame": "sessions_changed",
+                    "action": "created",
+                    "session_id": created["session_id"],
+                }
+                registered_frame = await recv_ws_frame(ws)
+                assert registered_frame == {
+                    "frame": "opened_sessions_changed",
+                    "action": "registered",
+                    "session_id": created["session_id"],
+                    "opened_at": registered_frame["opened_at"],
+                }
+
+                async with session.get(
+                    f"{pod.base_url}/api/opened-sessions?include=session"
+                ) as resp:
+                    assert resp.status == 200
+                    opened = await resp.json()
+                assert opened["total"] == 1
+                assert opened["items"][0]["session_id"] == created["session_id"]
+                assert opened["items"][0]["opened_at"] == registered_frame["opened_at"]
+                assert opened["items"][0]["session"]["session_id"] == created["session_id"]
+
+                async with session.post(
+                    f"{pod.base_url}/api/opened-sessions",
+                    json={"session_id": created["session_id"]},
+                ) as resp:
+                    assert resp.status == 200
+                    registered_again = await resp.json()
+                assert registered_again["opened_at"] == registered_frame["opened_at"]
+                with pytest.raises(asyncio.TimeoutError):
+                    await recv_ws_frame(ws, timeout=0.5)
+
+                assert await pod.store.delete_session_if_empty(created["session_id"]) is False
+                assert await pod.store.get_session(created["session_id"]) is not None
+                assert await pod.store.get_opened_session(created["session_id"]) is not None
         finally:
             await ws.close()
             await ws_session.close()

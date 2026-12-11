@@ -53,7 +53,7 @@ async def call_tool(
 async def test_create_session_publishes_prompt_and_broadcasts(
     podium_config: Any, tmp_path: Path
 ) -> None:
-    """Creation accepts resource links, writes one turn, and sends the REST notification."""
+    """Creation writes one turn, registers it as opened, and sends both notifications."""
     async with running_podium(fake_config(podium_config)) as pod:
         subscriber = Subscriber(maxsize=10, on_overflow=lambda: None)
         pod.bus.subscribe(subscriber=subscriber, server=True, sub_id="mcp-create")
@@ -93,6 +93,14 @@ async def test_create_session_publishes_prompt_and_broadcasts(
             "action": "created",
             "session_id": created["session_id"],
         }
+        opened = await pod.store.get_opened_session(created["session_id"])
+        assert opened is not None
+        assert subscriber.queue.get_nowait() == {
+            "frame": "opened_sessions_changed",
+            "action": "registered",
+            "session_id": created["session_id"],
+            "opened_at": opened["opened_at"],
+        }
         await wait_turn_terminal(pod.store, created["turn_id"])
 
 
@@ -123,6 +131,7 @@ async def test_create_session_failure_removes_empty_session(
         rows, total = await pod.store.list_sessions(20, 0)
         assert rows == []
         assert total == 0
+        assert await pod.store.list_opened_sessions() == []
 
 
 @pytest.mark.asyncio
@@ -301,6 +310,7 @@ async def test_create_session_with_template_and_publish_validation(
         row = await pod.store.get_turn(value["turn_id"])
         assert row["mode"] == "orchestrated"
         assert row["template_name"] == "review"
+        assert await pod.store.get_opened_session(value["session_id"]) is not None
         await wait_turn_terminal(pod.store, value["turn_id"])
 
         missing_workdir = await call_tool(
