@@ -8,17 +8,31 @@
 
 
 
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, render, screen } from "@testing-library/react";
+import { createElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { MemoryRouter, useLocation } from "react-router";
 
+import { Sidebar } from "../features/console/Sidebar";
 import { listOpenedSessions } from "../lib/api/openedSessions";
-import type { ServerEntry } from "../lib/api/types";
-import { queryClient } from "../lib/query";
+import type { ServerEntry, SessionItem } from "../lib/api/types";
+import { queryClient, queryKeys } from "../lib/query";
 import { connectionCount, resetConnectionsForTest } from "../lib/ws/client";
+import { EMPTY_DRAFT, useDraftStore } from "../stores/draft";
 import { useOpenedSessionsStore } from "../stores/openedSessions";
 import { useServersStore } from "../stores/servers";
 import { installServerEventSync } from "./serverEventSync";
 
 vi.mock("../lib/api/openedSessions");
+vi.mock("../features/settings/hooks", () => ({
+  useServersHealth: (servers: unknown[]) =>
+    servers.map(() => ({
+      kind: "ok",
+      info: { status: "ok", version: "test", protocol: 1, baton_version: "test" },
+      latencyMs: 1,
+    })),
+}));
 
 
 class FakeWebSocket {
@@ -76,6 +90,7 @@ beforeEach(() => {
   resetConnectionsForTest();
   useServersStore.setState({ servers: [SERVER], activeServerId: SERVER.id });
   useOpenedSessionsStore.setState({ items: [] });
+  useDraftStore.setState({ drafts: {} });
 });
 
 afterEach(() => {
@@ -90,6 +105,30 @@ function install(): FakeWebSocket {
   const ws = FakeWebSocket.instances[0];
   ws.doOpen();
   return ws;
+}
+
+function RouteProbe() {
+  const location = useLocation();
+  return createElement(
+    "output",
+    { "aria-label": "current route" },
+    `${location.pathname}${location.search}`,
+  );
+}
+
+function sessionItem(sessionId: string, title: string): SessionItem {
+  return {
+    session_id: sessionId,
+    title,
+    default_provider: "opencode",
+    default_workdir: "/repo",
+    default_model: null,
+    created_at: "2026-11-08T00:00:00.000Z",
+    updated_at: "2026-11-08T00:00:00.000Z",
+    last_turn_created_at: "2026-11-08T00:00:00.000Z",
+    first_template_name: null,
+    active_turn: null,
+  };
 }
 
 describe("server event synchronization", () => {
@@ -140,6 +179,74 @@ describe("server event synchronization", () => {
     expect(useOpenedSessionsStore.getState().items.map((item) => item.sid)).toEqual(["cs_2", "cs_1"]);
     await vi.advanceTimersByTimeAsync(2_000);
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: [SERVER.id, "sessions"] });
+  });
+
+  it("API creation events add the session to the sidebar without changing route or draft", async () => {
+    const currentDraft = {
+      ...EMPTY_DRAFT,
+      text: "keep this draft",
+      workdir: "/repo/current",
+      updatedAt: 42,
+    };
+    useDraftStore.setState({ drafts: { cs_current: currentDraft } });
+    useOpenedSessionsStore.setState({
+      items: [
+        {
+          serverId: SERVER.id,
+          sid: "cs_current",
+          openedAt: "2026-11-08T01:00:00.000Z",
+        },
+      ],
+    });
+    vi.mocked(listOpenedSessions).mockResolvedValue({
+      items: [
+        { session_id: "cs_api", opened_at: "2026-11-08T02:00:00.000Z" },
+        { session_id: "cs_current", opened_at: "2026-11-08T01:00:00.000Z" },
+      ],
+      total: 2,
+    });
+
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: Number.POSITIVE_INFINITY } },
+    });
+    client.setQueryData(queryKeys.sessions(SERVER.id), {
+      items: [
+        sessionItem("cs_current", "Current session"),
+        sessionItem("cs_api", "API-created session"),
+      ],
+      total: 2,
+    });
+    render(
+      createElement(
+        QueryClientProvider,
+        { client },
+        createElement(
+          MemoryRouter,
+          { initialEntries: [`/session/cs_current?server=${SERVER.id}`] },
+          createElement(Sidebar),
+          createElement(RouteProbe),
+        ),
+      ),
+    );
+    expect(screen.queryByText("API-created session")).toBeNull();
+
+    const ws = install();
+    await act(async () => {
+      ws.receive({ frame: "sessions_changed", action: "created", session_id: "cs_api" });
+      ws.receive({
+        frame: "opened_sessions_changed",
+        action: "registered",
+        session_id: "cs_api",
+        opened_at: "2026-11-08T02:00:00.000Z",
+      });
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    expect(screen.getByText("API-created session")).toBeTruthy();
+    expect(screen.getByLabelText("current route").textContent).toBe(
+      `/session/cs_current?server=${SERVER.id}`,
+    );
+    expect(useDraftStore.getState().drafts.cs_current).toEqual(currentDraft);
   });
 
   it("opened_sessions_changed(removed): follow server new list, list", async () => {

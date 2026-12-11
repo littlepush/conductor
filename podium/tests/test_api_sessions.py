@@ -123,6 +123,40 @@ async def test_create_session_removes_row_when_first_turn_publish_fails(
 
 
 @pytest.mark.asyncio
+async def test_create_session_keeps_records_when_publish_fails_after_turn_insert(
+    podium_config, monkeypatch
+) -> None:
+    """A publication failure after inserting the turn keeps both creation records."""
+    saved_ctx = None
+
+    async with running_podium(fake_config(podium_config)) as pod:
+
+        async def save_turn_then_fail(**kwargs: object) -> None:
+            nonlocal saved_ctx
+            saved_ctx = await pod.turn_manager.open_turn(
+                **kwargs,
+                single_identity=f"__single__:{kwargs['provider']}",
+            )
+            raise RuntimeError("test failure after turn insert")
+
+        monkeypatch.setattr(pod.turn_manager, "publish_turn", save_turn_then_fail)
+        async with (
+            aiohttp.ClientSession() as session,
+            session.post(f"{pod.base_url}/api/sessions", json=create_body()) as resp,
+        ):
+            assert resp.status == 500
+
+        assert saved_ctx is not None
+        session_row = await pod.store.get_session(saved_ctx.session_id)
+        assert session_row is not None
+        assert await pod.store.get_opened_session(saved_ctx.session_id) is not None
+        turn_row = await pod.store.get_turn(saved_ctx.turn_id)
+        assert turn_row is not None
+
+        await pod.turn_manager.cancel_unstarted_turn(saved_ctx)
+
+
+@pytest.mark.asyncio
 async def test_create_session_write_failure_does_not_publish_first_turn(
     podium_config, monkeypatch
 ) -> None:
