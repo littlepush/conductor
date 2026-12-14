@@ -189,7 +189,7 @@ async def test_v26_to_v27_migration_adds_message_request_id(tmp_path: Path) -> N
         async with db.connection.execute(
             "SELECT content_text, request_id FROM messages WHERE id = 1"
         ) as cursor:
-            assert await cursor.fetchone() == ("kept", None)
+            assert tuple(await cursor.fetchone()) == ("kept", None)
     finally:
         await db.close()
 

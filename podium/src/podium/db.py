@@ -56,6 +56,7 @@ Usage examples:
 
 from __future__ import annotations
 
+import sqlite3
 from pathlib import Path
 
 import aiosqlite
@@ -803,7 +804,14 @@ class Database:
         transaction connection keeps it eliminated for the multi-statement
         groups too.
         """
+        # sqlite3.Row as the row factory of both connections: rows keep their
+        # index access, and the store's single-call reads (_fetch_one /
+        # _fetch_all) can convert a row to a dict by column name without a
+        # second cursor round trip (Issue #328). Python 3.14 dropped the
+        # connect-time row_factory argument, so the factory is set on the
+        # connections directly (it applies to every cursor created afterwards).
         self._conn = await aiosqlite.connect(self._path, isolation_level=None)
+        self._conn.row_factory = sqlite3.Row
         await self._conn.execute("PRAGMA journal_mode = WAL")
 
         await self._conn.execute("PRAGMA synchronous = NORMAL")
@@ -814,9 +822,11 @@ class Database:
         # Deletion order already removes a session's records before its jobs
         # (delete_session_cascade).
         await self._conn.execute("PRAGMA foreign_keys = ON")
-        # The transaction connection: same pragmas (journal_mode is a property
-        # of the database file and is already WAL from the main connection).
+        # The transaction connection: same pragmas and row factory (journal_mode
+        # is a property of the database file and is already WAL from the main
+        # connection).
         self._txn_conn = await aiosqlite.connect(self._path, isolation_level=None)
+        self._txn_conn.row_factory = sqlite3.Row
         await self._txn_conn.execute("PRAGMA synchronous = NORMAL")
         await self._txn_conn.execute("PRAGMA foreign_keys = ON")
 

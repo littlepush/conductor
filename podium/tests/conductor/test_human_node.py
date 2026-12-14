@@ -344,7 +344,7 @@ async def test_human_wait_submit_complete(store) -> None:
     async with store._conn.execute(  # noqa: SLF001
         "SELECT matched, next_step_id FROM job_transitions WHERE turn_id = ?", (turn_id,)
     ) as cursor:
-        assert await cursor.fetchall() == [(0, None)]
+        assert [tuple(row) for row in await cursor.fetchall()] == [(0, None)]
 
 
 # ---- Free text + judge-step combination ----

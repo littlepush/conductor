@@ -381,7 +381,7 @@ async def test_v5_migration_adds_job_activations(tmp_path: Path) -> None:
         assert name in columns
     # Existing data untouched (the v4 turn row is still there as-is)
     async with conn.execute("SELECT turn_id, status FROM turns") as cursor:
-        assert await cursor.fetchall() == [("tn_v4", "completed")]
+        assert [tuple(row) for row in await cursor.fetchall()] == [("tn_v4", "completed")]
     # Idempotent: a second init_schema changes nothing
     await db.init_schema()
     assert await read_schema_version(path) == SCHEMA_VERSION
@@ -422,7 +422,7 @@ async def test_v6_migration_adds_queued_tasks(tmp_path: Path) -> None:
         assert await cursor.fetchone() is not None
     # Existing data untouched (the v5 turn row is still there as-is)
     async with conn.execute("SELECT turn_id, status FROM turns") as cursor:
-        assert await cursor.fetchall() == [("tn_v5", "completed")]
+        assert [tuple(row) for row in await cursor.fetchall()] == [("tn_v5", "completed")]
     # Idempotent: a second init_schema changes nothing
     await db.init_schema()
     assert await read_schema_version(path) == SCHEMA_VERSION
@@ -628,7 +628,7 @@ async def test_v1_migration_preserves_data(tmp_path: Path) -> None:
         "SELECT session_id, provider, agent_session_id, updated_at, conversation"
         " FROM bindings ORDER BY provider"
     ) as cursor:
-        binding_rows = await cursor.fetchall()
+        binding_rows = [tuple(row) for row in await cursor.fetchall()]
     assert binding_rows == [
         ("cs_a", "fake", "ag_1", "t1", "main"),
         ("cs_a", "other", "ag_2", "t2", "main"),
@@ -806,12 +806,12 @@ async def test_v3_migration_adds_three_columns(tmp_path: Path) -> None:
         "SELECT status, wait_kind, waiting_request_json FROM jobs WHERE job_id = 'jb_v3'"
     ) as cursor:
         job_row = await cursor.fetchone()
-    assert job_row == ("completed", None, None)
+    assert tuple(job_row) == ("completed", None, None)
     async with conn.execute(
         "SELECT status, resumed_from FROM turns WHERE turn_id = 'tn_v3'"
     ) as cursor:
         turn_row = await cursor.fetchone()
-    assert turn_row == ("completed", None)
+    assert tuple(turn_row) == ("completed", None)
     # The new columns are writable and readable (used by later phases to write the wait type and the resume source)
     await conn.execute(
         "UPDATE jobs SET wait_kind = 'agent_question', waiting_request_json = ?"
@@ -823,7 +823,7 @@ async def test_v3_migration_adds_three_columns(tmp_path: Path) -> None:
     async with conn.execute(
         "SELECT wait_kind, waiting_request_json FROM jobs WHERE job_id = 'jb_v3'"
     ) as cursor:
-        assert await cursor.fetchone() == (
+        assert tuple(await cursor.fetchone()) == (
             "agent_question",
             '{"kind":"question","title":"need continue moss brook orchid oak"}',
         )
@@ -981,7 +981,7 @@ async def test_v23_migration_adds_step_type_and_execution_records(tmp_path: Path
     async with conn.execute(
         "SELECT kind, step_id, step_type FROM jobs WHERE job_id = 'jb_v22'"
     ) as cursor:
-        assert await cursor.fetchone() == ("step", "s1", None)
+        assert tuple(await cursor.fetchone()) == ("step", "s1", None)
     # The record table exists with the contract shape (the unique key on
     # (job_id, record_index) makes the addressing exact)
     assert "job_execution_records" in await _table_names(conn)

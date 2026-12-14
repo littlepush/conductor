@@ -1267,7 +1267,7 @@ async def test_linear_flow_completes_with_default_response(store) -> None:
         (turn_id,),
     ) as cursor:
         rows = await cursor.fetchall()
-    assert rows == [("a", 0, "b"), ("b", 0, None)]
+    assert [tuple(row) for row in rows] == [("a", 0, "b"), ("b", 0, None)]
 
 
 @pytest.mark.asyncio

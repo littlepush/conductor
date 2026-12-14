@@ -19,8 +19,9 @@ import asyncio
 import contextlib
 import hashlib
 import json
+import sqlite3
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 from datetime import datetime
 from typing import Any
@@ -337,10 +338,8 @@ def _finish_timing_json(
     return json.dumps(summary, ensure_ascii=False, separators=(",", ":"))
 
 
-def _row_to_dict(row: aiosqlite.Row, cursor: aiosqlite.Cursor) -> dict[str, Any]:
-    return {
-        description[0]: value for description, value in zip(cursor.description, row, strict=False)
-    }
+def _row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
+    return {key: row[index] for index, key in enumerate(row.keys())}
 
 
 _TOOL_TERMINAL_STATUSES = ("completed", "failed", "cancelled")
@@ -457,6 +456,32 @@ class Store:
             return
         await self._conn.commit()
 
+    async def _fetch_one(
+        self, sql: str, params: Sequence[Any] = (), *, conn: aiosqlite.Connection | None = None
+    ) -> sqlite3.Row | None:
+        """Run one SELECT and take its first row inside a single worker-thread call.
+
+        aiosqlite's Connection.execute_fetchall completes the statement in one
+        queue entry of the connection's worker thread: every row is fetched and
+        the statement resets, closing the read transaction, before the call
+        returns. The async with execute() / fetchone() / close() pattern spans
+        several queue entries — a write of another coroutine can queue ahead of
+        the statement reset, and when the dedicated transaction connection has
+        committed meanwhile, that write sees a stale read snapshot; SQLite then
+        answers SQLITE_BUSY ("database is locked") immediately instead of
+        waiting through the busy handler (Issue #328). Keeping the whole read
+        in one call closes that window; rows are sqlite3.Row because
+        Database.connect sets the row factory (Issue #328). conn redirects the
+        read to another connection of this database (the transaction-connection
+        callers); the main connection is the default.
+        """
+        rows = await (conn or self._conn).execute_fetchall(sql, params)
+        return rows[0] if rows else None
+
+    async def _fetch_all(self, sql: str, params: Sequence[Any] = ()) -> list[sqlite3.Row]:
+        """Run one SELECT to completion inside a single worker-thread call (see _fetch_one for why the read must not span worker-thread round trips)."""
+        return list(await self._conn.execute_fetchall(sql, params))
+
     @asynccontextmanager
     async def _atomic_write(self) -> AsyncIterator[aiosqlite.Connection]:
         """Run one group of statements atomically (either all in or all out), isolated from concurrent ordinary writes.
@@ -509,10 +534,10 @@ class Store:
 
     async def session_exists(self, session_id: str) -> bool:
         """Whether the session exists (for the attach validation)."""
-        async with self._conn.execute(
-            "SELECT 1 FROM sessions WHERE session_id = ?", (session_id,)
-        ) as cursor:
-            return await cursor.fetchone() is not None
+        return (
+            await self._fetch_one("SELECT 1 FROM sessions WHERE session_id = ?", (session_id,))
+            is not None
+        )
 
     async def insert_session(
         self,
@@ -606,11 +631,8 @@ class Store:
 
     async def get_session(self, session_id: str) -> dict[str, Any] | None:
         """Take the session row by id (None when absent; for the detail endpoint and the default value fallback)."""
-        async with self._conn.execute(
-            "SELECT * FROM sessions WHERE session_id = ?", (session_id,)
-        ) as cursor:
-            row = await cursor.fetchone()
-        return _row_to_dict(row, cursor) if row is not None else None
+        row = await self._fetch_one("SELECT * FROM sessions WHERE session_id = ?", (session_id,))
+        return _row_to_dict(row) if row is not None else None
 
     async def rename_session(self, session_id: str, title: str) -> bool:
         """Change the session title (manual rename path: title_source is set to 'user').
@@ -741,11 +763,12 @@ class Store:
             " JOIN opened_sessions o ON o.session_id = s.session_id" if opened_only else ""
         )
         order_clause = "o.opened_at DESC, s.session_id DESC" if opened_only else "s.rowid DESC"
-        async with self._conn.execute(
-            f"SELECT COUNT(*) FROM sessions s{join_clause}{where_clause}", like_params
-        ) as cursor:
-            total = (await cursor.fetchone())[0]
-        async with self._conn.execute(
+        total = (
+            await self._fetch_one(
+                f"SELECT COUNT(*) FROM sessions s{join_clause}{where_clause}", like_params
+            )
+        )[0]
+        fetched = await self._fetch_all(
             "SELECT s.*, ("
             " SELECT t.turn_id FROM turns t"
             " WHERE t.session_id = s.session_id AND t.status IN (?, ?)"
@@ -766,15 +789,14 @@ class Store:
             f" FROM sessions s{join_clause}{where_clause}"
             f" ORDER BY {order_clause} LIMIT ? OFFSET ?",
             (*NONTERMINAL_STATUSES, *like_params, limit, offset),
-        ) as cursor:
-            fetched = await cursor.fetchall()
+        )
         sessions: list[dict[str, Any]] = []
         active_turn_ids: list[str | None] = []
         last_turn_statuses: list[str | None] = []
         last_turn_created_ats: list[str | None] = []
         first_template_names: list[str | None] = []
         for row in fetched:
-            item = _row_to_dict(row, cursor)
+            item = _row_to_dict(row)
             active_turn_ids.append(item.pop("_active_turn_id"))
             last_turn_statuses.append(item.pop("_last_turn_status"))
             last_turn_created_ats.append(item.pop("_last_turn_created_at"))
@@ -785,22 +807,23 @@ class Store:
         wanted = [turn_id for turn_id in active_turn_ids if turn_id is not None]
         if wanted:
             marks = ", ".join("?" * len(wanted))
-            async with self._conn.execute(
+            for row in await self._fetch_all(
                 f"SELECT * FROM turns WHERE turn_id IN ({marks})", wanted
-            ) as cursor:
-                for row in await cursor.fetchall():
-                    turn_row = _row_to_dict(row, cursor)
-                    actives[turn_row["turn_id"]] = turn_row
+            ):
+                turn_row = _row_to_dict(row)
+                actives[turn_row["turn_id"]] = turn_row
 
         waiting_turn_ids: set[str] = set()
         if wanted:
             marks = ", ".join("?" * len(wanted))
-            async with self._conn.execute(
-                f"SELECT DISTINCT turn_id FROM jobs WHERE turn_id IN ({marks})"
-                " AND kind = 'step' AND status = 'waiting_human'",
-                wanted,
-            ) as cursor:
-                waiting_turn_ids = {row[0] for row in await cursor.fetchall()}
+            waiting_turn_ids = {
+                row[0]
+                for row in await self._fetch_all(
+                    f"SELECT DISTINCT turn_id FROM jobs WHERE turn_id IN ({marks})"
+                    " AND kind = 'step' AND status = 'waiting_human'",
+                    wanted,
+                )
+            }
         pairs = [
             (
                 session,
@@ -827,12 +850,11 @@ class Store:
         The detail / rename endpoints share the list's reading so the session
         object keeps one shape everywhere.
         """
-        async with self._conn.execute(
+        row = await self._fetch_one(
             "SELECT status FROM turns WHERE session_id = ?"
             " ORDER BY created_at DESC, rowid DESC LIMIT 1",
             (session_id,),
-        ) as cursor:
-            row = await cursor.fetchone()
+        )
         return row[0] if row is not None else None
 
     async def get_first_template_name(self, session_id: str) -> str | None:
@@ -841,12 +863,11 @@ class Store:
         The detail / rename endpoints share the list's reading so the session
         object keeps one shape everywhere (Issue #115).
         """
-        async with self._conn.execute(
+        row = await self._fetch_one(
             "SELECT template_name FROM turns WHERE session_id = ?"
             " ORDER BY created_at ASC, rowid ASC LIMIT 1",
             (session_id,),
-        ) as cursor:
-            row = await cursor.fetchone()
+        )
         return row[0] if row is not None else None
 
     async def get_last_turn_created_at(self, session_id: str) -> str | None:
@@ -857,30 +878,30 @@ class Store:
         refreshed by terminal writes — the frontend sidebar sorts sessions by
         it as the "last activity" key, so a finishing turn must not move it.
         """
-        async with self._conn.execute(
+        row = await self._fetch_one(
             "SELECT created_at FROM turns WHERE session_id = ?"
             " ORDER BY created_at DESC, rowid DESC LIMIT 1",
             (session_id,),
-        ) as cursor:
-            row = await cursor.fetchone()
+        )
         return row[0] if row is not None else None
 
     # ---- opened sessions (opened_sessions; the sidebar "opened" list follows the server, 2026-11-04) ----
 
     async def list_opened_sessions(self) -> list[dict[str, Any]]:
         """The opened-session list in descending open order (newest first; the sidebar order)."""
-        async with self._conn.execute(
-            "SELECT session_id, opened_at FROM opened_sessions ORDER BY opened_at DESC, session_id DESC"
-        ) as cursor:
-            return [{"session_id": row[0], "opened_at": row[1]} for row in await cursor.fetchall()]
+        return [
+            {"session_id": row[0], "opened_at": row[1]}
+            for row in await self._fetch_all(
+                "SELECT session_id, opened_at FROM opened_sessions ORDER BY opened_at DESC, session_id DESC"
+            )
+        ]
 
     async def get_opened_session(self, session_id: str) -> dict[str, Any] | None:
         """One registration of the opened list (None = not in the list)."""
-        async with self._conn.execute(
+        row = await self._fetch_one(
             "SELECT session_id, opened_at FROM opened_sessions WHERE session_id = ?",
             (session_id,),
-        ) as cursor:
-            row = await cursor.fetchone()
+        )
         return {"session_id": row[0], "opened_at": row[1]} if row is not None else None
 
     async def register_opened_session(self, session_id: str, opened_at: str) -> tuple[bool, bool]:
@@ -922,10 +943,9 @@ class Store:
         model / template (all nullable). Validity against the current
         providers / templates is checked by the reader (the Web UI), not here.
         """
-        async with self._conn.execute(
+        row = await self._fetch_one(
             "SELECT payload_json, updated_at FROM last_selected WHERE id = 1"
-        ) as cursor:
-            row = await cursor.fetchone()
+        )
         if row is None:
             return None
         payload = json.loads(row[0])
@@ -957,34 +977,34 @@ class Store:
 
     async def list_custom_skins(self) -> list[dict[str, Any]]:
         """The custom-skin list in ascending creation order (created first comes first; same millisecond falls back to the id, so the appearance-page card order stays stable)."""
-        async with self._conn.execute(
+        rows = await self._fetch_all(
             "SELECT id, name, base_skin, colors, created_at, updated_at FROM custom_skins"
             " ORDER BY created_at ASC, id ASC"
-        ) as cursor:
-            rows = await cursor.fetchall()
+        )
         return [self._custom_skin_row(row) for row in rows]
 
     async def get_custom_skin(self, skin_id: str) -> dict[str, Any] | None:
         """One custom skin (None = the id does not exist)."""
-        async with self._conn.execute(
+        row = await self._fetch_one(
             "SELECT id, name, base_skin, colors, created_at, updated_at FROM custom_skins"
             " WHERE id = ?",
             (skin_id,),
-        ) as cursor:
-            row = await cursor.fetchone()
+        )
         return self._custom_skin_row(row) if row is not None else None
 
     async def custom_skin_name_taken(self, name: str, exclude_id: str | None = None) -> bool:
         """Whether the name is already taken (exact comparison; when exclude_id is given, that skin itself is skipped — used for rename checks)."""
         if exclude_id is None:
-            async with self._conn.execute(
-                "SELECT 1 FROM custom_skins WHERE name = ?", (name,)
-            ) as cursor:
-                return await cursor.fetchone() is not None
-        async with self._conn.execute(
-            "SELECT 1 FROM custom_skins WHERE name = ? AND id != ?", (name, exclude_id)
-        ) as cursor:
-            return await cursor.fetchone() is not None
+            return (
+                await self._fetch_one("SELECT 1 FROM custom_skins WHERE name = ?", (name,))
+                is not None
+            )
+        return (
+            await self._fetch_one(
+                "SELECT 1 FROM custom_skins WHERE name = ? AND id != ?", (name, exclude_id)
+            )
+            is not None
+        )
 
     async def create_custom_skin(
         self, *, skin_id: str, name: str, base_skin: str | None, colors_json: str, ts: str
@@ -1013,11 +1033,8 @@ class Store:
         Returns the full object after the update (None = the id does not exist,
         for the upper layer to turn into 404).
         """
-        async with self._conn.execute(
-            "SELECT 1 FROM custom_skins WHERE id = ?", (skin_id,)
-        ) as cursor:
-            if await cursor.fetchone() is None:
-                return None
+        if await self._fetch_one("SELECT 1 FROM custom_skins WHERE id = ?", (skin_id,)) is None:
+            return None
         assignments = ", ".join(f"{column} = ?" for column in fields)
         parameters = list(fields.values()) + [ts, skin_id]
         await self._conn.execute(
@@ -1050,12 +1067,12 @@ class Store:
                 " FROM turns WHERE session_id = ? ORDER BY rowid",
                 (session_id,),
             ) as cursor:
-                turn_rows = [_row_to_dict(row, cursor) for row in await cursor.fetchall()]
+                turn_rows = [_row_to_dict(row) for row in await cursor.fetchall()]
             async with conn.execute(
                 "SELECT * FROM jobs WHERE session_id = ? ORDER BY rowid",
                 (session_id,),
             ) as cursor:
-                job_rows = [_row_to_dict(row, cursor) for row in await cursor.fetchall()]
+                job_rows = [_row_to_dict(row) for row in await cursor.fetchall()]
             jobs_by_turn: dict[str, list[dict[str, Any]]] = {}
             for row in job_rows:
                 jobs_by_turn.setdefault(str(row["turn_id"]), []).append(row)
@@ -1184,11 +1201,8 @@ class Store:
 
     async def get_queued_task(self, queue_id: str) -> dict[str, Any] | None:
         """Take the queued-task row by id (None when absent)."""
-        async with self._conn.execute(
-            "SELECT * FROM queued_tasks WHERE queue_id = ?", (queue_id,)
-        ) as cursor:
-            row = await cursor.fetchone()
-        return _row_to_dict(row, cursor) if row is not None else None
+        row = await self._fetch_one("SELECT * FROM queued_tasks WHERE queue_id = ?", (queue_id,))
+        return _row_to_dict(row) if row is not None else None
 
     async def list_queued_tasks(self, session_id: str) -> list[dict[str, Any]]:
         """The full list of a session's queued tasks (FIFO: the head first; ORDER BY created_at, rowid).
@@ -1196,29 +1210,28 @@ class Store:
         rowid serves as the stable ordering basis for multiple enqueues within
         the same millisecond (design §4.2).
         """
-        async with self._conn.execute(
+        rows = await self._fetch_all(
             "SELECT * FROM queued_tasks WHERE session_id = ? ORDER BY created_at ASC, rowid ASC",
             (session_id,),
-        ) as cursor:
-            rows = await cursor.fetchall()
-        return [_row_to_dict(row, cursor) for row in rows]
+        )
+        return [_row_to_dict(row) for row in rows]
 
     async def count_queued_tasks(self, session_id: str) -> int:
         """The number of a session's queued tasks (for the queue-non-empty judgment and the queued_count field)."""
-        async with self._conn.execute(
-            "SELECT COUNT(*) FROM queued_tasks WHERE session_id = ?", (session_id,)
-        ) as cursor:
-            return (await cursor.fetchone())[0]
+        return (
+            await self._fetch_one(
+                "SELECT COUNT(*) FROM queued_tasks WHERE session_id = ?", (session_id,)
+            )
+        )[0]
 
     async def get_head_queued_task(self, session_id: str) -> dict[str, Any] | None:
         """The head of a session's queue (the dequeue candidate; None when the queue is empty)."""
-        async with self._conn.execute(
+        row = await self._fetch_one(
             "SELECT * FROM queued_tasks WHERE session_id = ?"
             " ORDER BY created_at ASC, rowid ASC LIMIT 1",
             (session_id,),
-        ) as cursor:
-            row = await cursor.fetchone()
-        return _row_to_dict(row, cursor) if row is not None else None
+        )
+        return _row_to_dict(row) if row is not None else None
 
     async def delete_queued_task(self, queue_id: str) -> bool:
         """Delete the queued-task row (both dequeue and withdrawal delete the row; False when the row does not exist)."""
@@ -1236,7 +1249,7 @@ class Store:
                 (turn_id,),
             ) as select_cursor:
                 raw_row = await select_cursor.fetchone()
-                row = _row_to_dict(raw_row, select_cursor) if raw_row is not None else None
+                row = _row_to_dict(raw_row) if raw_row is not None else None
             if row is None:
                 return False
             if row["started_at"] is not None or row["baton_instance"] is not None:
@@ -1256,8 +1269,9 @@ class Store:
 
     async def list_queued_task_sessions(self) -> list[str]:
         """The list of sessions with queued tasks (deduplicated; the scan range of the startup drain, §4.4-3)."""
-        async with self._conn.execute("SELECT DISTINCT session_id FROM queued_tasks") as cursor:
-            return [row[0] for row in await cursor.fetchall()]
+        return [
+            row[0] for row in await self._fetch_all("SELECT DISTINCT session_id FROM queued_tasks")
+        ]
 
     async def _insert_original_requirement_artifact(
         self,
@@ -1503,34 +1517,29 @@ class Store:
 
     async def get_turn(self, turn_id: str) -> dict[str, Any] | None:
         """Take the turn row by id (None when absent)."""
-        async with self._conn.execute(
-            "SELECT * FROM turns WHERE turn_id = ?", (turn_id,)
-        ) as cursor:
-            row = await cursor.fetchone()
-        return _row_to_dict(row, cursor) if row is not None else None
+        row = await self._fetch_one("SELECT * FROM turns WHERE turn_id = ?", (turn_id,))
+        return _row_to_dict(row) if row is not None else None
 
     async def get_turn_number(self, session_id: str, turn_id: str) -> int | None:
         """Return the turn's 1-based insertion position within its session."""
-        async with self._conn.execute(
+        row = await self._fetch_one(
             "SELECT COUNT(*) FROM turns"
             " WHERE session_id = ? AND rowid <= ("
             "   SELECT rowid FROM turns WHERE session_id = ? AND turn_id = ?"
             " )",
             (session_id, session_id, turn_id),
-        ) as cursor:
-            row = await cursor.fetchone()
+        )
         number = int(row[0]) if row is not None else 0
         return number or None
 
     async def get_active_turn(self, session_id: str) -> dict[str, Any] | None:
         """The session's in-flight turn (pending/running, taking the latest one; None when absent)."""
-        async with self._conn.execute(
+        row = await self._fetch_one(
             "SELECT * FROM turns WHERE session_id = ? AND status IN (?, ?)"
             " ORDER BY created_at DESC LIMIT 1",
             (session_id, *NONTERMINAL_STATUSES),
-        ) as cursor:
-            row = await cursor.fetchone()
-        return _row_to_dict(row, cursor) if row is not None else None
+        )
+        return _row_to_dict(row) if row is not None else None
 
     async def list_turns(
         self,
@@ -1558,17 +1567,13 @@ class Store:
             where.append("mode = ?")
             values.append(mode)
         clause = " AND ".join(where)
-        async with self._conn.execute(
-            f"SELECT COUNT(*) FROM turns WHERE {clause}", values
-        ) as cursor:
-            total = (await cursor.fetchone())[0]
+        total = (await self._fetch_one(f"SELECT COUNT(*) FROM turns WHERE {clause}", values))[0]
         values.extend([limit, offset])
-        async with self._conn.execute(
+        rows = await self._fetch_all(
             f"SELECT * FROM turns WHERE {clause} ORDER BY rowid DESC LIMIT ? OFFSET ?",
             values,
-        ) as cursor:
-            rows = await cursor.fetchall()
-        return [_row_to_dict(row, cursor) for row in rows], total
+        )
+        return [_row_to_dict(row) for row in rows], total
 
     async def update_turn(self, turn_id: str, **fields: Any) -> None:
         """Update the turn row by fields (column names are hard-validated against the whitelist; dynamic column composition only composes whitelisted columns)."""
@@ -1711,7 +1716,7 @@ class Store:
         Declared-waiting turns never appear (they stay running and are
         continued by a human submit, not by a new input).
         """
-        async with self._conn.execute(
+        rows = await self._fetch_all(
             "SELECT t.* FROM turns t"
             " JOIN (SELECT session_id, MAX(rowid) AS max_rowid FROM turns"
             "       GROUP BY session_id) latest"
@@ -1723,9 +1728,8 @@ class Store:
             "    AND (j.wait_kind IS NULL OR j.wait_kind = ?))"
             + self._managed_operation_filter("t.turn_id"),
             (WAIT_KIND_DECLARED,),
-        ) as cursor:
-            rows = await cursor.fetchall()
-        return [_row_to_dict(row, cursor) for row in rows]
+        )
+        return [_row_to_dict(row) for row in rows]
 
     # ---- job (step execution row; simple turns also have an implicit _main job since C1) ----
 
@@ -2096,17 +2100,15 @@ class Store:
 
     async def get_job(self, job_id: str) -> dict[str, Any] | None:
         """Take the job row by id (None when absent)."""
-        async with self._conn.execute("SELECT * FROM jobs WHERE job_id = ?", (job_id,)) as cursor:
-            row = await cursor.fetchone()
-        return _row_to_dict(row, cursor) if row is not None else None
+        row = await self._fetch_one("SELECT * FROM jobs WHERE job_id = ?", (job_id,))
+        return _row_to_dict(row) if row is not None else None
 
     async def list_jobs_by_turn(self, turn_id: str) -> list[dict[str, Any]]:
         """The job row list of a turn (in ascending seq; the execution order is the seq order)."""
-        async with self._conn.execute(
+        rows = await self._fetch_all(
             "SELECT * FROM jobs WHERE turn_id = ? ORDER BY seq", (turn_id,)
-        ) as cursor:
-            rows = await cursor.fetchall()
-        return [_row_to_dict(row, cursor) for row in rows]
+        )
+        return [_row_to_dict(row) for row in rows]
 
     async def update_job(self, job_id: str, **fields: Any) -> None:
         """Update the job row by fields (column names are hard-validated against the whitelist, same as update_turn)."""
@@ -2386,12 +2388,11 @@ class Store:
         the reference points at an earlier record of the same job, and the
         payload carries the question's phase for the answer match.
         """
-        async with self._conn.execute(
+        row = await self._fetch_one(
             "SELECT payload_json FROM job_execution_records"
             " WHERE job_id = ? AND record_index = ? AND record_type = ?",
             (job_id, record_index, record_type),
-        ) as cursor:
-            row = await cursor.fetchone()
+        )
         return json.loads(row[0]) if row is not None else None
 
     async def _latest_execution_record(
@@ -2406,13 +2407,13 @@ class Store:
         statements).
         """
         read_conn = conn if conn is not None else self._conn
-        async with read_conn.execute(
+        row = await self._fetch_one(
             "SELECT record_index, payload_json FROM job_execution_records"
             " WHERE job_id = ? AND record_type = ?"
             " ORDER BY record_index DESC LIMIT 1",
             (job_id, record_type),
-        ) as cursor:
-            row = await cursor.fetchone()
+            conn=read_conn,
+        )
         if row is None:
             return None
         return int(row[0]), json.loads(row[1])
@@ -2472,11 +2473,12 @@ class Store:
         can never take the same next index.
         """
         read_conn = conn if conn is not None else self._conn
-        async with read_conn.execute(
+        row = await self._fetch_one(
             "SELECT COALESCE(MAX(record_index), 0) FROM job_execution_records WHERE job_id = ?",
             (job_id,),
-        ) as cursor:
-            return (await cursor.fetchone())[0]
+            conn=read_conn,
+        )
+        return int(row[0])
 
     async def list_execution_records(
         self, job_id: str, *, after: int = 0, limit: int = 50
@@ -2489,13 +2491,12 @@ class Store:
         payload). Reading neither consumes nor rewrites anything: repeated
         reads return the same rows.
         """
-        async with self._conn.execute(
+        rows = await self._fetch_all(
             "SELECT id, job_id, record_index, record_type, created_at, payload_json"
             " FROM job_execution_records WHERE job_id = ? AND record_index > ?"
             " ORDER BY record_index LIMIT ?",
             (job_id, after, limit),
-        ) as cursor:
-            rows = await cursor.fetchall()
+        )
         records: list[dict[str, Any]] = []
         for id_value, job, index, record_type, created_at, payload_json in rows:
             records.append(
@@ -2567,7 +2568,12 @@ class Store:
         latest_requested, latest_answered, latest_builtin — the *_latest
         entries as {"index", "payload"} or None.
         """
-        async with self._conn.execute(
+        (
+            latest_prepared,
+            latest_attempted,
+            format_retry_count,
+            revision,
+        ) = await self._fetch_one(
             "SELECT"
             " COALESCE(MAX(CASE WHEN record_type = 'prompt_prepared' THEN record_index END), 0),"
             " COALESCE(MAX(CASE WHEN record_type = 'prompt_dispatch_attempted'"
@@ -2578,13 +2584,7 @@ class Store:
             " COALESCE(MAX(record_index), 0)"
             " FROM job_execution_records WHERE job_id = ?",
             (job_id,),
-        ) as cursor:
-            (
-                latest_prepared,
-                latest_attempted,
-                format_retry_count,
-                revision,
-            ) = await cursor.fetchone()
+        )
         facts: dict[str, Any] = {
             "revision": int(revision),
             "prepared_count": 0,
@@ -2596,12 +2596,13 @@ class Store:
             "latest_builtin": None,
         }
         if revision:
-            async with self._conn.execute(
-                "SELECT COUNT(*) FROM job_execution_records"
-                " WHERE job_id = ? AND record_type = 'prompt_prepared'",
-                (job_id,),
-            ) as cursor:
-                facts["prepared_count"] = (await cursor.fetchone())[0]
+            facts["prepared_count"] = (
+                await self._fetch_one(
+                    "SELECT COUNT(*) FROM job_execution_records"
+                    " WHERE job_id = ? AND record_type = 'prompt_prepared'",
+                    (job_id,),
+                )
+            )[0]
         for key, record_type in (
             ("latest_requested", "human_requested"),
             ("latest_answered", "human_answered"),
@@ -2613,12 +2614,11 @@ class Store:
 
     async def get_last_turn(self, session_id: str) -> dict[str, Any] | None:
         """The session's most recent turn (for the bridge decision; None when absent)."""
-        async with self._conn.execute(
+        row = await self._fetch_one(
             "SELECT * FROM turns WHERE session_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1",
             (session_id,),
-        ) as cursor:
-            row = await cursor.fetchone()
-        return _row_to_dict(row, cursor) if row is not None else None
+        )
+        return _row_to_dict(row) if row is not None else None
 
     async def get_previous_turn(self, session_id: str, turn_id: str) -> dict[str, Any] | None:
         """The session's most recent turn other than the given one (Issue #289).
@@ -2628,13 +2628,12 @@ class Store:
         "again" alone cannot drive a brand-new agent session. None when the
         given turn is the session's first.
         """
-        async with self._conn.execute(
+        row = await self._fetch_one(
             "SELECT * FROM turns WHERE session_id = ? AND turn_id != ?"
             " ORDER BY created_at DESC, rowid DESC LIMIT 1",
             (session_id, turn_id),
-        ) as cursor:
-            row = await cursor.fetchone()
-        return _row_to_dict(row, cursor) if row is not None else None
+        )
+        return _row_to_dict(row) if row is not None else None
 
     async def get_previous_turn_with_result(
         self, session_id: str, turn_id: str
@@ -2648,37 +2647,37 @@ class Store:
         startup-failed turn, then a continuation "again" — the fresh session
         needs the finished turn's result, not the failed one's absence).
         """
-        async with self._conn.execute(
+        row = await self._fetch_one(
             "SELECT * FROM turns WHERE session_id = ? AND turn_id != ?"
             " AND response_text IS NOT NULL AND TRIM(response_text) != ''"
             " ORDER BY created_at DESC, rowid DESC LIMIT 1",
             (session_id, turn_id),
-        ) as cursor:
-            row = await cursor.fetchone()
-        return _row_to_dict(row, cursor) if row is not None else None
+        )
+        return _row_to_dict(row) if row is not None else None
 
     async def get_waiting_human_job(self, turn_id: str) -> dict[str, Any] | None:
         """The turn's waiting_human job (the in-flight wait of a human confirmation node; None when absent)."""
-        async with self._conn.execute(
+        row = await self._fetch_one(
             "SELECT * FROM jobs WHERE turn_id = ? AND kind = 'step'"
             " AND status = 'waiting_human' ORDER BY seq DESC LIMIT 1",
             (turn_id,),
-        ) as cursor:
-            row = await cursor.fetchone()
-        return _row_to_dict(row, cursor) if row is not None else None
+        )
+        return _row_to_dict(row) if row is not None else None
 
     async def turn_is_waiting_human(self, turn_id: str) -> bool:
         """Turn is waiting human."""
-        async with self._conn.execute(
-            "SELECT 1 FROM jobs WHERE turn_id = ? AND kind = 'step'"
-            " AND status = 'waiting_human' LIMIT 1",
-            (turn_id,),
-        ) as cursor:
-            return await cursor.fetchone() is not None
+        return (
+            await self._fetch_one(
+                "SELECT 1 FROM jobs WHERE turn_id = ? AND kind = 'step'"
+                " AND status = 'waiting_human' LIMIT 1",
+                (turn_id,),
+            )
+            is not None
+        )
 
     async def has_managed_answer_receipt(self, turn_id: str, answer_id: str) -> bool:
         """Return whether a managed answer changed the local wait state."""
-        async with self._conn.execute(
+        row = await self._fetch_one(
             """
             SELECT 1
               FROM job_execution_records AS record
@@ -2692,8 +2691,8 @@ class Store:
             LIMIT 1
             """,
             (turn_id, answer_id, turn_id, f"ma_{answer_id}"),
-        ) as cursor:
-            return await cursor.fetchone() is not None
+        )
+        return row is not None
 
     async def complete_human_job(
         self, job_id: str, *, finished_at: str, answer: dict[str, Any] | None = None
@@ -3081,9 +3080,8 @@ class Store:
             query += " AND origin = ?"
             values.append(origin)
         query += " ORDER BY id"
-        async with self._conn.execute(query, values) as cursor:
-            rows = await cursor.fetchall()
-        return [_row_to_dict(row, cursor) for row in rows]
+        rows = await self._fetch_all(query, values)
+        return [_row_to_dict(row) for row in rows]
 
     async def get_job_response_text(self, turn_id: str, job_id: str) -> str | None:
         """The full final response text of a job.
@@ -3159,11 +3157,11 @@ class Store:
     ) -> None:
         """Write one artifact row without committing."""
         if name == ORIGINAL_REQUIREMENT_ARTIFACT and job_id is not None:
-            async with conn.execute(
+            existing = await self._fetch_one(
                 "SELECT job_id, source_turn_id FROM artifacts WHERE turn_id = ? AND name = ?",
                 (turn_id, ORIGINAL_REQUIREMENT_ARTIFACT),
-            ) as cursor:
-                existing = await cursor.fetchone()
+                conn=conn,
+            )
             if existing is not None and existing[0] is None and existing[1] is not None:
                 raise ValueError(
                     f"artifact {ORIGINAL_REQUIREMENT_ARTIFACT!r} is managed by the system"
@@ -3270,31 +3268,28 @@ class Store:
 
     async def get_artifact(self, turn_id: str, name: str) -> dict[str, Any] | None:
         """Take the artifact row by (turn, name) (None when absent)."""
-        async with self._conn.execute(
+        row = await self._fetch_one(
             "SELECT * FROM artifacts WHERE turn_id = ? AND name = ?",
             (turn_id, name),
-        ) as cursor:
-            row = await cursor.fetchone()
-        return _row_to_dict(row, cursor) if row is not None else None
+        )
+        return _row_to_dict(row) if row is not None else None
 
     async def list_artifacts(self, turn_id: str) -> list[dict[str, Any]]:
         """The artifact rows of a turn (sorted by name)."""
-        async with self._conn.execute(
+        rows = await self._fetch_all(
             "SELECT * FROM artifacts WHERE turn_id = ? ORDER BY name", (turn_id,)
-        ) as cursor:
-            rows = await cursor.fetchall()
-        return [_row_to_dict(row, cursor) for row in rows]
+        )
+        return [_row_to_dict(row) for row in rows]
 
     # ---- turn startup paths (current turn input delivery plan) ----
 
     async def list_turn_startup_paths(self, turn_id: str) -> list[dict[str, Any]]:
         """Read a turn's starting paths in their saved order."""
-        async with self._conn.execute(
+        rows = await self._fetch_all(
             "SELECT * FROM turn_startup_paths WHERE turn_id = ? ORDER BY path_index",
             (turn_id,),
-        ) as cursor:
-            rows = await cursor.fetchall()
-        return [_row_to_dict(row, cursor) for row in rows]
+        )
+        return [_row_to_dict(row) for row in rows]
 
     async def split_startup_path(
         self,
@@ -3371,11 +3366,10 @@ class Store:
             or activation_id < 1
         ):
             raise ValueError("startup input activation id must be a positive integer")
-        async with self._conn.execute(
+        activation = await self._fetch_one(
             "SELECT target_step_id FROM job_activations WHERE id = ? AND turn_id = ?",
             (activation_id, turn_id),
-        ) as cursor:
-            activation = await cursor.fetchone()
+        )
         if activation is None:
             raise ValueError("startup input activation does not exist in this turn")
         if activation[0] != path[-1]:
@@ -3450,19 +3444,17 @@ class Store:
 
     async def list_job_transitions_by_turn(self, turn_id: str) -> list[dict[str, Any]]:
         """The transition audit rows of a turn (in ascending id = the evaluation order)."""
-        async with self._conn.execute(
+        rows = await self._fetch_all(
             "SELECT * FROM job_transitions WHERE turn_id = ? ORDER BY id", (turn_id,)
-        ) as cursor:
-            rows = await cursor.fetchall()
-        return [_row_to_dict(row, cursor) for row in rows]
+        )
+        return [_row_to_dict(row) for row in rows]
 
     async def completed_job_ids_by_turn(self, turn_id: str) -> set[str]:
         """Return job identifiers with a saved completed transition in one turn."""
-        async with self._conn.execute(
+        rows = await self._fetch_all(
             "SELECT from_job_id, detail_json FROM job_transitions WHERE turn_id = ?",
             (turn_id,),
-        ) as cursor:
-            rows = await cursor.fetchall()
+        )
         completed: set[str] = set()
         for row in rows:
             try:
@@ -3475,12 +3467,11 @@ class Store:
 
     async def has_completed_job_transition(self, turn_id: str, job_id: str) -> bool:
         """Return whether a job has a saved completed transition evaluation."""
-        async with self._conn.execute(
+        rows = await self._fetch_all(
             "SELECT detail_json FROM job_transitions"
             " WHERE turn_id = ? AND from_job_id = ? ORDER BY id DESC",
             (turn_id, job_id),
-        ) as cursor:
-            rows = await cursor.fetchall()
+        )
         for row in rows:
             try:
                 detail = json.loads(row[0])
@@ -3498,16 +3489,16 @@ class Store:
         Used by the W8 query endpoint; the engine's internal continuation still
         uses the full-volume version list_job_transitions_by_turn.
         """
-        async with self._conn.execute(
-            "SELECT COUNT(*) FROM job_transitions WHERE turn_id = ?", (turn_id,)
-        ) as cursor:
-            total = (await cursor.fetchone())[0]
-        async with self._conn.execute(
+        total = (
+            await self._fetch_one(
+                "SELECT COUNT(*) FROM job_transitions WHERE turn_id = ?", (turn_id,)
+            )
+        )[0]
+        rows = await self._fetch_all(
             "SELECT * FROM job_transitions WHERE turn_id = ? ORDER BY id LIMIT ? OFFSET ?",
             (turn_id, limit, offset),
-        ) as cursor:
-            rows = await cursor.fetchall()
-        return [_row_to_dict(row, cursor) for row in rows], total
+        )
+        return [_row_to_dict(row) for row in rows], total
 
     # ---- job_activations (activation registrations, orchestration join T1) ----
 
@@ -3629,11 +3620,14 @@ class Store:
     ) -> str:
         """Resolve a history while the caller holds the write transaction lock."""
         target = conn or self._conn
-        async with target.execute(
+        # single worker-thread call even on the main-connection path: with the
+        # multi-round-trip read, a write of another coroutine could queue ahead
+        # of the statement reset and report `database is locked` (Issue #328)
+        row = await self._fetch_one(
             "SELECT conversation FROM conversation_heads WHERE session_id = ? AND history_key = ?",
             (session_id, history_key),
-        ) as cursor:
-            row = await cursor.fetchone()
+            conn=target,
+        )
         conversation = "cv_" + new_ulid().lower() if new else row[0] if row else default
         await target.execute(
             "INSERT INTO conversation_heads(session_id, history_key, conversation) VALUES (?, ?, ?)"
@@ -3654,10 +3648,9 @@ class Store:
 
     async def activation_conversation(self, activation_id: int) -> str | None:
         """Read a history chosen with the transition's activation registration."""
-        async with self._conn.execute(
+        row = await self._fetch_one(
             "SELECT conversation FROM job_activations WHERE id = ?", (activation_id,)
-        ) as cursor:
-            row = await cursor.fetchone()
+        )
         return row[0] if row else None
 
     async def save_sub_template_history(
@@ -3672,19 +3665,20 @@ class Store:
 
     async def sub_template_histories(self, session_id: str, anchor: str) -> dict[str, str]:
         """Read the immutable history choices of calls in a continuation chain."""
-        async with self._conn.execute(
-            "SELECT namespace, conversation FROM sub_template_histories WHERE session_id = ? AND anchor_turn_id = ?",
-            (session_id, anchor),
-        ) as cursor:
-            return {row[0]: row[1] for row in await cursor.fetchall()}
+        return {
+            row[0]: row[1]
+            for row in await self._fetch_all(
+                "SELECT namespace, conversation FROM sub_template_histories WHERE session_id = ? AND anchor_turn_id = ?",
+                (session_id, anchor),
+            )
+        }
 
     async def list_job_activations_by_turn(self, turn_id: str) -> list[dict[str, Any]]:
         """The activation registration rows of a turn (in ascending seq = the registration order)."""
-        async with self._conn.execute(
+        rows = await self._fetch_all(
             "SELECT * FROM job_activations WHERE turn_id = ? ORDER BY seq", (turn_id,)
-        ) as cursor:
-            rows = await cursor.fetchall()
-        return [_row_to_dict(row, cursor) for row in rows]
+        )
+        return [_row_to_dict(row) for row in rows]
 
     async def count_activations_to_step(self, turn_ids: list[str], step_id: str) -> int:
         """Count durable entries into a step across a continuation chain.
@@ -3694,12 +3688,11 @@ class Store:
         if not turn_ids:
             return 0
         placeholders = ", ".join("?" for _ in turn_ids)
-        async with self._conn.execute(
+        row = await self._fetch_one(
             f"SELECT COUNT(*) FROM job_activations WHERE turn_id IN ({placeholders})"
             " AND target_step_id = ?",
             (*turn_ids, step_id),
-        ) as cursor:
-            row = await cursor.fetchone()
+        )
         return int(row[0]) if row is not None else 0
 
     async def update_job_activation_state(self, activation_id: int, state: str) -> None:
@@ -3877,11 +3870,10 @@ class Store:
 
     async def get_events(self, turn_id: str) -> list[dict[str, Any]]:
         """Take all raw events of a turn in arrival order (seq) (for tests and troubleshooting)."""
-        async with self._conn.execute(
+        rows = await self._fetch_all(
             "SELECT * FROM events WHERE turn_id = ? ORDER BY seq", (turn_id,)
-        ) as cursor:
-            rows = await cursor.fetchall()
-        return [_row_to_dict(row, cursor) for row in rows]
+        )
+        return [_row_to_dict(row) for row in rows]
 
     async def list_events(
         self,
@@ -3892,9 +3884,8 @@ class Store:
     ) -> list[dict[str, Any]]:
         """List events."""
         sql = "SELECT * FROM events WHERE turn_id = ? AND seq > ? ORDER BY seq LIMIT ?"
-        async with self._conn.execute(sql, (turn_id, after_seq, limit)) as cursor:
-            rows = await cursor.fetchall()
-        return [_row_to_dict(row, cursor) for row in rows]
+        rows = await self._fetch_all(sql, (turn_id, after_seq, limit))
+        return [_row_to_dict(row) for row in rows]
 
     async def list_recent_message_chunks(
         self,
@@ -3912,9 +3903,8 @@ class Store:
             )
             ORDER BY seq
         """
-        async with self._conn.execute(sql, (turn_id, limit)) as cursor:
-            rows = await cursor.fetchall()
-        return [_row_to_dict(row, cursor) for row in rows]
+        rows = await self._fetch_all(sql, (turn_id, limit))
+        return [_row_to_dict(row) for row in rows]
 
     async def list_message_chunk_identities(self, turn_id: str) -> list[dict[str, Any]]:
         """Return each message identity that has at least one stored chunk."""
@@ -3933,16 +3923,14 @@ class Store:
             GROUP BY job_id, message_id, role, subagent
             ORDER BY first_seq
         """
-        async with self._conn.execute(sql, (turn_id,)) as cursor:
-            rows = await cursor.fetchall()
-        return [_row_to_dict(row, cursor) for row in rows]
+        rows = await self._fetch_all(sql, (turn_id,))
+        return [_row_to_dict(row) for row in rows]
 
     async def turn_snapshot_rows(self, turn_id: str) -> list[dict[str, Any]]:
         """Turn snapshot rows."""
         sql = "SELECT * FROM events WHERE turn_id = ? AND event != 'message_chunk' ORDER BY seq"
-        async with self._conn.execute(sql, (turn_id,)) as cursor:
-            rows = await cursor.fetchall()
-        return _fold_event_rows([_row_to_dict(row, cursor) for row in rows])
+        rows = await self._fetch_all(sql, (turn_id,))
+        return _fold_event_rows([_row_to_dict(row) for row in rows])
 
     async def insert_podium_event(
         self,
@@ -4074,14 +4062,14 @@ class Store:
             )
             return int(cursor.lastrowid or 0)
         except aiosqlite.IntegrityError:
-            async with conn.execute(
+            row = await self._fetch_one(
                 "SELECT id, content_json, content_text FROM messages"
                 " WHERE turn_id = ? AND message_id = ? AND role = ?"
                 " AND ifnull(subagent, '') = ifnull(?, '')"
                 " AND ifnull(job_id, '') = ifnull(?, '')",
                 (turn_id, message_id, role, subagent, job_id),
-            ) as cursor:
-                row = await cursor.fetchone()
+                conn=conn,
+            )
             if row is None:
                 raise
             existing_blocks = json.loads(row[1]) if row[1] else []
@@ -4102,39 +4090,36 @@ class Store:
 
     async def get_message(self, row_id: int) -> dict[str, Any] | None:
         """Take the message row by primary key id (None when absent; used for the pushed frame payload)."""
-        async with self._conn.execute("SELECT * FROM messages WHERE id = ?", (row_id,)) as cursor:
-            row = await cursor.fetchone()
-        return _row_to_dict(row, cursor) if row is not None else None
+        row = await self._fetch_one("SELECT * FROM messages WHERE id = ?", (row_id,))
+        return _row_to_dict(row) if row is not None else None
 
     async def list_messages_by_turn(
         self, turn_id: str, limit: int, offset: int
     ) -> tuple[list[dict[str, Any]], int]:
         """The messages of a turn (in ascending global id, paginated), returning (the current page rows, the total)."""
-        async with self._conn.execute(
-            "SELECT COUNT(*) FROM messages WHERE turn_id = ?", (turn_id,)
-        ) as cursor:
-            total = (await cursor.fetchone())[0]
-        async with self._conn.execute(
+        total = (
+            await self._fetch_one("SELECT COUNT(*) FROM messages WHERE turn_id = ?", (turn_id,))
+        )[0]
+        rows = await self._fetch_all(
             "SELECT * FROM messages WHERE turn_id = ? ORDER BY id LIMIT ? OFFSET ?",
             (turn_id, limit, offset),
-        ) as cursor:
-            rows = await cursor.fetchall()
-        return [_row_to_dict(row, cursor) for row in rows], total
+        )
+        return [_row_to_dict(row) for row in rows], total
 
     async def list_messages_by_session(
         self, session_id: str, limit: int, offset: int
     ) -> tuple[list[dict[str, Any]], int]:
         """The full history of a session (sorted by message id across turns, paginated), returning (the current page rows, the total)."""
-        async with self._conn.execute(
-            "SELECT COUNT(*) FROM messages WHERE session_id = ?", (session_id,)
-        ) as cursor:
-            total = (await cursor.fetchone())[0]
-        async with self._conn.execute(
+        total = (
+            await self._fetch_one(
+                "SELECT COUNT(*) FROM messages WHERE session_id = ?", (session_id,)
+            )
+        )[0]
+        rows = await self._fetch_all(
             "SELECT * FROM messages WHERE session_id = ? ORDER BY id LIMIT ? OFFSET ?",
             (session_id, limit, offset),
-        ) as cursor:
-            rows = await cursor.fetchall()
-        return [_row_to_dict(row, cursor) for row in rows], total
+        )
+        return [_row_to_dict(row) for row in rows], total
 
     # ---- statistics data read by GET /api/stats; api/stats.py computes the response ----
 
@@ -4145,7 +4130,10 @@ class Store:
         than one provider. Archived tasks read the provider summary saved when
         their session was deleted.
         """
-        async with self._conn.execute(
+        live_rows: dict[str, dict[str, Any]] = {}
+        jobs_by_turn: dict[str, list[dict[str, Any]]] = {}
+        archived_rows: list[dict[str, Any]] = []
+        rows = await self._fetch_all(
             "SELECT 0, t.turn_id, t.created_at, t.status, t.provider, t.usage_json,"
             " t.timing_json, NULL, j.job_id, j.kind, j.step_type, j.provider,"
             " j.usage_json FROM turns t LEFT JOIN jobs j ON j.turn_id = t.turn_id"
@@ -4155,44 +4143,41 @@ class Store:
             " a.usage_json, a.timing_json, a.provider_usage_json, NULL, NULL, NULL,"
             " NULL, NULL FROM stats_turns_archive a WHERE a.created_at >= ?",
             (since, since),
-        ) as cursor:
-            live_rows: dict[str, dict[str, Any]] = {}
-            jobs_by_turn: dict[str, list[dict[str, Any]]] = {}
-            archived_rows: list[dict[str, Any]] = []
-            for row in await cursor.fetchall():
-                if row[0]:
-                    archived_rows.append(
-                        {
-                            "created_at": row[2],
-                            "status": row[3],
-                            "provider": row[4],
-                            "usage_json": row[5],
-                            "timing_json": row[6],
-                            "provider_usage_json": row[7],
-                        }
-                    )
-                    continue
-                turn_id = str(row[1])
-                live_rows.setdefault(
-                    turn_id,
+        )
+        for row in rows:
+            if row[0]:
+                archived_rows.append(
                     {
                         "created_at": row[2],
                         "status": row[3],
                         "provider": row[4],
                         "usage_json": row[5],
                         "timing_json": row[6],
-                    },
+                        "provider_usage_json": row[7],
+                    }
                 )
-                if row[8] is not None:
-                    jobs_by_turn.setdefault(turn_id, []).append(
-                        {
-                            "job_id": row[8],
-                            "kind": row[9],
-                            "step_type": row[10],
-                            "provider": row[11],
-                            "usage_json": row[12],
-                        }
-                    )
+                continue
+            turn_id = str(row[1])
+            live_rows.setdefault(
+                turn_id,
+                {
+                    "created_at": row[2],
+                    "status": row[3],
+                    "provider": row[4],
+                    "usage_json": row[5],
+                    "timing_json": row[6],
+                },
+            )
+            if row[8] is not None:
+                jobs_by_turn.setdefault(turn_id, []).append(
+                    {
+                        "job_id": row[8],
+                        "kind": row[9],
+                        "step_type": row[10],
+                        "provider": row[11],
+                        "usage_json": row[12],
+                    }
+                )
 
         for turn_id, row in live_rows.items():
             row["provider_usage_json"] = json.dumps(
@@ -4208,15 +4193,17 @@ class Store:
         Reads live jobs UNION ALL the archive of deleted sessions (same stats
         survival rule as stats_turns_rows).
         """
-        async with self._conn.execute(
-            "SELECT kind, created_at FROM ("
-            " SELECT kind, created_at FROM jobs"
-            " UNION ALL"
-            " SELECT kind, created_at FROM stats_jobs_archive"
-            ") WHERE created_at >= ?",
-            (since,),
-        ) as cursor:
-            return [{"kind": row[0], "created_at": row[1]} for row in await cursor.fetchall()]
+        return [
+            {"kind": row[0], "created_at": row[1]}
+            for row in await self._fetch_all(
+                "SELECT kind, created_at FROM ("
+                " SELECT kind, created_at FROM jobs"
+                " UNION ALL"
+                " SELECT kind, created_at FROM stats_jobs_archive"
+                ") WHERE created_at >= ?",
+                (since,),
+            )
+        ]
 
     async def stats_session_snapshot(self) -> dict[str, int]:
         """The in-flight state snapshot of sessions (at the current moment, no window).
@@ -4226,21 +4213,22 @@ class Store:
         number of sessions with an in-flight turn and any job in
         waiting_human (a non-empty wait_kind) (waiting is a subset of active).
         """
-        async with self._conn.execute("SELECT COUNT(*) FROM sessions") as cursor:
-            total = (await cursor.fetchone())[0]
-        async with self._conn.execute(
-            "SELECT COUNT(DISTINCT session_id) FROM turns WHERE status IN (?, ?)",
-            NONTERMINAL_STATUSES,
-        ) as cursor:
-            active = (await cursor.fetchone())[0]
-        async with self._conn.execute(
-            "SELECT COUNT(DISTINCT t.session_id) FROM turns t"
-            " WHERE t.status IN (?, ?) AND EXISTS ("
-            " SELECT 1 FROM jobs j WHERE j.turn_id = t.turn_id"
-            " AND j.status = 'waiting_human' AND j.wait_kind IS NOT NULL)",
-            NONTERMINAL_STATUSES,
-        ) as cursor:
-            waiting = (await cursor.fetchone())[0]
+        total = (await self._fetch_one("SELECT COUNT(*) FROM sessions"))[0]
+        active = (
+            await self._fetch_one(
+                "SELECT COUNT(DISTINCT session_id) FROM turns WHERE status IN (?, ?)",
+                NONTERMINAL_STATUSES,
+            )
+        )[0]
+        waiting = (
+            await self._fetch_one(
+                "SELECT COUNT(DISTINCT t.session_id) FROM turns t"
+                " WHERE t.status IN (?, ?) AND EXISTS ("
+                " SELECT 1 FROM jobs j WHERE j.turn_id = t.turn_id"
+                " AND j.status = 'waiting_human' AND j.wait_kind IS NOT NULL)",
+                NONTERMINAL_STATUSES,
+            )
+        )[0]
         return {"total": total, "active": active, "waiting": waiting}
 
     # ---- metadata cache (S5: provider metadata collection landing, §7.1) ----
@@ -4249,11 +4237,10 @@ class Store:
         self, cache_key: str, *, ttl: int, now: str
     ) -> dict[str, Any] | None:
         """Read the cache: within the TTL, returns the payload (already parsed); None when absent / expired."""
-        async with self._conn.execute(
+        row = await self._fetch_one(
             "SELECT payload_json, collected_at FROM metadata_snapshots WHERE cache_key = ?",
             (cache_key,),
-        ) as cursor:
-            row = await cursor.fetchone()
+        )
         if row is None:
             return None
         collected_at = _parse_iso_ts(row[1])
@@ -4289,23 +4276,21 @@ class Store:
         them fresh in the background). The full-volume row (cache_key='') and the baton version
         row (provider='') are both excluded by the provider != '' filter.
         """
-        async with self._conn.execute(
+        rows = await self._fetch_all(
             "SELECT provider, payload_json, collected_at FROM metadata_snapshots"
             " WHERE provider != ''"
             " AND collected_at = (SELECT MAX(collected_at) FROM metadata_snapshots s2"
             "     WHERE s2.provider = metadata_snapshots.provider)"
             " ORDER BY provider"
-        ) as cursor:
-            rows = await cursor.fetchall()
+        )
         return [(row[0], json.loads(row[1]), row[2]) for row in rows]
 
     async def get_metadata_baton_version(self) -> str | None:
         """The baton version recorded by the latest collection (None when never collected)."""
-        async with self._conn.execute(
+        row = await self._fetch_one(
             "SELECT payload_json FROM metadata_snapshots WHERE cache_key = ?",
             (VERSION_CACHE_KEY,),
-        ) as cursor:
-            row = await cursor.fetchone()
+        )
         if row is None:
             return None
         version = json.loads(row[0]).get("baton_version")
@@ -4323,14 +4308,13 @@ class Store:
 
     async def list_provider_summaries(self) -> list[dict[str, Any]]:
         """The provider list summary (take the latest row per provider, sorted by name; §8.3 lightweight endpoint)."""
-        async with self._conn.execute(
+        rows = await self._fetch_all(
             "SELECT provider, payload_json, collected_at FROM metadata_snapshots"
             " WHERE provider != ''"
             " AND collected_at = (SELECT MAX(collected_at) FROM metadata_snapshots s2"
             "     WHERE s2.provider = metadata_snapshots.provider)"
             " ORDER BY provider"
-        ) as cursor:
-            rows = await cursor.fetchall()
+        )
         return [
             {
                 "provider": row[0],
@@ -4354,29 +4338,25 @@ class Store:
 
     async def get_template(self, name: str) -> dict[str, Any] | None:
         """Take the template row by name (None when absent)."""
-        async with self._conn.execute("SELECT * FROM templates WHERE name = ?", (name,)) as cursor:
-            row = await cursor.fetchone()
-        return _row_to_dict(row, cursor) if row is not None else None
+        row = await self._fetch_one("SELECT * FROM templates WHERE name = ?", (name,))
+        return _row_to_dict(row) if row is not None else None
 
     async def get_template_with_canvas(self, name: str) -> dict[str, Any] | None:
         """Read a template body and canvas from one SQLite statement."""
-        async with self._conn.execute(
+        row = await self._fetch_one(
             "SELECT t.*, c.canvas_json FROM templates AS t"
             " LEFT JOIN template_canvas AS c ON c.name = t.name WHERE t.name = ?",
             (name,),
-        ) as cursor:
-            row = await cursor.fetchone()
-        return _row_to_dict(row, cursor) if row is not None else None
+        )
+        return _row_to_dict(row) if row is not None else None
 
     async def list_templates(self, limit: int, offset: int) -> tuple[list[dict[str, Any]], int]:
         """The template list (sorted by name, paginated), returning (the current page rows, the total)."""
-        async with self._conn.execute("SELECT COUNT(*) FROM templates") as cursor:
-            total = (await cursor.fetchone())[0]
-        async with self._conn.execute(
+        total = (await self._fetch_one("SELECT COUNT(*) FROM templates"))[0]
+        rows = await self._fetch_all(
             "SELECT * FROM templates ORDER BY name LIMIT ? OFFSET ?", (limit, offset)
-        ) as cursor:
-            rows = await cursor.fetchall()
-        return [_row_to_dict(row, cursor) for row in rows], total
+        )
+        return [_row_to_dict(row) for row in rows], total
 
     async def update_template(self, *, name: str, body_json: str, updated_at: str) -> bool:
         """Overwrite-update a template (False when the row does not exist)."""
@@ -4397,8 +4377,7 @@ class Store:
     async def load_all_template_bodies(self) -> dict[str, dict[str, Any]]:
         """Every stored template body parsed by name (the write-time parent revalidation reads this)."""
         bodies: dict[str, dict[str, Any]] = {}
-        async with self._conn.execute("SELECT name, body_json FROM templates") as cursor:
-            rows = await cursor.fetchall()
+        rows = await self._fetch_all("SELECT name, body_json FROM templates")
         for row in rows:
             try:
                 body = json.loads(row[1])
@@ -4996,19 +4975,13 @@ class Store:
 
     async def _load_template_body_json_locked(self, name: str) -> str | None:
         """One template body read inside the open expansion transaction (same connection, no extra commit)."""
-        async with self._conn.execute(
-            "SELECT body_json FROM templates WHERE name = ?", (name,)
-        ) as cursor:
-            row = await cursor.fetchone()
+        row = await self._fetch_one("SELECT body_json FROM templates WHERE name = ?", (name,))
         return str(row[0]) if row is not None else None
 
     async def get_template_canvas(self, name: str) -> dict[str, Any] | None:
         """Take the canvas row of a template (None when the template has never saved a canvas)."""
-        async with self._conn.execute(
-            "SELECT * FROM template_canvas WHERE name = ?", (name,)
-        ) as cursor:
-            row = await cursor.fetchone()
-        return _row_to_dict(row, cursor) if row is not None else None
+        row = await self._fetch_one("SELECT * FROM template_canvas WHERE name = ?", (name,))
+        return _row_to_dict(row) if row is not None else None
 
     async def upsert_template_canvas(self, *, name: str, canvas_json: str, updated_at: str) -> bool:
         """Write a canvas without letting version 2 replace version 3; return whether it was saved."""
@@ -5033,12 +5006,11 @@ class Store:
         conversation is the conversation slot (schema v2); omitting it means the
         main slot main, behavior identical to v1.
         """
-        async with self._conn.execute(
+        row = await self._fetch_one(
             "SELECT agent_session_id FROM bindings"
             " WHERE session_id = ? AND provider = ? AND conversation = ?",
             (session_id, provider, conversation),
-        ) as cursor:
-            row = await cursor.fetchone()
+        )
         return str(row[0]) if row is not None else None
 
     async def put_binding(
@@ -5062,12 +5034,11 @@ class Store:
     async def list_bindings(self, session_id: str) -> list[dict[str, str]]:
         """Return every native provider binding for one session in stable order."""
 
-        async with self._conn.execute(
+        rows = await self._fetch_all(
             "SELECT provider, conversation, agent_session_id FROM bindings"
             " WHERE session_id = ? ORDER BY provider, conversation",
             (session_id,),
-        ) as cursor:
-            rows = await cursor.fetchall()
+        )
         return [
             {
                 "provider": str(row[0]),
@@ -5097,12 +5068,11 @@ class Store:
 
     async def get_mcp_server(self, server_id: str) -> dict[str, Any] | None:
         """Get one MCP server by id (None = does not exist)."""
-        async with self._conn.execute(
+        row = await self._fetch_one(
             "SELECT id, name, base_json, overrides_json, enabled, created_at, updated_at"
             " FROM mcp_servers WHERE id = ?",
             (server_id,),
-        ) as cursor:
-            row = await cursor.fetchone()
+        )
         if row is None:
             return None
         return {
@@ -5117,12 +5087,11 @@ class Store:
 
     async def get_mcp_server_by_name(self, name: str) -> dict[str, Any] | None:
         """Get one MCP server by name (used by the API layer to check name conflicts)."""
-        async with self._conn.execute(
+        row = await self._fetch_one(
             "SELECT id, name, base_json, overrides_json, enabled, created_at, updated_at"
             " FROM mcp_servers WHERE name = ?",
             (name,),
-        ) as cursor:
-            row = await cursor.fetchone()
+        )
         if row is None:
             return None
         return {
@@ -5137,11 +5106,10 @@ class Store:
 
     async def list_mcp_servers(self) -> list[dict[str, Any]]:
         """The full MCP server list (sorted by name; the volume is small so no pagination)."""
-        async with self._conn.execute(
+        rows = await self._fetch_all(
             "SELECT id, name, base_json, overrides_json, enabled, created_at, updated_at"
             " FROM mcp_servers ORDER BY name"
-        ) as cursor:
-            rows = await cursor.fetchall()
+        )
         return [
             {
                 "id": row[0],
@@ -5201,21 +5169,19 @@ class Store:
 
     async def get_agents_md_section(self, provider: str) -> dict[str, Any] | None:
         """Get one AGENTS.md section (provider='global' is the shared section; None = not configured)."""
-        async with self._conn.execute(
+        row = await self._fetch_one(
             "SELECT content, updated_at FROM agents_md_sections WHERE provider = ?",
             (provider,),
-        ) as cursor:
-            row = await cursor.fetchone()
+        )
         if row is None:
             return None
         return {"provider": provider, "content": row[0], "updated_at": row[1]}
 
     async def list_agents_md_sections(self) -> list[dict[str, Any]]:
         """The full section list (only configured ones; the diff sections are not fabricated)."""
-        async with self._conn.execute(
+        rows = await self._fetch_all(
             "SELECT provider, content, updated_at FROM agents_md_sections ORDER BY provider"
-        ) as cursor:
-            rows = await cursor.fetchall()
+        )
         return [{"provider": row[0], "content": row[1], "updated_at": row[2]} for row in rows]
 
     async def upsert_agents_md_section(self, provider: str, content: str, ts: str) -> None:
@@ -5246,11 +5212,10 @@ class Store:
 
     async def get_skill(self, skill_id: str) -> dict[str, Any] | None:
         """Get one skill by id (None = does not exist)."""
-        async with self._conn.execute(
+        row = await self._fetch_one(
             "SELECT id, name, description, created_at, updated_at FROM skills WHERE id = ?",
             (skill_id,),
-        ) as cursor:
-            row = await cursor.fetchone()
+        )
         if row is None:
             return None
         return {
@@ -5263,10 +5228,9 @@ class Store:
 
     async def list_skills(self) -> list[dict[str, Any]]:
         """The full skill list (sorted by name)."""
-        async with self._conn.execute(
+        rows = await self._fetch_all(
             "SELECT id, name, description, created_at, updated_at FROM skills ORDER BY name"
-        ) as cursor:
-            rows = await cursor.fetchall()
+        )
         return [
             {
                 "id": row[0],
@@ -5280,11 +5244,10 @@ class Store:
 
     async def get_skill_by_name(self, name: str) -> dict[str, Any] | None:
         """Get one skill by name (used by the API layer to check name conflicts)."""
-        async with self._conn.execute(
+        row = await self._fetch_one(
             "SELECT id, name, description, created_at, updated_at FROM skills WHERE name = ?",
             (name,),
-        ) as cursor:
-            row = await cursor.fetchone()
+        )
         if row is None:
             return None
         return {
@@ -5312,11 +5275,10 @@ class Store:
 
     async def list_provision_ledger(self) -> list[dict[str, Any]]:
         """List provision ledger."""
-        async with self._conn.execute(
+        rows = await self._fetch_all(
             "SELECT provider, kind, name, last_synced_at FROM provision_ledger"
             " ORDER BY provider, kind, name"
-        ) as cursor:
-            rows = await cursor.fetchall()
+        )
         return [
             {"provider": row[0], "kind": row[1], "name": row[2], "last_synced_at": row[3]}
             for row in rows
@@ -5324,11 +5286,13 @@ class Store:
 
     async def ledger_has_row(self, provider: str, kind: str, name: str) -> bool:
         """Whether a ledger row exists (the AGENTS.md residual-cleanup check uses it)."""
-        async with self._conn.execute(
-            "SELECT 1 FROM provision_ledger WHERE provider = ? AND kind = ? AND name = ?",
-            (provider, kind, name),
-        ) as cursor:
-            return await cursor.fetchone() is not None
+        return (
+            await self._fetch_one(
+                "SELECT 1 FROM provision_ledger WHERE provider = ? AND kind = ? AND name = ?",
+                (provider, kind, name),
+            )
+            is not None
+        )
 
     async def ledger_align(self, provider: str, kind: str, names: list[str], ts: str) -> None:
         """Align the (provider, kind) ledger to this round's applied list.
@@ -5371,12 +5335,11 @@ class Store:
 
     async def get_sync_run(self, run_id: str) -> dict[str, Any] | None:
         """Get one sync run by id (result_json is already parsed into result)."""
-        async with self._conn.execute(
+        row = await self._fetch_one(
             "SELECT id, trigger, status, started_at, finished_at, result_json"
             " FROM sync_runs WHERE id = ?",
             (run_id,),
-        ) as cursor:
-            row = await cursor.fetchone()
+        )
         if row is None:
             return None
         return {
@@ -5391,12 +5354,11 @@ class Store:
     async def list_sync_runs(self, limit: int = 10) -> list[dict[str, Any]]:
         """The recent sync run list (started_at descending; limit caps at 100)."""
         limit = max(0, min(limit, 100))
-        async with self._conn.execute(
+        rows = await self._fetch_all(
             "SELECT id, trigger, status, started_at, finished_at, result_json"
             " FROM sync_runs ORDER BY started_at DESC, id DESC LIMIT ?",
             (limit,),
-        ) as cursor:
-            rows = await cursor.fetchall()
+        )
         return [
             {
                 "id": row[0],
