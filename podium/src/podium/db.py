@@ -807,9 +807,9 @@ class Database:
         # sqlite3.Row as the row factory of both connections: rows keep their
         # index access, and the store's single-call reads (_fetch_one /
         # _fetch_all) can convert a row to a dict by column name without a
-        # second cursor round trip (Issue #328). Python 3.14 dropped the
-        # connect-time row_factory argument, so the factory is set on the
-        # connections directly (it applies to every cursor created afterwards).
+        # second cursor round trip (Issue #328). sqlite3.connect has no
+        # row_factory parameter, so the factory is set on the connections
+        # directly (it applies to every cursor created afterwards).
         self._conn = await aiosqlite.connect(self._path, isolation_level=None)
         self._conn.row_factory = sqlite3.Row
         await self._conn.execute("PRAGMA journal_mode = WAL")
