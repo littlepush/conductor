@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import functools
 import logging
 import time
 from collections.abc import Awaitable, Callable
 
 from podium.ids import now_ts
+from podium.store import retry_on_database_locked
 
 logger = logging.getLogger("podium.event_ingest")
 
@@ -125,10 +127,18 @@ class EventIngestor:
                 batch.append(nxt)
             try:
                 rows, valid = self._partition(batch)
+                # The batch write is one transaction that rolls back completely
+                # on error, so a locked-database refusal is retried as a whole
+                # before the connection is dropped for a resend (Issue #328).
+                # The apply phase below is not retried: its callbacks reach
+                # beyond the store and are not safe to re-run.
                 inserted = (
-                    await self._store.insert_events_batch(
-                        rows,
-                        execution_index=self._execution_index,
+                    await retry_on_database_locked(
+                        functools.partial(
+                            self._store.insert_events_batch,
+                            rows,
+                            execution_index=self._execution_index,
+                        )
                     )
                     if rows
                     else []
@@ -140,10 +150,16 @@ class EventIngestor:
             except asyncio.CancelledError:
                 raise
             except BaseException as exc:
+                # sqlite_errorname separates SQLITE_BUSY (the busy-handler wait
+                # was spent) from SQLITE_BUSY_SNAPSHOT (a stale read snapshot)
+                # without reproducing the statement timing (Issue #328)
+                sqlite_errorname = getattr(exc, "sqlite_errorname", None)
+                suffix = f" (sqlite_errorname={sqlite_errorname})" if sqlite_errorname else ""
                 logger.warning(
-                    "turn %s: event ingest failed, closing the connection to wait for a resend: %r",
+                    "turn %s: event ingest failed, closing the connection to wait for a resend: %r%s",
                     self._turn_id,
                     exc,
+                    suffix,
                 )
                 self._failed.set()
                 await self._close_connection(exc)

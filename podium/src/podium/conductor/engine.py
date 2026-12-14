@@ -119,7 +119,7 @@ from podium.serializers import (
     job_api_view,
     turn_to_api,
 )
-from podium.store import Store, duration_ms
+from podium.store import LockedRetryStore, Store, duration_ms
 from podium.textutil import attachment_hint_blocks, text_content
 from podium.usage import aggregate_job_usage, usage_json
 
@@ -366,7 +366,10 @@ class Engine:
         home=None,
         submit_grace_seconds: float | None | object = _DEFAULT_SUBMIT_GRACE,
     ) -> None:
-        self._store = store
+        # Locked statements retried at the store-call boundary: every Store
+        # method is atomic, so one retry redoes only the failed call instead of
+        # failing the whole turn with engine_error (Issue #328).
+        self._store = LockedRetryStore(store)
         self._bus = bus
         self._runner = runner
         self._manager = manager
@@ -512,6 +515,16 @@ class Engine:
             )
         except Exception as exc:  # noqa: BLE001 - engine internal exception guard: the turn must reach a terminal state
             logger.exception("orchestration turn %s engine exception", turn_id)
+            # sqlite_errorname separates SQLITE_BUSY (the busy-handler wait was
+            # spent) from SQLITE_BUSY_SNAPSHOT (a stale read snapshot) without
+            # reproducing the statement timing (Issue #328)
+            sqlite_errorname = getattr(exc, "sqlite_errorname", None)
+            if sqlite_errorname:
+                logger.error(
+                    "orchestration turn %s engine exception sqlite error name: %s",
+                    turn_id,
+                    sqlite_errorname,
+                )
             await self._finalize_turn(
                 handle=handle,
                 turn_id=turn_id,

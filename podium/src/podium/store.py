@@ -18,13 +18,15 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import hashlib
+import inspect
 import json
 import sqlite3
 import uuid
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager
 from datetime import datetime
-from typing import Any
+from functools import wraps
+from typing import Any, TypeVar
 
 import aiosqlite
 
@@ -340,6 +342,96 @@ def _finish_timing_json(
 
 def _row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
     return {key: row[index] for index, key in enumerate(row.keys())}
+
+
+LOCKED_RETRY_ATTEMPTS = 4
+LOCKED_RETRY_DELAY_SECONDS = 0.5
+
+_T = TypeVar("_T")
+
+
+def _is_database_locked(exc: BaseException) -> bool:
+    """Whether the exception is SQLite's `database is locked` operational error."""
+    return isinstance(exc, sqlite3.OperationalError) and "database is locked" in str(exc)
+
+
+async def retry_on_database_locked(
+    operation: Callable[[], Awaitable[_T]],
+    *,
+    attempts: int = LOCKED_RETRY_ATTEMPTS,
+    delay_seconds: float = LOCKED_RETRY_DELAY_SECONDS,
+) -> _T:
+    """Run one store operation again while SQLite reports the database as locked.
+
+    SQLite answers a statement with "database is locked" either after the
+    busy-handler wait was spent on a genuinely held write lock, or immediately
+    when the connection still holds a stale read snapshot (the
+    SQLITE_BUSY_SNAPSHOT family, Issue #328). One store operation is safe to
+    retry: a single statement commits on its own, and an explicit transaction
+    group rolls back completely before its exception escapes, so the retry
+    never resumes from the operation's own partial state. Keep the operation
+    to a single store call; anything with effects beyond one atomic store
+    call must not run through this helper.
+
+    The operation runs at most `attempts` times (the first run included),
+    waiting `delay_seconds` between attempts; a non-locked error and the last
+    attempt's error are raised unchanged.
+    """
+    if attempts < 1:
+        raise ValueError("attempts counts the first run and must be at least 1")
+    attempt = 0
+    while True:
+        try:
+            return await operation()
+        except Exception as exc:
+            attempt += 1
+            if not _is_database_locked(exc) or attempt >= attempts:
+                raise
+            await asyncio.sleep(delay_seconds)
+
+
+class LockedRetryStore:
+    """A transparent Store wrapper that retries a call while SQLite reports the database as locked.
+
+    The orchestration engine runs hundreds of small store statements per
+    turn; one "database is locked" error used to fail the whole turn with
+    engine_error (Issue #328). Every Store method is atomic — a single
+    autocommit statement, or an explicit transaction group that rolls back
+    completely before its exception escapes — so retrying the method call is
+    statement-level: nothing around the failed call is redone. Non-callable
+    attributes pass through unchanged; only coroutine method calls gain the
+    retry.
+    """
+
+    def __init__(
+        self,
+        inner: Store,
+        *,
+        attempts: int = LOCKED_RETRY_ATTEMPTS,
+        delay_seconds: float = LOCKED_RETRY_DELAY_SECONDS,
+    ) -> None:
+        self._inner = inner
+        self._attempts = attempts
+        self._delay_seconds = delay_seconds
+
+    def __getattr__(self, name: str) -> Any:
+        if name == "_inner":
+            # not set yet (never expected outside __init__): stop the lookup
+            # here instead of recursing into this handler
+            raise AttributeError(name)
+        attribute = getattr(self._inner, name)
+        if not callable(attribute) or not inspect.iscoroutinefunction(attribute):
+            return attribute
+
+        @wraps(attribute)
+        async def call(*args: Any, **kwargs: Any) -> Any:
+            return await retry_on_database_locked(
+                lambda: attribute(*args, **kwargs),
+                attempts=self._attempts,
+                delay_seconds=self._delay_seconds,
+            )
+
+        return call
 
 
 _TOOL_TERMINAL_STATUSES = ("completed", "failed", "cancelled")

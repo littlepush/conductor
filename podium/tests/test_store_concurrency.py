@@ -21,6 +21,7 @@ test, so a reintroduction of the multi-round-trip read pattern is caught.
 from __future__ import annotations
 
 import asyncio
+import sqlite3
 import time
 from collections.abc import Awaitable, Callable
 from pathlib import Path
@@ -30,11 +31,77 @@ import pytest
 
 from podium.db import Database
 from podium.ids import new_session_id, new_turn_id, new_ulid, now_ts
-from podium.store import Store
+from podium.store import LockedRetryStore, Store, retry_on_database_locked
 
 LOOP_SECONDS = 3.0
 
 
+class _FlakyLocked:
+    """A coroutine callable that reports `database is locked` for the first calls."""
+
+    def __init__(self, failures: int) -> None:
+        self.failures_left = failures
+        self.calls = 0
+
+    async def __call__(self) -> str:
+        self.calls += 1
+        if self.failures_left > 0:
+            self.failures_left -= 1
+            raise sqlite3.OperationalError("database is locked")
+        return "done"
+
+
+@pytest.mark.asyncio
+async def test_retry_on_database_locked_retries_and_then_succeeds() -> None:
+    """A locked refusal is retried with waits until the operation succeeds."""
+    operation = _FlakyLocked(failures=2)
+    result = await retry_on_database_locked(operation, attempts=4, delay_seconds=0.001)
+    assert result == "done"
+    assert operation.calls == 3
+
+
+@pytest.mark.asyncio
+async def test_retry_on_database_locked_raises_after_the_last_attempt() -> None:
+    """When every attempt reports locked, the last error is raised unchanged."""
+    operation = _FlakyLocked(failures=10)
+    with pytest.raises(sqlite3.OperationalError):
+        await retry_on_database_locked(operation, attempts=3, delay_seconds=0.001)
+    assert operation.calls == 3
+
+
+@pytest.mark.asyncio
+async def test_retry_on_database_locked_raises_other_errors_immediately() -> None:
+    """A non-locked error is not retried."""
+    calls = 0
+
+    async def operation() -> None:
+        nonlocal calls
+        calls += 1
+        raise ValueError("not a lock error")
+
+    with pytest.raises(ValueError):
+        await retry_on_database_locked(operation, attempts=4, delay_seconds=0.001)
+    assert calls == 1
+
+
+@pytest.mark.asyncio
+async def test_locked_retry_store_wraps_calls_and_passthrough_attributes() -> None:
+    """The wrapper retries locked calls and forwards non-coroutine attributes unchanged."""
+
+    class Inner:
+        def __init__(self) -> None:
+            self.marker = "plain"
+            self.locked_calls = _FlakyLocked(failures=1)
+
+        async def load(self) -> str:
+            result = await self.locked_calls()
+            assert result == "done"
+            return "loaded"
+
+    wrapper = LockedRetryStore(Inner(), attempts=3, delay_seconds=0.001)  # type: ignore[arg-type]
+    assert wrapper.marker == "plain"
+    assert await wrapper.load() == "loaded"
+    assert wrapper.locked_calls.calls == 2
 
 
 async def _make_store(tmp_path: Path) -> tuple[Database, Store, str, str]:
