@@ -32,12 +32,24 @@ from typing import Any
 DEFAULT_MAX_BATON_PROCESSES = 10
 PROCESS_TERMINATE_TIMEOUT_SECONDS = 5.0
 OUTPUT_DRAIN_TIMEOUT_SECONDS = 1.0
+EXIT_POLL_INTERVAL_SECONDS = 0.05
 
 
 def _signal(send: Callable[[], None]) -> None:
     """Send one signal to the Baton process; ignore an exit that raced the signal."""
     with contextlib.suppress(ProcessLookupError):
         send()
+
+
+async def _reaped(process: asyncio.subprocess.Process) -> None:
+    """Return once the event loop has collected the exit of the Baton process.
+
+    ``process.wait()`` is not used: on Python 3.11 it returns only after every
+    pipe of the process is closed as well, and a pipe can stay open in a
+    process that Baton started.
+    """
+    while process.returncode is None:
+        await asyncio.sleep(EXIT_POLL_INTERVAL_SECONDS)
 
 
 class BatonLimiterClosedError(RuntimeError):
@@ -245,7 +257,7 @@ class BatonProcessLimiter:
         if process.returncode is None:
             _signal(process.terminate)
         communicate_task = asyncio.create_task(process.communicate())
-        exit_task = asyncio.create_task(process.wait())
+        exit_task = asyncio.create_task(_reaped(process))
         try:
             done, _pending = await asyncio.wait(
                 {communicate_task, exit_task},
@@ -278,15 +290,12 @@ class BatonProcessLimiter:
         if process.returncode is not None:
             return
         _signal(process.terminate)
-        exit_task = asyncio.create_task(process.wait())
         try:
-            await asyncio.wait_for(
-                asyncio.shield(exit_task), timeout=PROCESS_TERMINATE_TIMEOUT_SECONDS
-            )
+            await asyncio.wait_for(_reaped(process), timeout=PROCESS_TERMINATE_TIMEOUT_SECONDS)
         except TimeoutError:
             if process.returncode is None:
                 _signal(process.kill)
-            await exit_task
+            await _reaped(process)
 
     async def close(self) -> None:
         """Reject queued requests and wait for tracked children to exit."""

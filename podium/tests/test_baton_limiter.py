@@ -131,6 +131,18 @@ async def _wait_for_exit(pid: int, timeout: float) -> None:
         await asyncio.sleep(0.05)
 
 
+async def _wait_until_reaped(process: asyncio.subprocess.Process, timeout: float) -> None:
+    """Wait until the event loop has collected the exit of one started process.
+
+    ``process.wait()`` is not used: on Python 3.11 it returns only after every
+    pipe of the process is closed as well.
+    """
+    deadline = time.monotonic() + timeout
+    while process.returncode is None and time.monotonic() < deadline:
+        await asyncio.sleep(0.05)
+    assert process.returncode is not None
+
+
 async def _spawn_with_child(
     limiter: BatonProcessLimiter, script: str
 ) -> tuple[asyncio.subprocess.Process, int]:
@@ -504,7 +516,7 @@ async def test_baton_exit_returns_capacity_without_touching_its_children() -> No
     )
     limiter = BatonProcessLimiter(1)
     process, child_pid = await _spawn_with_child(limiter, script)
-    await asyncio.wait_for(process.wait(), timeout=5)
+    await _wait_until_reaped(process, timeout=5)
 
     started = time.monotonic()
     await limiter.complete(process, output_complete=True)
