@@ -3,8 +3,11 @@
 Every Podium component that starts Baton shares one limiter. Waiting requests
 are FIFO within one owner and owners are selected in round-robin order. A
 reservation is counted before process creation and becomes a live process once
-``create_subprocess_exec`` returns. The caller releases capacity after the
-child has exited and its output and cleanup work are complete.
+``create_subprocess_exec`` returns. The caller releases capacity once the Baton
+process has exited and its output has been read.
+
+The limiter handles the Baton process only. It never signals or waits for
+processes that Baton started: Baton owns the exit of its provider process.
 
 Usage example::
 
@@ -21,15 +24,20 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import os
-import signal
 from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
 DEFAULT_MAX_BATON_PROCESSES = 10
 PROCESS_TERMINATE_TIMEOUT_SECONDS = 5.0
-_TERMINATE_SIGNAL = signal.SIGTERM
-_KILL_SIGNAL = getattr(signal, "SIGKILL", signal.SIGTERM)
+OUTPUT_DRAIN_TIMEOUT_SECONDS = 1.0
+
+
+def _signal(send: Callable[[], None]) -> None:
+    """Send one signal to the Baton process; ignore an exit that raced the signal."""
+    with contextlib.suppress(ProcessLookupError):
+        send()
 
 
 class BatonLimiterClosedError(RuntimeError):
@@ -98,7 +106,6 @@ class BatonProcessLimiter:
         self._lock = asyncio.Lock()
         self._closed = False
         self._processes: dict[asyncio.subprocess.Process, BatonProcessLease] = {}
-        self._process_groups: dict[asyncio.subprocess.Process, int] = {}
         self._completion_events: dict[asyncio.subprocess.Process, asyncio.Event] = {}
         self._cleanup_tasks: dict[asyncio.subprocess.Process, asyncio.Task[None]] = {}
         self._spawn_tasks: set[asyncio.Task[asyncio.subprocess.Process]] = set()
@@ -155,6 +162,8 @@ class BatonProcessLimiter:
     ) -> asyncio.subprocess.Process:
         """Start a limited Baton subprocess and track it through process exit."""
         lease = await self.acquire(owner)
+        # Keep Baton out of Podium's own process group so that terminal signals sent to
+        # Podium's group do not reach it. The group Baton leads is never signalled here.
         if os.name == "posix":
             kwargs.setdefault("start_new_session", True)
         spawn_task = asyncio.create_task(asyncio.create_subprocess_exec(*argv, **kwargs))
@@ -170,7 +179,6 @@ class BatonProcessLimiter:
                 raise cancellation from None
             lease.mark_started()
             self._processes[process] = lease
-            self._record_process_group(process, kwargs)
             self._completion_events[process] = asyncio.Event()
             await self.terminate(process)
             raise cancellation
@@ -179,16 +187,8 @@ class BatonProcessLimiter:
             raise
         lease.mark_started()
         self._processes[process] = lease
-        self._record_process_group(process, kwargs)
         self._completion_events[process] = asyncio.Event()
         return process
-
-    def _record_process_group(
-        self, process: asyncio.subprocess.Process, kwargs: dict[str, Any]
-    ) -> None:
-        process_id = getattr(process, "pid", None)
-        if os.name == "posix" and kwargs.get("start_new_session") and isinstance(process_id, int):
-            self._process_groups[process] = process_id
 
     async def release(self, process: asyncio.subprocess.Process) -> None:
         """Release a process after it has exited and caller cleanup is complete."""
@@ -199,7 +199,6 @@ class BatonProcessLimiter:
             self._processes[process] = lease
             raise RuntimeError("cannot release Baton capacity before the process exits")
         completion_event = self._completion_events.pop(process, None)
-        self._process_groups.pop(process, None)
         try:
             await lease.release()
         finally:
@@ -231,94 +230,63 @@ class BatonProcessLimiter:
         self, process: asyncio.subprocess.Process, *, output_complete: bool
     ) -> None:
         """Perform the single output and release sequence for one process."""
-        if output_complete:
-            await self.ensure_exited(process)
-        else:
-            await self._terminate_and_drain(process)
-        if process.returncode is not None:
-            await self.release(process)
+        try:
+            if output_complete:
+                await self.ensure_exited(process)
+            else:
+                await self._terminate_and_drain(process)
+        finally:
+            # Capacity follows Baton liveness only: return it once Baton has exited.
+            if process.returncode is not None:
+                await self.release(process)
 
     async def _terminate_and_drain(self, process: asyncio.subprocess.Process) -> None:
-        """Drain output while waiting for a requested process termination."""
-        if self._process_group_exists(process):
-            self._signal_process_tree(process, _TERMINATE_SIGNAL)
+        """Drain output while waiting for a requested termination of the Baton process."""
+        if process.returncode is None:
+            _signal(process.terminate)
         communicate_task = asyncio.create_task(process.communicate())
+        exit_task = asyncio.create_task(process.wait())
         try:
+            done, _pending = await asyncio.wait(
+                {communicate_task, exit_task},
+                timeout=PROCESS_TERMINATE_TIMEOUT_SECONDS,
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+            if not done:
+                _signal(process.kill)
+                await exit_task
+            # Baton itself has exited, so everything it wrote is already in its pipes. A
+            # pipe that stays open is held by a process Baton started and is not waited for.
             await asyncio.wait_for(
-                asyncio.shield(communicate_task), timeout=PROCESS_TERMINATE_TIMEOUT_SECONDS
+                asyncio.shield(communicate_task), timeout=OUTPUT_DRAIN_TIMEOUT_SECONDS
             )
         except TimeoutError:
-            if self._process_group_exists(process):
-                self._signal_process_tree(process, _KILL_SIGNAL, force=True)
-            await communicate_task
-        await self._stop_remaining_process_group(process)
+            communicate_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await communicate_task
+            transport = getattr(process, "_transport", None)
+            if transport is not None:
+                transport.close()  # release Podium's end of the pipes the child still holds
+        finally:
+            if not exit_task.done():
+                exit_task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await exit_task
 
     async def ensure_exited(self, process: asyncio.subprocess.Process) -> None:
-        """Terminate and reap one process without releasing its capacity."""
-        if self._process_group_exists(process):
-            self._signal_process_tree(process, _TERMINATE_SIGNAL)
-            exit_task = asyncio.create_task(process.wait())
-            try:
-                await asyncio.wait_for(
-                    asyncio.shield(exit_task), timeout=PROCESS_TERMINATE_TIMEOUT_SECONDS
-                )
-            except TimeoutError:
-                if process.returncode is None:
-                    self._signal_process_tree(process, _KILL_SIGNAL, force=True)
-                await exit_task
-        await self._stop_remaining_process_group(process)
-
-    def _signal_process_tree(
-        self,
-        process: asyncio.subprocess.Process,
-        sig: int,
-        *,
-        force: bool = False,
-    ) -> None:
-        process_group = self._process_groups.get(process)
-        if process_group is not None:
-            with contextlib.suppress(ProcessLookupError):
-                os.killpg(process_group, sig)
+        """Terminate and reap the Baton process without releasing its capacity."""
+        if process.returncode is not None:
             return
-        with contextlib.suppress(ProcessLookupError):
-            if force:
-                process.kill()
-            elif sig == _TERMINATE_SIGNAL:
-                process.terminate()
-            else:
-                process.send_signal(sig)
-
-    def _process_group_exists(self, process: asyncio.subprocess.Process) -> bool:
-        process_group = self._process_groups.get(process)
-        if process_group is None:
-            return process.returncode is None
+        _signal(process.terminate)
+        exit_task = asyncio.create_task(process.wait())
         try:
-            os.killpg(process_group, 0)
-        except ProcessLookupError:
-            return False
-        return True
-
-    async def _wait_process_group(
-        self, process: asyncio.subprocess.Process, timeout: float
-    ) -> bool:
-        loop = asyncio.get_running_loop()
-        deadline = loop.time() + timeout
-        while self._process_group_exists(process):
-            remaining = deadline - loop.time()
-            if remaining <= 0:
-                return False
-            await asyncio.sleep(min(0.02, remaining))
-        return True
-
-    async def _stop_remaining_process_group(self, process: asyncio.subprocess.Process) -> None:
-        if not self._process_group_exists(process):
-            return
-        self._signal_process_tree(process, _TERMINATE_SIGNAL)
-        if await self._wait_process_group(process, PROCESS_TERMINATE_TIMEOUT_SECONDS):
-            return
-        self._signal_process_tree(process, _KILL_SIGNAL, force=True)
-        if not await self._wait_process_group(process, PROCESS_TERMINATE_TIMEOUT_SECONDS):
-            raise RuntimeError("Baton process group did not exit after SIGKILL")
+            await asyncio.wait_for(
+                asyncio.shield(exit_task), timeout=PROCESS_TERMINATE_TIMEOUT_SECONDS
+            )
+        except TimeoutError:
+            if process.returncode is None:
+                _signal(process.kill)
+            await exit_task
 
     async def close(self) -> None:
         """Reject queued requests and wait for tracked children to exit."""
@@ -342,20 +310,20 @@ class BatonProcessLimiter:
             await asyncio.gather(*(self._stop_for_close(process) for process in processes))
 
     async def _stop_for_close(self, process: asyncio.subprocess.Process) -> None:
-        """Request process exit and wait for its caller-owned cleanup sequence."""
+        """Request Baton exit and wait for its caller-owned cleanup sequence."""
         completion_event = self._completion_events.get(process)
         if completion_event is None:
             return
-        if self._process_group_exists(process):
-            self._signal_process_tree(process, _TERMINATE_SIGNAL)
+        if process.returncode is None:
+            _signal(process.terminate)
         try:
             await asyncio.wait_for(
                 asyncio.shield(completion_event.wait()),
                 timeout=PROCESS_TERMINATE_TIMEOUT_SECONDS,
             )
         except TimeoutError:
-            if self._process_group_exists(process):
-                self._signal_process_tree(process, _KILL_SIGNAL, force=True)
+            if process.returncode is None:
+                _signal(process.kill)
             await completion_event.wait()
 
     def _mark_started(self) -> None:

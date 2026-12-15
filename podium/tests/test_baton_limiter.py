@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import os
+import signal
 import sys
+import time
 
 import pytest
 
@@ -111,6 +113,41 @@ class _CallerOwnedProcess:
             return b"", b""
         finally:
             self.active_readers -= 1
+
+
+def _alive(pid: int) -> bool:
+    """Return whether one process still exists."""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+async def _wait_for_exit(pid: int, timeout: float) -> None:
+    """Wait until one process no longer exists or the timeout passes."""
+    deadline = time.monotonic() + timeout
+    while _alive(pid) and time.monotonic() < deadline:
+        await asyncio.sleep(0.05)
+
+
+async def _spawn_with_child(
+    limiter: BatonProcessLimiter, script: str
+) -> tuple[asyncio.subprocess.Process, int]:
+    """Start one script that prints the pid of a child it starts, and return both."""
+    process = await limiter.spawn(
+        "turn-a",
+        sys.executable,
+        "-c",
+        script,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    assert process.stdout is not None
+    line = await asyncio.wait_for(process.stdout.readline(), timeout=5)
+    child_pid = int(line.decode().strip())
+    assert _alive(child_pid)
+    return process, child_pid
 
 
 @pytest.mark.asyncio
@@ -303,10 +340,10 @@ async def test_termination_drains_output_while_waiting_for_exit(
 
 
 @pytest.mark.asyncio
-async def test_cleanup_failure_keeps_capacity_reserved(
+async def test_cleanup_error_after_exit_still_returns_capacity(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Capacity remains held when a descendant process cannot be confirmed stopped."""
+    """An error raised after Baton exited never keeps its capacity reserved."""
 
     limiter = BatonProcessLimiter(1)
     process = _CallerOwnedProcess()
@@ -315,19 +352,19 @@ async def test_cleanup_failure_keeps_capacity_reserved(
     async def create_process(*_argv, **_kwargs):
         return process
 
-    async def fail_group_cleanup(_process):
-        raise RuntimeError("process group remains")
+    async def fail_exit_check(_process):
+        raise RuntimeError("exit check failed")
 
     monkeypatch.setattr(asyncio, "create_subprocess_exec", create_process)
     spawned = await limiter.spawn("turn-a", "baton")
-    monkeypatch.setattr(limiter, "_stop_remaining_process_group", fail_group_cleanup)
+    monkeypatch.setattr(limiter, "ensure_exited", fail_exit_check)
+    await spawned.communicate()
 
-    with pytest.raises(RuntimeError, match="process group remains"):
-        await limiter.complete(spawned, output_complete=False)
+    with pytest.raises(RuntimeError, match="exit check failed"):
+        await limiter.complete(spawned, output_complete=True)
 
-    assert limiter.snapshot().live_processes == 1
-    await limiter.release(spawned)
-    await limiter.close()
+    assert limiter.snapshot().live_processes == 0
+    await asyncio.wait_for(limiter.close(), timeout=1)
 
 
 @pytest.mark.asyncio
@@ -391,18 +428,41 @@ async def test_close_rejects_queued_and_future_requests() -> None:
     await active.release()
 
 
-@pytest.mark.skipif(os.name != "posix", reason="process groups require POSIX")
+@pytest.mark.skipif(os.name != "posix", reason="process signals require POSIX")
 @pytest.mark.asyncio
-async def test_terminate_reaps_baton_descendant_process_group() -> None:
-    """A provider child cannot survive after its Baton process is complete."""
+async def test_terminate_ends_baton_itself_and_returns_capacity() -> None:
+    """Capacity returns once the Baton process itself has been reaped."""
 
     limiter = BatonProcessLimiter(1)
-    script = (
-        "import subprocess,sys,time; "
-        "child=subprocess.Popen([sys.executable,'-c','import time; time.sleep(60)']); "
-        "print(child.pid,flush=True); time.sleep(60)"
-    )
     process = await limiter.spawn(
+        "turn-a",
+        sys.executable,
+        "-c",
+        "import time; time.sleep(60)",
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+
+    await asyncio.wait_for(limiter.terminate(process), timeout=5)
+
+    assert process.returncode is not None
+    assert not _alive(process.pid)
+    assert limiter.snapshot().live_processes == 0
+    await asyncio.wait_for(limiter.close(), timeout=1)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="process groups require POSIX")
+@pytest.mark.asyncio
+async def test_limiter_never_signals_a_process_group(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Signals reach the Baton process only, never the process group it leads."""
+
+    def forbidden(pgid: int, sig: int) -> None:
+        raise AssertionError(f"the limiter must not signal process group {pgid} with {sig}")
+
+    monkeypatch.setattr(baton_limiter_module.os, "killpg", forbidden)
+    limiter = BatonProcessLimiter(1)
+    script = "print('started', flush=True); import time; time.sleep(60)"
+    terminated = await limiter.spawn(
         "turn-a",
         sys.executable,
         "-c",
@@ -410,12 +470,73 @@ async def test_terminate_reaps_baton_descendant_process_group() -> None:
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
     )
-    assert process.stdout is not None
-    child_pid = int((await process.stdout.readline()).decode().strip())
+    assert terminated.stdout is not None
+    assert await asyncio.wait_for(terminated.stdout.readline(), timeout=5) == b"started\n"
 
-    await asyncio.wait_for(limiter.terminate(process), timeout=2)
+    await asyncio.wait_for(limiter.terminate(terminated), timeout=5)
 
-    with pytest.raises(ProcessLookupError):
-        os.kill(child_pid, 0)
+    completed = await limiter.spawn(
+        "turn-b",
+        sys.executable,
+        "-c",
+        "print('done', flush=True)",
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    await asyncio.wait_for(completed.communicate(), timeout=5)
+    await limiter.complete(completed, output_complete=True)
+
+    assert terminated.returncode is not None
+    assert completed.returncode == 0
     assert limiter.snapshot().live_processes == 0
-    await limiter.close()
+    await asyncio.wait_for(limiter.close(), timeout=1)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="process signals require POSIX")
+@pytest.mark.asyncio
+async def test_baton_exit_returns_capacity_without_touching_its_children() -> None:
+    """A process started by Baton is left to Baton and never holds capacity."""
+
+    script = (
+        "import subprocess,sys; "
+        "child=subprocess.Popen([sys.executable,'-c','import time; time.sleep(2)']); "
+        "print(child.pid,flush=True)"
+    )
+    limiter = BatonProcessLimiter(1)
+    process, child_pid = await _spawn_with_child(limiter, script)
+    await asyncio.wait_for(process.wait(), timeout=5)
+
+    started = time.monotonic()
+    await limiter.complete(process, output_complete=True)
+
+    assert time.monotonic() - started < 1.0
+    assert limiter.snapshot().live_processes == 0
+    assert _alive(child_pid)
+    await _wait_for_exit(child_pid, timeout=6)  # it ends by itself; leave no process behind
+    assert not _alive(child_pid)
+    await asyncio.wait_for(process.communicate(), timeout=5)
+    await asyncio.wait_for(limiter.close(), timeout=1)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="process signals require POSIX")
+@pytest.mark.asyncio
+async def test_terminate_does_not_wait_for_a_child_holding_baton_pipes() -> None:
+    """A Baton child that keeps the output pipes open is not waited for."""
+
+    script = (
+        "import subprocess,sys,time; "
+        "child=subprocess.Popen([sys.executable,'-c','import time; time.sleep(30)']); "
+        "print(child.pid,flush=True); time.sleep(60)"
+    )
+    limiter = BatonProcessLimiter(1)
+    process, child_pid = await _spawn_with_child(limiter, script)
+
+    await asyncio.wait_for(limiter.terminate(process), timeout=4)
+
+    assert process.returncode is not None
+    assert limiter.snapshot().live_processes == 0
+    assert _alive(child_pid)
+    os.kill(child_pid, signal.SIGKILL)  # the child belongs to this test; remove it
+    await _wait_for_exit(child_pid, timeout=5)
+    assert not _alive(child_pid)
+    await asyncio.wait_for(limiter.close(), timeout=1)
