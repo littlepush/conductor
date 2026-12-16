@@ -1035,6 +1035,41 @@ def _jsonrpc_error(
     return web.json_response({"jsonrpc": "2.0", "id": request_id, "error": error}, status=status)
 
 
+def _protocol_version_supported(request: web.Request) -> bool:
+    protocol_version = request.headers.get("MCP-Protocol-Version", MCP_FALLBACK_PROTOCOL_VERSION)
+    return protocol_version == MCP_PROTOCOL_VERSION
+
+
+def _unsupported_version_error(request_id: str | int | None) -> web.Response:
+    return _jsonrpc_error(
+        request_id,
+        -32600,
+        "Unsupported MCP protocol version",
+        status=400,
+        data={"supported": [MCP_PROTOCOL_VERSION]},
+    )
+
+
+def _is_client_response_message(message: dict[str, Any]) -> bool:
+    """Classify a method-less message as a client response per the MCP schema."""
+    if ("result" in message) == ("error" in message):
+        # A response carries exactly one of result and error.
+        return False
+    if "id" in message and (
+        isinstance(message["id"], bool) or not isinstance(message["id"], (str, int))
+    ):
+        return False
+    if "result" in message:
+        return isinstance(message["result"], dict)
+    error = message["error"]
+    if not isinstance(error, dict):
+        return False
+    code = error.get("code")
+    if isinstance(code, bool) or not isinstance(code, (int, float)):
+        return False
+    return isinstance(error.get("message"), str)
+
+
 def _accepts_streamable_http(request: web.Request) -> bool:
     accept = request.headers.get("Accept", "")
     media_types = {
@@ -1115,15 +1150,28 @@ async def _dispatch_message(request: web.Request, message: Any) -> web.Response:
     if not isinstance(message, dict) or message.get("jsonrpc") != "2.0":
         return _jsonrpc_error(None, -32600, "Invalid JSON-RPC request")
     method = message.get("method")
-    if not isinstance(method, str):
+    if "method" in message and not isinstance(method, str):
         return _jsonrpc_error(None, -32600, "Invalid JSON-RPC request")
 
     has_request_id = "id" in message
     request_id = message.get("id")
     if has_request_id and (isinstance(request_id, bool) or not isinstance(request_id, (str, int))):
         return _jsonrpc_error(None, -32600, "Request id must be a string or integer")
-    if not has_request_id and method != "notifications/initialized":
-        return _jsonrpc_error(None, -32600, "Request id must be a string or integer")
+
+    if "method" not in message:
+        # Only a well-formed client response message is accepted here.
+        if not _is_client_response_message(message):
+            return _jsonrpc_error(None, -32600, "Invalid JSON-RPC request")
+        if not _protocol_version_supported(request):
+            return _unsupported_version_error(None)
+        return web.Response(status=202)
+
+    if not has_request_id:
+        # Notifications are never dispatched: after the protocol version check
+        # they are acknowledged with 202 without reading their params.
+        if not _protocol_version_supported(request):
+            return _unsupported_version_error(None)
+        return web.Response(status=202)
 
     if method == "initialize":
         params = message.get("params")
@@ -1152,23 +1200,10 @@ async def _dispatch_message(request: web.Request, message: Any) -> web.Response:
             },
         )
 
-    protocol_version = request.headers.get("MCP-Protocol-Version", MCP_FALLBACK_PROTOCOL_VERSION)
-    if protocol_version != MCP_PROTOCOL_VERSION:
-        return _jsonrpc_error(
-            request_id,
-            -32600,
-            "Unsupported MCP protocol version",
-            status=400,
-            data={"supported": [MCP_PROTOCOL_VERSION]},
-        )
-
+    if not _protocol_version_supported(request):
+        return _unsupported_version_error(request_id)
     if method == "notifications/initialized":
-        if has_request_id:
-            return _jsonrpc_error(None, -32600, "Notifications must not include an id")
-        params = message.get("params", {})
-        if not isinstance(params, dict):
-            return _jsonrpc_error(None, -32600, "Invalid initialized notification")
-        return web.Response(status=202)
+        return _jsonrpc_error(None, -32600, "Notifications must not include an id")
     if method == "ping":
         return _jsonrpc_result(request_id, {})
     if method == "tools/list":
