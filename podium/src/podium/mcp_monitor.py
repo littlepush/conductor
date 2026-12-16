@@ -11,6 +11,7 @@ the after_seq cursor.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import time
 from typing import Any
@@ -79,7 +80,11 @@ async def monitor_turn(
             "Cache-Control": "no-cache, no-transform",
         },
     )
-    await response.prepare(request)
+    try:
+        await response.prepare(request)
+    except OSError:
+        # The client vanished before the stream opened; stop silently.
+        return response
     last_write = time.monotonic()
     cursor = after_seq
     sent_detail = initial_detail
@@ -154,6 +159,10 @@ async def monitor_turn(
                 await write_chunk(status_frame(detail))
                 sent_detail = detail
             if detail["status"] in TERMINAL_STATUSES:
+                # Confirm the cursor reaches an empty batch before closing, so
+                # content stored while the terminal status was detected still
+                # streams before the final frames.
+                await send_scanned_events()
                 # The final status is sent even when it equals the last snapshot.
                 await write_chunk(status_frame(detail))
                 result = _complete_tool_result(_tool_success(detail))
@@ -182,5 +191,7 @@ async def monitor_turn(
         except Exception:
             pass
         return response
-    await response.write_eof()
+    with contextlib.suppress(OSError):
+        # A disconnect while finishing the stream only ends it silently.
+        await response.write_eof()
     return response

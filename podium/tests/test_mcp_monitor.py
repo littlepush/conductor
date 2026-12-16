@@ -704,6 +704,80 @@ async def test_monitor_terminal_turns_end_with_a_successful_tool_result(
 
 
 @pytest.mark.asyncio
+async def test_monitor_confirms_an_empty_batch_after_the_terminal_status(
+    podium_config,
+    monkeypatch,
+) -> None:
+    """The terminal round rescans the cursor so content stored late still streams."""
+    async with running_podium(podium_config) as pod, aiohttp.ClientSession() as client:
+        await insert_session(pod.store, "cs_late", "Late", "2026-11-20T00:00:00.000Z")
+        await insert_turn(
+            pod.store,
+            session_id="cs_late",
+            turn_id="tn_late",
+            created_at="2026-11-20T01:00:00.000Z",
+            status="running",
+        )
+        real_get_turn = pod.store.get_turn
+        get_turn_calls = 0
+
+        async def completing_get_turn(turn_id: str) -> Any:
+            """Complete the turn and store one late message during the terminal check."""
+            nonlocal get_turn_calls
+            get_turn_calls += 1
+            if get_turn_calls == 2:
+                # The handler's ownership read was call one; this call is the
+                # monitor round that first re-reads the turn. Store one more
+                # message and flip the turn to terminal while it runs.
+                await insert_event(
+                    pod.store,
+                    "tn_late",
+                    "cs_late",
+                    "message",
+                    {
+                        "message_id": "m_late",
+                        "role": "assistant",
+                        "content": [{"type": "text", "text": "stored late"}],
+                        "synthetic_message_id": False,
+                    },
+                    event_id="ev_late",
+                )
+                await pod.store.update_turn(
+                    "tn_late",
+                    status="completed",
+                    finished_at="2026-11-20T02:00:00.000Z",
+                    response_text="late done",
+                )
+            return await real_get_turn(turn_id)
+
+        monkeypatch.setattr(pod.store, "get_turn", completing_get_turn)
+
+        async with open_monitor(
+            client,
+            pod.base_url,
+            {"session_id": "cs_late", "turn_id": "tn_late", "monitor": True},
+            request_id="mon-late",
+        ) as response:
+            initial = status_params(await read_message(response))
+            assert initial["after_seq"] == 0
+            assert initial["turn"]["status"] == "running"
+
+            changed = status_params(await read_message(response))
+            assert changed["turn"]["status"] == "completed"
+            assert changed["after_seq"] == 0
+
+            late = message_params(await read_message(response))
+            assert late["data"]["content"][0]["text"] == "stored late"
+
+            terminal = status_params(await read_message(response))
+            assert terminal["after_seq"] == late["seq"]
+            final = result_payload(await read_message(response))
+            assert final["isError"] is False
+            assert final["structuredContent"] == terminal["turn"]
+            assert await drain_frames(response) == []
+
+
+@pytest.mark.asyncio
 async def test_monitor_reports_the_human_wait_and_its_release(podium_config) -> None:
     """The wait fields appear in the status, and the released state follows the answer."""
     async with running_podium(podium_config) as pod, aiohttp.ClientSession() as client:
