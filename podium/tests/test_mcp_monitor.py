@@ -87,7 +87,13 @@ async def open_monitor(
 async def read_frame(
     response: aiohttp.ClientResponse, *, timeout: float = READ_TIMEOUT_SECONDS
 ) -> tuple[str, Any] | None:
-    """Read one SSE frame; ("message", JSON-RPC object), ("comment", raw line), or None at EOF."""
+    """Read one SSE frame; ("message", JSON-RPC object), ("comment", raw line), or None at EOF.
+
+    The parser enforces the outer stream contract: every data event is named
+    `message`, carries exactly one compact JSON data line (a literal newline
+    inside the JSON or pretty-printed output would split the frame), and no
+    id or retry field is ever sent.
+    """
     event_name: str | None = None
     data_lines: list[str] = []
     comment: str | None = None
@@ -107,15 +113,19 @@ async def read_frame(
         if value.startswith(" "):
             value = value[1:]
         if field == "event":
+            assert event_name is None, f"repeated SSE event field: {line!r}"
             event_name = value
         elif field == "data":
             data_lines.append(value)
+        else:
+            raise AssertionError(f"SSE frames must not carry {field!r} fields: {line!r}")
     if event_name is None and not data_lines:
         if comment is None:
             return None
         return ("comment", comment)
     assert event_name == "message", f"SSE data events must use event: message, got: {event_name!r}"
-    return ("message", json.loads("\n".join(data_lines)))
+    assert len(data_lines) == 1, "each data event must be one compact JSON line"
+    return ("message", json.loads(data_lines[0]))
 
 
 async def read_message(
@@ -347,6 +357,13 @@ async def test_monitor_message_params_match_the_stored_events_exactly(podium_con
             "synthetic_message_id": True,
             "human_input": True,
         }
+        multiline_ts = "2026-11-11T01:00:03.000Z"
+        multiline_data = {
+            "message_id": "m_lines",
+            "role": "assistant",
+            "content": [{"type": "text", "text": "first line\nsecond line"}],
+            "synthetic_message_id": False,
+        }
         await insert_event(
             pod.store,
             "tn_fid",
@@ -367,6 +384,15 @@ async def test_monitor_message_params_match_the_stored_events_exactly(podium_con
             chunk_data,
             event_id="ev_fid_chunk",
             ts=chunk_ts,
+        )
+        await insert_event(
+            pod.store,
+            "tn_fid",
+            "cs_fid",
+            "message",
+            multiline_data,
+            event_id="ev_fid_multiline",
+            ts=multiline_ts,
         )
         seqs = await event_seqs(pod.store, "tn_fid")
 
@@ -407,13 +433,30 @@ async def test_monitor_message_params_match_the_stored_events_exactly(podium_con
                 "data": chunk_data,
             }
 
+            # Content containing a newline must arrive escaped inside one
+            # compact JSON data line; the parser rejects split frames, and the
+            # decoded params carry the original text unchanged.
+            multiline = message_params(await read_message(response))
+            assert multiline == {
+                "session_id": "cs_fid",
+                "turn_id": "tn_fid",
+                "seq": seqs["ev_fid_multiline"],
+                "event_id": "ev_fid_multiline",
+                "ts": multiline_ts,
+                "job_id": None,
+                "step_id": None,
+                "subagent": None,
+                "event": "message",
+                "data": multiline_data,
+            }
+
             terminal = status_params(await read_message(response))
             final = result_payload(await read_message(response))
             assert final["isError"] is False
             assert final["structuredContent"] == terminal["turn"]
             assert await drain_frames(response) == []
 
-        assert terminal["after_seq"] == seqs["ev_fid_chunk"]
+        assert terminal["after_seq"] == seqs["ev_fid_multiline"]
 
 
 @pytest.mark.asyncio
@@ -981,6 +1024,11 @@ async def test_monitor_sends_keepalive_comments_while_idle(
             {"session_id": "cs_idle", "turn_id": "tn_idle", "monitor": True},
             request_id="mon-idle",
         ) as response:
+            # The stream opens with one immediate keep-alive comment, before any
+            # data frame, so that direct clients and proxies start receiving.
+            first = await read_frame(response)
+            assert first == ("comment", ": keep-alive")
+
             initial = status_params(await read_message(response))
             assert initial["after_seq"] == 0
 
@@ -998,7 +1046,7 @@ async def test_monitor_sends_keepalive_comments_while_idle(
                 else:
                     unexpected.append(frame[1])
             assert len(comments) >= 2
-            assert comments[0] == ": keep-alive"
+            assert all(comment == ": keep-alive" for comment in comments)
             assert unexpected == []
 
             await pod.store.update_turn(
@@ -1008,7 +1056,12 @@ async def test_monitor_sends_keepalive_comments_while_idle(
                 response_text="idle done",
             )
             tail = await drain_frames(response)
-            statuses = [status_params(frame[1]) for frame in tail if frame[0] == "message"]
+            # Only turn_status notifications precede the final result frame.
+            statuses = [
+                status_params(frame[1])
+                for frame in tail
+                if frame[0] == "message" and "method" in frame[1]
+            ]
             terminal_statuses = [
                 params for params in statuses if params["turn"]["status"] == "completed"
             ]

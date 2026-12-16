@@ -673,12 +673,16 @@ def test_mcp_tool_catalog_only_get_turn_gains_monitor_and_after_seq() -> None:
     assert schema["required"] == ["session_id", "turn_id"]
     assert schema["properties"]["session_id"] == {"type": "string", "minLength": 1}
     assert schema["properties"]["turn_id"] == {"type": "string", "minLength": 1}
-    assert schema["properties"]["monitor"] == {"type": "boolean", "default": False}
-    assert schema["properties"]["after_seq"] == {
-        "type": "integer",
-        "minimum": 0,
-        "default": 0,
-    }
+    # The two new properties may carry a free-text description, but nothing else.
+    monitor_schema = schema["properties"]["monitor"]
+    assert monitor_schema["type"] == "boolean"
+    assert monitor_schema["default"] is False
+    assert set(monitor_schema) - {"type", "default", "description"} == set()
+    after_seq_schema = schema["properties"]["after_seq"]
+    assert after_seq_schema["type"] == "integer"
+    assert after_seq_schema["minimum"] == 0
+    assert after_seq_schema["default"] == 0
+    assert set(after_seq_schema) - {"type", "minimum", "default", "description"} == set()
     assert _after_seq_requires_monitor_true(schema)
     assert get_turn["annotations"] == {"readOnlyHint": True, "destructiveHint": False}
     description = get_turn["description"]
