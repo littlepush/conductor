@@ -22,17 +22,24 @@ from podium.conductor.human_request import WAIT_KIND_DECLARED
 from podium.ids import now_ts
 from podium.publishing import PublishFailure, create_published_session, publish_session_turn
 from podium.serializers import message_to_api, turn_to_api, waiting_request_to_api
-from podium.store import TemplateWriteError, template_content_fingerprint
+from podium.store import Store, TemplateWriteError, template_content_fingerprint
 
 MCP_PATH = "/mcp"
 MCP_PROTOCOL_VERSION = "2025-11-25"
 MCP_FALLBACK_PROTOCOL_VERSION = "2025-03-26"
 JSON_SCHEMA_DIALECT = "https://json-schema.org/draft/2020-12/schema"
 
-ToolHandler = Callable[[web.Request, dict[str, Any]], Awaitable[dict[str, Any]]]
+ToolHandler = Callable[
+    [web.Request, dict[str, Any]], Awaitable[dict[str, Any] | web.StreamResponse]
+]
 
 DEFAULT_PAGE_LIMIT = 20
 MAX_PAGE_LIMIT = 100
+
+# The JSON-RPC id of the current tools/call request, stored per request so the
+# get_turn monitor can echo it in its final frames without widening the
+# signature shared by every tool handler.
+MCP_REQUEST_ID_KEY: web.RequestKey = web.RequestKey("podium.mcp_request_id", object)
 
 
 def _string(*, description: str | None = None) -> dict[str, Any]:
@@ -250,12 +257,42 @@ TOOL_DEFINITIONS: tuple[dict[str, Any], ...] = (
     {
         "name": "get_turn",
         "description": (
-            "Read one turn, its result, errors, and any current user question. Present the "
-            "current question and options before submitting the user's actual answer."
+            "Read one turn, its result, errors, and any current user question. With "
+            "monitor:true the reply is an SSE stream that stays open until the turn "
+            "reaches a terminal status; pass after_seq to resume the event cursor "
+            "after a disconnect. Present the current question and options before "
+            "submitting the user's actual answer."
         ),
         "inputSchema": _object_schema(
-            {"session_id": _string(), "turn_id": _string()},
+            {
+                "session_id": _string(),
+                "turn_id": _string(),
+                "monitor": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": (
+                        "Monitor the turn over SSE until it reaches a terminal status."
+                    ),
+                },
+                "after_seq": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "default": 0,
+                    "description": (
+                        "Event cursor to resume an interrupted monitor; requires monitor:true."
+                    ),
+                },
+            },
             required=("session_id", "turn_id"),
+            allOf=[
+                {
+                    "if": {"required": ["after_seq"]},
+                    "then": {
+                        "required": ["monitor"],
+                        "properties": {"monitor": {"const": True}},
+                    },
+                }
+            ],
         ),
         "annotations": {"readOnlyHint": True, "destructiveHint": False},
     },
@@ -546,24 +583,8 @@ async def _list_turns(request: web.Request, arguments: dict[str, Any]) -> dict[s
     return _tool_success({"items": [_turn_summary(row) for row in rows], "total": total})
 
 
-async def _get_turn(request: web.Request, arguments: dict[str, Any]) -> dict[str, Any]:
-    error = _validate_argument_names(
-        arguments,
-        allowed={"session_id", "turn_id"},
-        required_strings=("session_id", "turn_id"),
-    )
-    if error is not None:
-        return error
-    session_id = arguments["session_id"]
-    turn_id = arguments["turn_id"]
-    store = request.app[KEY_STORE]
-    row = await owned_turn(store, session_id, turn_id)
-    if row is None:
-        return _tool_error(
-            404,
-            "not_found",
-            f"turn not found or does not belong to this session: {turn_id}",
-        )
+async def _turn_detail(store: Store, row: dict[str, Any]) -> dict[str, Any]:
+    """Build the complete TurnDetail shared by ordinary reads and SSE monitoring."""
     view = turn_to_api(row)
     detail = _turn_summary(row)
     detail.update(
@@ -582,13 +603,60 @@ async def _get_turn(request: web.Request, arguments: dict[str, Any]) -> dict[str
             "duration_ms": view.get("duration_ms"),
         }
     )
-    waiting = await store.get_waiting_human_job(turn_id)
+    waiting = await store.get_waiting_human_job(row["turn_id"])
     detail["wait_kind"] = (
         (waiting.get("wait_kind") or WAIT_KIND_DECLARED) if waiting is not None else None
     )
     detail["waiting_request"] = (
         waiting_request_to_api(waiting.get("waiting_request_json")) if waiting is not None else None
     )
+    return detail
+
+
+async def _get_turn(
+    request: web.Request, arguments: dict[str, Any]
+) -> dict[str, Any] | web.StreamResponse:
+    error = _validate_argument_names(
+        arguments,
+        allowed={"session_id", "turn_id", "monitor", "after_seq"},
+        required_strings=("session_id", "turn_id"),
+    )
+    if error is not None:
+        return error
+    monitor = arguments.get("monitor", False)
+    if not isinstance(monitor, bool):
+        return _argument_error("monitor must be a boolean")
+    after_seq = arguments.get("after_seq", 0)
+    if "after_seq" in arguments:
+        if not monitor:
+            return _argument_error("after_seq requires monitor to be true")
+        if isinstance(after_seq, bool) or not isinstance(after_seq, int) or after_seq < 0:
+            return _argument_error("after_seq must be an integer of at least 0")
+    session_id = arguments["session_id"]
+    turn_id = arguments["turn_id"]
+    store = request.app[KEY_STORE]
+    row = await owned_turn(store, session_id, turn_id)
+    if row is None:
+        return _tool_error(
+            404,
+            "not_found",
+            f"turn not found or does not belong to this session: {turn_id}",
+        )
+    detail = await _turn_detail(store, row)
+    if monitor:
+        # Imported here: podium.mcp_monitor reuses this module's TurnDetail and
+        # tool-result builders, so its import must wait until this module exists.
+        from podium.mcp_monitor import monitor_turn
+
+        return await monitor_turn(
+            store,
+            request,
+            request_id=request[MCP_REQUEST_ID_KEY],
+            session_id=session_id,
+            turn_id=turn_id,
+            after_seq=after_seq,
+            initial_detail=detail,
+        )
     return _tool_success(detail)
 
 
@@ -1036,6 +1104,25 @@ def _jsonrpc_error(
     return web.json_response({"jsonrpc": "2.0", "id": request_id, "error": error}, status=status)
 
 
+def _complete_tool_result(result: dict[str, Any]) -> dict[str, Any]:
+    """Attach the compact JSON text content matching the structured result.
+
+    Shared by the ordinary tool dispatch and the monitor's final frames so both
+    serialize the same structured result identically.
+    """
+    structured = result.get("structuredContent")
+    if "content" not in result and structured is not None:
+        result["content"] = [
+            {
+                "type": "text",
+                "text": json.dumps(
+                    structured, ensure_ascii=False, separators=(",", ":"), allow_nan=False
+                ),
+            }
+        ]
+    return result
+
+
 def _protocol_version_supported(request: web.Request) -> bool:
     protocol_version = request.headers.get("MCP-Protocol-Version", MCP_FALLBACK_PROTOCOL_VERSION)
     return protocol_version == MCP_PROTOCOL_VERSION
@@ -1156,7 +1243,9 @@ def _origin_allowed(request: web.Request) -> bool:
     return origin in _allowed_origins(request)
 
 
-async def _call_tool(request: web.Request, request_id: str | int, params: Any) -> web.Response:
+async def _call_tool(
+    request: web.Request, request_id: str | int, params: Any
+) -> web.StreamResponse:
     if not isinstance(params, dict) or set(params) - {"name", "arguments"}:
         return _jsonrpc_error(request_id, -32602, "Invalid tools/call parameters")
     name = params.get("name")
@@ -1166,21 +1255,15 @@ async def _call_tool(request: web.Request, request_id: str | int, params: Any) -
     handler = TOOL_HANDLERS.get(name)
     if handler is None:
         return _jsonrpc_error(request_id, -32602, f"Unknown tool: {name}")
+    request[MCP_REQUEST_ID_KEY] = request_id
     result = await handler(request, arguments)
-    structured = result.get("structuredContent")
-    if "content" not in result and structured is not None:
-        result["content"] = [
-            {
-                "type": "text",
-                "text": json.dumps(
-                    structured, ensure_ascii=False, separators=(",", ":"), allow_nan=False
-                ),
-            }
-        ]
-    return _jsonrpc_result(request_id, result)
+    if isinstance(result, web.StreamResponse):
+        # A monitoring stream was already started and writes its own frames.
+        return result
+    return _jsonrpc_result(request_id, _complete_tool_result(result))
 
 
-async def _dispatch_message(request: web.Request, message: Any) -> web.Response:
+async def _dispatch_message(request: web.Request, message: Any) -> web.StreamResponse:
     if not isinstance(message, dict) or message.get("jsonrpc") != "2.0":
         return _jsonrpc_error(None, -32600, "Invalid JSON-RPC request")
     method = message.get("method")
@@ -1250,7 +1333,7 @@ async def _dispatch_message(request: web.Request, message: Any) -> web.Response:
     return _jsonrpc_error(request_id, -32601, f"Method not found: {method}")
 
 
-async def handle_mcp(request: web.Request) -> web.Response:
+async def handle_mcp(request: web.Request) -> web.StreamResponse:
     """Handle one stateless MCP JSON-RPC message over Streamable HTTP."""
     if request.method != "POST":
         return web.json_response(

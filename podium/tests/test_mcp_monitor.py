@@ -904,7 +904,8 @@ async def test_monitor_disconnect_keeps_the_turn_running_and_resumes(podium_conf
             assert initial["turn"]["status"] == "completed"
             replayed = message_params(await read_message(response))
             assert replayed["seq"] == seqs["ev_after_drop"]
-            assert replayed["data"]["content"]["text"] == "after drop"
+            # A complete message stores content as the original block array.
+            assert replayed["data"]["content"][0]["text"] == "after drop"
             terminal = status_params(await read_message(response))
             assert terminal["after_seq"] == seqs["ev_after_drop"]
             final = result_payload(await read_message(response))
