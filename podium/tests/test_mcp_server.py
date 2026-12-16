@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from typing import Any
 
 import aiohttp
 import pytest
@@ -286,22 +287,6 @@ async def test_protocol_and_json_rpc_errors(podium_config) -> None:
 @pytest.mark.parametrize(
     "message",
     [
-        {
-            "jsonrpc": "2.0",
-            "method": "initialize",
-            "params": {
-                "protocolVersion": MCP_PROTOCOL_VERSION,
-                "capabilities": {},
-                "clientInfo": {"name": "podium-test", "version": "1.0"},
-            },
-        },
-        {"jsonrpc": "2.0", "method": "ping"},
-        {"jsonrpc": "2.0", "method": "tools/list", "params": {}},
-        {
-            "jsonrpc": "2.0",
-            "method": "tools/call",
-            "params": {"name": "list_sessions", "arguments": {}},
-        },
         {"jsonrpc": "2.0", "id": None, "method": "ping"},
         {
             "jsonrpc": "2.0",
@@ -321,6 +306,132 @@ async def test_request_and_notification_ids_are_validated(podium_config, message
         payload = await response.json()
     assert payload["id"] is None
     assert payload["error"]["code"] == -32600
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "message",
+    [
+        {
+            "jsonrpc": "2.0",
+            "method": "initialize",
+            "params": {
+                "protocolVersion": MCP_PROTOCOL_VERSION,
+                "capabilities": {},
+                "clientInfo": {"name": "podium-test", "version": "1.0"},
+            },
+        },
+        {"jsonrpc": "2.0", "method": "ping"},
+        {"jsonrpc": "2.0", "method": "tools/list", "params": {}},
+        {
+            "jsonrpc": "2.0",
+            "method": "tools/call",
+            "params": {"name": "list_sessions", "arguments": {}},
+        },
+        {"jsonrpc": "2.0", "method": "notifications/initialized", "params": {}},
+        {"jsonrpc": "2.0", "method": "notifications/initialized", "params": "not-an-object"},
+        {"jsonrpc": "2.0", "method": "notifications/initialized", "params": ["unexpected"]},
+        {
+            "jsonrpc": "2.0",
+            "method": "notifications/cancelled",
+            "params": {"requestId": 5, "reason": "no longer needed"},
+        },
+        {"jsonrpc": "2.0", "method": "notifications/roots/list_changed"},
+        {"jsonrpc": "2.0", "method": "notifications/podium/unknown"},
+    ],
+)
+async def test_client_notifications_return_202_without_body(podium_config, message) -> None:
+    async with (
+        running_podium(podium_config) as pod,
+        aiohttp.ClientSession() as client,
+        client.post(f"{pod.base_url}/mcp", headers=MCP_HEADERS, json=message) as response,
+    ):
+        assert response.status == 202
+        assert await response.read() == b""
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "message",
+    [
+        {"jsonrpc": "2.0", "id": "client-result-1", "result": {"ok": True}},
+        {
+            "jsonrpc": "2.0",
+            "id": 30,
+            "error": {"code": -32000, "message": "Client-side failure"},
+        },
+        {
+            "jsonrpc": "2.0",
+            "error": {"code": -32001, "message": "Client-side failure without id"},
+        },
+    ],
+)
+async def test_client_response_messages_return_202_without_body(podium_config, message) -> None:
+    async with (
+        running_podium(podium_config) as pod,
+        aiohttp.ClientSession() as client,
+        client.post(f"{pod.base_url}/mcp", headers=MCP_HEADERS, json=message) as response,
+    ):
+        assert response.status == 202
+        assert await response.read() == b""
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "message",
+    [
+        {"jsonrpc": "2.0", "id": True, "result": {}},
+        {
+            "jsonrpc": "2.0",
+            "id": 31,
+            "result": {},
+            "error": {"code": -32000, "message": "Both result and error"},
+        },
+        {"jsonrpc": "2.0", "id": 32},
+        {"jsonrpc": "2.0", "id": 33, "result": "not-an-object"},
+    ],
+)
+async def test_invalid_client_response_messages_return_invalid_request_errors(
+    podium_config, message
+) -> None:
+    async with (
+        running_podium(podium_config) as pod,
+        aiohttp.ClientSession() as client,
+        client.post(f"{pod.base_url}/mcp", headers=MCP_HEADERS, json=message) as response,
+    ):
+        assert response.status == 200
+        payload = await response.json()
+    assert payload["id"] is None
+    assert payload["error"]["code"] == -32600
+
+
+@pytest.mark.asyncio
+async def test_notification_tools_call_never_invokes_the_tool_handler(
+    podium_config, monkeypatch
+) -> None:
+    calls: list[dict[str, Any]] = []
+
+    async def recording_handler(_request: web.Request, arguments: dict[str, Any]) -> dict[str, Any]:
+        calls.append(arguments)
+        return {"isError": False, "structuredContent": {"items": [], "total": 0}}
+
+    monkeypatch.setitem(TOOL_HANDLERS, "list_sessions", recording_handler)
+    notification = {
+        "jsonrpc": "2.0",
+        "method": "tools/call",
+        "params": {"name": "list_sessions", "arguments": {"limit": 10}},
+    }
+    async with running_podium(podium_config) as pod:
+        storage_before = await pod.store.list_sessions(100, 0)
+        async with (
+            aiohttp.ClientSession() as client,
+            client.post(f"{pod.base_url}/mcp", headers=MCP_HEADERS, json=notification) as response,
+        ):
+            assert response.status == 202
+            assert await response.read() == b""
+        storage_after = await pod.store.list_sessions(100, 0)
+    assert calls == []
+    assert storage_after == storage_before
 
 
 @pytest.mark.asyncio
