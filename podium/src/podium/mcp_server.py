@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 from collections.abc import Awaitable, Callable
 from typing import Any
 from urllib.parse import urlsplit
@@ -1070,12 +1071,45 @@ def _is_client_response_message(message: dict[str, Any]) -> bool:
     return isinstance(error.get("message"), str)
 
 
+_QVALUE_PATTERN = re.compile(r"(?:0(?:\.\d{0,3})?|1(?:\.0{0,3})?)")
+
+
+def _media_range_is_acceptable(media_range: str, media_type: str) -> bool:
+    """Judge one Accept media range against ``media_type``.
+
+    The type name before the first semicolon is stripped, lowercased, and
+    compared exactly, so wildcard ranges never match. A range without a q
+    parameter has q=1. A q parameter that is missing its value, empty after
+    stripping, malformed, out of range, or repeated inside one range makes the
+    whole range unacceptable. Any other parameter, with or without a value, is
+    ignored.
+    """
+    type_name, _, parameter_section = media_range.partition(";")
+    if type_name.strip().lower() != media_type:
+        return False
+    q_value = 1.0
+    seen_q = False
+    for parameter in parameter_section.split(";"):
+        name, _, value = parameter.partition("=")
+        if name.strip().lower() != "q":
+            continue
+        value = value.strip()
+        if seen_q or not value or _QVALUE_PATTERN.fullmatch(value) is None:
+            return False
+        q_value = float(value)
+        seen_q = True
+    return q_value > 0
+
+
 def _accepts_streamable_http(request: web.Request) -> bool:
+    """Require an explicit nonzero offer of both Streamable HTTP media types."""
     accept = request.headers.get("Accept", "")
-    media_types = {
-        item.split(";", 1)[0].strip().lower() for item in accept.split(",") if item.strip()
-    }
-    return "application/json" in media_types and "text/event-stream" in media_types
+    return all(
+        any(
+            _media_range_is_acceptable(media_range, media_type) for media_range in accept.split(",")
+        )
+        for media_type in ("application/json", "text/event-stream")
+    )
 
 
 def _listener_port(request: web.Request) -> int:

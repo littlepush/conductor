@@ -16,6 +16,7 @@ from podium.auth import access_control
 from podium.mcp_server import (
     MCP_PROTOCOL_VERSION,
     TOOL_HANDLERS,
+    _accepts_streamable_http,
     list_tools,
 )
 
@@ -46,6 +47,35 @@ MCP_HEADERS = {
     "Accept": "application/json, text/event-stream",
     "Content-Type": "application/json",
     "MCP-Protocol-Version": MCP_PROTOCOL_VERSION,
+}
+
+# Accept examples from the transport contract. Each entry must be offered with
+# a nonzero q value after whitespace, case, and parameter handling.
+ACCEPTABLE_ACCEPT_EXAMPLES = (
+    "application/json, text/event-stream",
+    "application/json;q=0.5, text/event-stream;q=1",
+    "APPLICATION/JSON ; Q = 0.5 , TEXT/EVENT-STREAM",
+    "application/json ; q = 0.5 , text/event-stream",
+    "application/json;q=0, application/json;q=1, text/event-stream",
+)
+
+# A None entry stands for a request without any Accept header.
+UNACCEPTABLE_ACCEPT_EXAMPLES = (
+    "application/json;q=0, text/event-stream",
+    "application/json ;q=0, text/event-stream",
+    "application/json, text/event-stream;q=0.000",
+    "application/json;q, text/event-stream",
+    "application/json;q=, text/event-stream",
+    "application/json;q=abc, text/event-stream",
+    "*/*",
+    None,
+)
+
+NOT_ACCEPTABLE_ERROR = {
+    "error": {
+        "code": "not_acceptable",
+        "message": "Accept must include application/json and text/event-stream.",
+    }
 }
 
 
@@ -215,6 +245,79 @@ async def test_http_request_guards(podium_config) -> None:
             json=initialize_message(),
         ) as response:
             assert response.status == 403
+
+
+@pytest.mark.parametrize(
+    ("accept", "expected"),
+    [
+        # The contract examples.
+        *[(accept, True) for accept in ACCEPTABLE_ACCEPT_EXAMPLES],
+        *[(accept, False) for accept in UNACCEPTABLE_ACCEPT_EXAMPLES if accept is not None],
+        # Whitespace around the commas, semicolons, equals signs, and header.
+        (" application/json ,  text/event-stream ", True),
+        ("application/json\t;\tq=0.5\t,\ttext/event-stream", True),
+        # Case handling for the media type names and the q parameter name.
+        ("Application/Json;Q=1, Text/Event-Stream", True),
+        # A repeated media type stays acceptable while one exact item has q > 0.
+        ("application/json, application/json;q=abc, text/event-stream", True),
+        ("application/json;q=0.5;q=0, text/event-stream", False),
+        ("application/json;q=1;q=0.5, text/event-stream", False),
+        # Malformed or out-of-range q values.
+        ("application/json;q=1.1, text/event-stream", False),
+        ("application/json;q=1.0000, text/event-stream", False),
+        ("application/json;q=0.1234, text/event-stream", False),
+        ("application/json;q=2, text/event-stream", False),
+        ("application/json;q=00, text/event-stream", False),
+        ("application/json;q=+0.5, text/event-stream", False),
+        ("application/json;q=.5, text/event-stream", False),
+        ("application/json;q=0.5x, text/event-stream", False),
+        # Boundary q values of the HTTP qvalue grammar.
+        ("application/json;q=0.001, text/event-stream", True),
+        ("application/json;q=1., text/event-stream", True),
+        ("application/json;q=1.000, text/event-stream", True),
+        ("application/json;q=0., text/event-stream", False),
+        # Wildcards never replace the two explicit media types.
+        ("application/*, text/event-stream", False),
+        ("*/*, application/json, text/event-stream", True),
+        # Parameters without q do not affect the outcome.
+        ("application/json;charset=utf-8, text/event-stream", True),
+        ('application/json;charset="utf-8", text/event-stream', True),
+        ("application/json;level, text/event-stream", True),
+        ("application/json;;q=0.5, text/event-stream", True),
+    ],
+)
+def test_accept_media_ranges_are_judged_precisely(accept: str, expected: bool) -> None:
+    request = make_mocked_request("POST", "/mcp", headers={"Accept": accept})
+    assert _accepts_streamable_http(request) is expected
+
+
+def test_missing_accept_header_is_not_acceptable() -> None:
+    request = make_mocked_request("POST", "/mcp")
+    assert _accepts_streamable_http(request) is False
+
+
+@pytest.mark.asyncio
+async def test_accept_examples_decide_the_http_status(podium_config) -> None:
+    async with running_podium(podium_config) as pod, aiohttp.ClientSession() as client:
+        for accept in ACCEPTABLE_ACCEPT_EXAMPLES:
+            async with client.post(
+                f"{pod.base_url}/mcp",
+                headers={**MCP_HEADERS, "Accept": accept},
+                json=initialize_message("accept-probe"),
+            ) as response:
+                assert response.status == 200, accept
+                payload = await response.json()
+            assert payload["id"] == "accept-probe", accept
+            assert payload["result"]["serverInfo"]["name"] == "podium", accept
+        for accept in UNACCEPTABLE_ACCEPT_EXAMPLES:
+            headers = {key: value for key, value in MCP_HEADERS.items() if key != "Accept"}
+            if accept is not None:
+                headers["Accept"] = accept
+            async with client.post(
+                f"{pod.base_url}/mcp", headers=headers, json=initialize_message()
+            ) as response:
+                assert response.status == 406, accept
+                assert await response.json() == NOT_ACCEPTABLE_ERROR, accept
 
 
 @pytest.mark.asyncio
