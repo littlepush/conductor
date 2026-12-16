@@ -9,7 +9,7 @@ import aiohttp
 import pytest
 
 from conftest import running_podium
-from podium.mcp_server import MCP_PROTOCOL_VERSION
+from podium.mcp_server import MCP_PROTOCOL_VERSION, list_tools
 
 MCP_HEADERS = {
     "Accept": "application/json, text/event-stream",
@@ -552,6 +552,16 @@ async def test_mcp_messages_read_session_or_turn_with_paging_and_ownership(
         ("list_turns", {"session_id": "cs_x", "mode": "parallel"}),
         ("list_turns", {"session_id": "cs_x", "mode": ["single"]}),
         ("get_turn", {"session_id": "cs_x"}),
+        ("get_turn", {"session_id": "cs_x", "turn_id": "tn_x", "monitor": "yes"}),
+        ("get_turn", {"session_id": "cs_x", "turn_id": "tn_x", "monitor": 1}),
+        ("get_turn", {"session_id": "cs_x", "turn_id": "tn_x", "monitor": True, "after_seq": -1}),
+        ("get_turn", {"session_id": "cs_x", "turn_id": "tn_x", "monitor": True, "after_seq": True}),
+        (
+            "get_turn",
+            {"session_id": "cs_x", "turn_id": "tn_x", "monitor": True, "after_seq": "5"},
+        ),
+        ("get_turn", {"session_id": "cs_x", "turn_id": "tn_x", "after_seq": 5}),
+        ("get_turn", {"session_id": "cs_x", "turn_id": "tn_x", "monitor": False, "after_seq": 5}),
         ("list_messages", {"session_id": "cs_x", "turn_id": None}),
         ("list_messages", {"session_id": "cs_x", "turn_id": ""}),
         ("list_messages", {"session_id": "cs_x", "offset": -1}),
@@ -568,3 +578,149 @@ async def test_mcp_read_tools_reject_invalid_arguments(
     assert result["isError"] is True
     assert result["structuredContent"]["status"] == 400
     assert result["structuredContent"]["error"]["code"] == "invalid_arguments"
+
+
+EXPECTED_READ_TOOL_PROPERTIES: dict[str, set[str]] = {
+    "create_session": {
+        "text",
+        "prompt",
+        "workdir",
+        "provider",
+        "conductor_template",
+        "agent",
+        "model",
+        "thought_level",
+        "auto_choose_enabled",
+    },
+    "delete_template": {"name", "revision", "request_id"},
+    "get_session": {"session_id"},
+    "get_template": {"name"},
+    "get_turn": {"session_id", "turn_id", "monitor", "after_seq"},
+    "list_messages": {"session_id", "turn_id", "limit", "offset"},
+    "list_sessions": {"q", "limit", "offset"},
+    "list_templates": {"limit", "offset"},
+    "list_turns": {"session_id", "provider", "mode", "limit", "offset"},
+    "publish_turn": {
+        "session_id",
+        "text",
+        "prompt",
+        "workdir",
+        "provider",
+        "conductor_template",
+        "agent",
+        "model",
+        "thought_level",
+        "auto_choose_enabled",
+    },
+    "save_template": {"body", "original_name", "revision", "request_id"},
+    "submit_human_input": {
+        "session_id",
+        "turn_id",
+        "verdict",
+        "text",
+        "choice",
+        "answers",
+        "decline",
+    },
+}
+EXPECTED_READ_TOOL_REQUIRED_FIELDS: dict[str, set[str]] = {
+    "create_session": {"workdir"},
+    "delete_template": {"name", "revision"},
+    "get_session": {"session_id"},
+    "get_template": {"name"},
+    "get_turn": {"session_id", "turn_id"},
+    "list_messages": {"session_id"},
+    "list_sessions": set(),
+    "list_templates": set(),
+    "list_turns": {"session_id"},
+    "publish_turn": {"session_id"},
+    "save_template": {"body"},
+    "submit_human_input": {"session_id", "turn_id"},
+}
+
+
+def _after_seq_requires_monitor_true(schema: dict[str, Any]) -> bool:
+    """Whether the schema conditionally ties after_seq to a literal monitor true."""
+    conditionals = [schema]
+    if isinstance(schema.get("allOf"), list):
+        conditionals.extend(schema["allOf"])
+    for candidate in conditionals:
+        if candidate.get("if", {}).get("required") != ["after_seq"]:
+            continue
+        then = candidate.get("then", {})
+        if "monitor" not in then.get("required", []):
+            continue
+        monitor_schema = then.get("properties", {}).get("monitor", {})
+        if monitor_schema.get("const") is True:
+            return True
+    return False
+
+
+def test_mcp_tool_catalog_only_get_turn_gains_monitor_and_after_seq() -> None:
+    """Only get_turn changes: it gains monitor and after_seq; the other tools stay fixed."""
+    tools = {tool["name"]: tool for tool in list_tools()}
+    assert len(tools) == 12
+    for name, tool in tools.items():
+        schema = tool["inputSchema"]
+        assert set(schema["properties"]) == EXPECTED_READ_TOOL_PROPERTIES[name]
+        assert schema["additionalProperties"] is False
+        assert sorted(schema.get("required", [])) == sorted(
+            EXPECTED_READ_TOOL_REQUIRED_FIELDS[name]
+        )
+
+    get_turn = tools["get_turn"]
+    schema = get_turn["inputSchema"]
+    assert schema["required"] == ["session_id", "turn_id"]
+    assert schema["properties"]["session_id"] == {"type": "string", "minLength": 1}
+    assert schema["properties"]["turn_id"] == {"type": "string", "minLength": 1}
+    assert schema["properties"]["monitor"] == {"type": "boolean", "default": False}
+    assert schema["properties"]["after_seq"] == {
+        "type": "integer",
+        "minimum": 0,
+        "default": 0,
+    }
+    assert _after_seq_requires_monitor_true(schema)
+    assert get_turn["annotations"] == {"readOnlyHint": True, "destructiveHint": False}
+    description = get_turn["description"]
+    assert "monitor" in description
+    assert "after_seq" in description
+    assert "sse" in description.lower()
+    assert "terminal" in description.lower()
+
+
+@pytest.mark.asyncio
+async def test_mcp_get_turn_monitor_resource_errors_stay_plain_json(podium_config) -> None:
+    """monitor:true argument and ownership errors return the plain JSON tool errors."""
+    async with running_podium(podium_config) as pod, aiohttp.ClientSession() as client:
+        await insert_session(pod.store, "cs_monitor", "Monitor", "2026-11-07T00:00:00.000Z")
+        await insert_session(pod.store, "cs_other", "Other", "2026-11-08T00:00:00.000Z")
+        await insert_turn(
+            pod.store,
+            session_id="cs_monitor",
+            turn_id="tn_monitored",
+            created_at="2026-11-07T01:00:00.000Z",
+            status="running",
+        )
+        cases = [
+            {"session_id": "cs_monitor", "turn_id": "tn_missing", "monitor": True},
+            {"session_id": "cs_missing", "turn_id": "tn_monitored", "monitor": True},
+            {"session_id": "cs_other", "turn_id": "tn_monitored", "monitor": True},
+        ]
+        for arguments in cases:
+            message = {
+                "jsonrpc": "2.0",
+                "id": 9,
+                "method": "tools/call",
+                "params": {"name": "get_turn", "arguments": arguments},
+            }
+            async with client.post(
+                f"{pod.base_url}/mcp", headers=MCP_HEADERS, json=message
+            ) as response:
+                assert response.status == 200
+                assert response.headers["Content-Type"].startswith("application/json")
+                payload = await response.json()
+            result = payload["result"]
+            assert json.loads(result["content"][0]["text"]) == result["structuredContent"]
+            assert result["isError"] is True
+            assert result["structuredContent"]["status"] == 404
+            assert result["structuredContent"]["error"]["code"] == "not_found"
