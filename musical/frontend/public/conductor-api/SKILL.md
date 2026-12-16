@@ -29,7 +29,7 @@ When your agent is connected to `$BASE/mcp`, prefer these session tools over con
 | `create_session` | Create a session and immediately publish its first task. |
 | `publish_turn` | Add a task to a session; a busy session queues it. |
 | `list_turns` | List one session's turns, newest first, with optional provider and mode filters. |
-| `get_turn` | Read a turn's status, result, errors, and current human question. |
+| `get_turn` | Read a turn's status, result, errors, and current human question; with `monitor: true`, follow the turn over an SSE stream instead of polling. |
 | `list_messages` | Read all session messages or the messages for one owned turn. |
 | `submit_human_input` | Submit the user's actual answer to the current human question. |
 
@@ -64,6 +64,30 @@ Before answering a human request, call `get_turn` again and show the current `wa
 ```
 
 Use `verdict` only for a declared template choice. Use `choice`, optional `text`, or ordered `answers` for agent questions. When a declared response returns `waiting_input`, call `get_turn` again, present the second question, and submit its text. A `409 not_waiting` error means the wait ended; do not repeat the old answer.
+
+### Optional: monitor a turn over SSE
+
+Polling `get_turn` stays the default flow. When your client can hold one long-lived HTTP request open, call `get_turn` with `monitor: true` and the two IDs to follow the turn without polling:
+
+```jsonl
+{"name":"get_turn","arguments":{"session_id":"cs_example","turn_id":"tn_example","monitor":true}}
+```
+
+The reply is a Server-Sent Events response. Every JSON-RPC object in it uses `event: message`; tell the frames apart by their JSON-RPC fields:
+
+| Frame | Recognition | Meaning |
+| --- | --- | --- |
+| `notifications/podium/turn_status` | `method` is set, no `id` | A full turn snapshot in `params.turn`, with the same fields an ordinary `get_turn` returns. `params.after_seq` is the highest event sequence covered so far. |
+| `notifications/podium/message` | `method` is set, no `id` | One stored agent content event: `params.event` is `message` for a complete message or `message_chunk` for an incremental block, and `params.data` holds the original stored content. `params.seq` is the cursor value. |
+| Final tool result | no `method`, `id` equal to the original request | Monitoring is done. `result.structuredContent` is the same turn detail an ordinary `get_turn` returns, and the stream closes. |
+
+Monitoring rules:
+
+- `create_session` and `publish_turn` still return immediately. Monitoring is a second, separate call, and you can also monitor a turn you did not just create.
+- The stream is not a complete conversation history. Your own task input, later continuation inputs, and human answers are not sent again; read them through `list_messages` when needed. The final answer stays in the terminal snapshot's `response` field.
+- A human wait still shows `status: "running"`. Watch `wait_kind` and `waiting_request` in the status snapshots, answer through `submit_human_input` in a separate call, and keep monitoring; the stream stays open during the wait.
+- If the connection drops, the child turn keeps running. Call `get_turn` again with `monitor: true` and the last processed `after_seq` (0 by default) to continue from where you left off; content already processed is not sent again.
+- Monitoring is a long-lived request. Keep-alive comments arrive after 15 seconds of silence; they prevent inactivity timeouts but do not reset a total request timeout. Disable the client's total request timeout, or set it longer than the longest expected wait, and keep any read-inactivity timeout above 15 seconds. If your client cannot do that, use ordinary `get_turn` polling instead.
 
 ## Create a session for a subtask
 
@@ -118,6 +142,8 @@ Polling rules:
 - While `wait_kind` is `declared` or `agent_question`: stop polling blindly, show the question to the user, and follow the matching section below.
 - When `status` is `completed`: read `response` and report the result to your original task. For the full conversation, page through the messages endpoint below.
 - When `status` is `failed`, `cancelled`, or `incomplete`: report the status with `error_code` and `error_message` when present.
+
+These fields mean the same thing inside the turn snapshots of an MCP SSE monitor (see the session tools section above). The rest of this section describes the plain REST polling flow.
 
 ## Read messages
 

@@ -1754,8 +1754,12 @@ The catalog contains exactly the 12 tools documented in sections 23.4 and 23.6. 
 
 ### 23.1 Transport, authentication, and initialization
 
-- The protocol version is `2025-11-25`, using Streamable HTTP with one JSON-RPC message per request and one JSON object per response.
-- Every request uses `Content-Type: application/json` and an `Accept` header that includes both `application/json` and `text/event-stream`.
+- The protocol version is `2025-11-25`, using Streamable HTTP with one JSON-RPC message per request. Ordinary requests return one JSON object. The one documented exception is `get_turn` with `monitor: true`, which returns a Server-Sent Events stream (see §23.2a).
+- A POST body contains one JSON-RPC request, notification, or response. After the protocol-version check passes, Podium accepts a client notification or response matching these rules with HTTP 202 and an empty body:
+  - A notification carries a string `method` and no `id`. This covers `notifications/initialized`, `notifications/cancelled`, `notifications/roots/list_changed`, and any other client notification. The method is not dispatched, so a `tools/call` without an `id` executes no tool.
+  - A client response message carries a string or integer `id`, no `method`, and exactly one of `result` (an object) or `error` (an object with a numeric `code` and a string `message`). Podium accepts it without reading its content.
+- Podium does not inspect notification `params` at this transport layer. An initialized notification whose `params` value is not an object also receives HTTP 202 with an empty body. A notification or response with a missing or unsupported version header keeps returning the existing HTTP 400 version error.
+- Every request uses `Content-Type: application/json`. The Accept header must explicitly offer both `application/json` and `text/event-stream` with a nonzero q value. A media range with `q=0` is not acceptable, and wildcard ranges do not replace the two explicit media types. Each comma-separated media range is judged separately: the type name before the first semicolon is trimmed, lowercased, and compared exactly; a missing `q` parameter means `q=1`; a `q` value must use the HTTP qvalue format, that is 0 through 1 with at most three decimal places, where a `1` may be followed only by up to three zeros; `;q`, `;q=`, an empty value, a malformed value, an out-of-range value, or a repeated `q` makes that range unacceptable; other parameters are ignored. When a media type appears more than once, one acceptable range with a nonzero q value is enough. A request whose Accept header fails this judgment returns the existing HTTP 406 `not_acceptable` error.
 - Requests after initialization include `MCP-Protocol-Version: 2025-11-25`. A missing version header falls back to `2025-03-26`, which this server rejects with HTTP 400 and a list of supported versions.
 - `GET`, `HEAD`, and `DELETE` return HTTP 405 with `Allow: POST`. Query parameters are not accepted on `/mcp`.
 - The endpoint uses the same Basic or Bearer credentials as the public Podium API. When no credentials are configured, only a loopback peer may connect.
@@ -1767,7 +1771,7 @@ Initialization request:
 {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"example-agent","version":"1.0"}}}
 ```
 
-The result contains the selected `protocolVersion`, `serverInfo` with `name: "podium"` and the package version, and `capabilities: {"tools": {}}`. Send `notifications/initialized` without an `id` after initialization; Podium returns HTTP 202 with an empty body. `ping` returns an empty result object.
+The result contains the selected `protocolVersion`, `serverInfo` with `name: "podium"` and the package version, and `capabilities: {"tools": {}}`. After successful initialization, the client must send `notifications/initialized` (without an `id`) even though Podium does not create MCP session state; Podium acknowledges it with HTTP 202 and an empty body. `ping` returns an empty result object.
 
 ### 23.2 Tool discovery, calls, and results
 
@@ -1791,7 +1795,45 @@ A tool call has this form:
 }
 ```
 
-Unknown methods use JSON-RPC error `-32601`. Unknown tool names and invalid `tools/call` parameters use `-32602`. Malformed JSON uses `-32700`, and an invalid JSON-RPC request uses `-32600`.
+Unknown methods use JSON-RPC error `-32601`. Methods for capabilities that Podium does not declare, including `resources/list` and `prompts/list`, also return `-32601`. Unknown tool names and invalid `tools/call` parameters use `-32602`. Malformed JSON uses `-32700`, and an invalid JSON-RPC request uses `-32600`.
+
+### 23.2a Turn monitoring over SSE
+
+`create_session` returns immediately. Pass its returned `session_id` and `turn_id` to `get_turn` with `monitor: true` to monitor that turn over a Server-Sent Events response instead of polling. The optional `after_seq` argument, an integer of at least 0 that defaults to 0, resumes the event cursor after a disconnect and is accepted only together with `monitor: true`. The default `get_turn` response remains a single JSON object. Argument, ownership, and existence errors return the ordinary JSON tool errors before any SSE byte is written.
+
+After the checks pass, the monitoring response uses HTTP 200, `Content-Type: text/event-stream; charset=utf-8`, and `Cache-Control: no-cache, no-transform`. Every MCP JSON-RPC object in the stream uses `event: message` with one compact JSON `data` line. The stream carries no SSE `id:` or `retry:` field. When no other output arrives for 15 seconds, Podium sends a `: keep-alive` comment; comments are not MCP messages. The response ends normally right after the final tool result.
+
+Use the JSON-RPC fields, not the SSE event name, to distinguish the three frame kinds:
+
+| Kind | Recognition | Meaning |
+| --- | --- | --- |
+| Turn status | `method` is `notifications/podium/turn_status`, no `id` | Full snapshot of the turn under `params.turn`, with the same fields as an ordinary `get_turn` result. `params.after_seq` is the highest event sequence scanned when the snapshot was taken. |
+| Message content | `method` is `notifications/podium/message`, no `id` | One stored Baton content event, described below. |
+| Final tool result | no `method`; `id` equals the original request ID | The ordinary `get_turn` tool result. The stream closes after it; nothing is sent afterwards. |
+
+The turn status notification has this form:
+
+```json
+{"jsonrpc":"2.0","method":"notifications/podium/turn_status","params":{"session_id":"cs_example","turn_id":"tn_example","after_seq":42,"turn":{}}}
+```
+
+Podium sends an initial status right after the stream opens, a new status whenever the complete turn detail changes, and one final status after the terminal event even when it equals the last snapshot. Status notifications are snapshots of the turn at read time, not a replay of every historical state. A waiting turn usually remains `running` and is recognized through `wait_kind` and `waiting_request`; a failed turn stays recognizable through its `status`, `error_code`, and `error_message`.
+
+The message notification preserves both complete `message` events and incremental `message_chunk` events. They are business content, not MCP logging notifications. Content blocks retain their original stored shape and are not converted to MCP ContentBlock types:
+
+```json
+{"jsonrpc":"2.0","method":"notifications/podium/message","params":{"session_id":"cs_example","turn_id":"tn_example","seq":43,"event_id":"01JDY8Z9W3AX5RF2VK6ZC8QTNB","ts":"2026-12-15T08:30:12.345Z","job_id":"jb_example","step_id":"step_example","subagent":null,"event":"message_chunk","data":{"message_id":"msg_example","role":"assistant","block_index":0,"content":{"type":"text","text":"Worked output"},"synthetic_message_id":false}}}
+```
+
+`params.seq` is the stored event sequence and doubles as the cursor value a later monitoring call passes as `after_seq`. Message frames are sent strictly in ascending event-sequence order; the initial status precedes the history, and the final status precedes the final tool result. Only Baton-produced `message` and `message_chunk` events produce this notification. Podium's own task inputs, continuation inputs, human answers, and the final-response event only advance the cursor without producing a notification. The monitoring stream is not a complete conversation history. Podium-generated user inputs and human answers are read through the existing list_messages tool with its paging fields. The final response remains available in the terminal TurnDetail's `response` field.
+
+The final `structuredContent` is the same TurnDetail returned by an ordinary get_turn call. A failed, cancelled, or incomplete turn does not make the monitoring tool call fail; the tool call succeeds and the turn's own failure is expressed through the turn detail.
+
+The stream stays open during a human wait. Submit the answer with a separate `submit_human_input` call; the following status snapshots show the answer's effect, and the turn keeps running the whole time.
+
+To resume after disconnecting, call get_turn again with `monitor:true` and the last processed `after_seq`. Disconnecting monitoring does not cancel the turn; it only stops the stream. A monitoring call whose turn is deleted mid-stream ends with the ordinary `404 not_found` tool result. An unexpected storage or serialization failure ends the stream with a JSON-RPC `-32603` error carrying the original request ID and the fixed message `Turn monitoring failed`, without a stack trace.
+
+Monitoring is a long-lived request. Disable the client's total request timeout for an unbounded human wait, or set it longer than the longest expected turn. Keep-alive comments only prevent inactivity timeouts; they do not disable or reset a total request timeout. Keep any read-inactivity timeout above the 15-second keep-alive interval, and configure the total and inactivity limits separately. Use ordinary get_turn polling when the client cannot provide suitable timeout settings. For the official MCP Python SDK 2.3.0, leave `ClientSession.read_timeout_seconds=None` to avoid a total request timeout. Its default 300-second SSE read timeout is an inactivity limit and is longer than the 15-second keep-alive interval.
 
 ### 23.3 Shared arguments and result fields
 
@@ -1830,7 +1872,7 @@ Turn status values are `pending`, `running`, `completed`, `failed`, `cancelled`,
 | `create_session` | Creates a session and immediately publishes its first task. This changes state. | Publish fields; `workdir` and either `provider` or `conductor_template` are required. | `session_id`, `turn_id`, and `status: "pending"`. |
 | `publish_turn` | Publishes another task to an existing session. When the session is busy, it queues one request instead of creating a turn immediately. | Required `session_id` and publish content; other publish fields are optional. | Either `turn_id` with `status: "pending"`, or `queue_id` with `status: "queued"`. A queued result has no `turn_id`. |
 | `list_turns` | Lists one session's turns newest first with optional filters. | Required `session_id`; optional `provider`, `mode` (`single` or `orchestrated`), `limit`, `offset`. | Paged turn summaries. |
-| `get_turn` | Reads a turn's result, errors, and current user question. Present the question and options before submitting the user's actual answer. | Required `session_id` and `turn_id`. | Turn detail. A turn that does not belong to the session returns 404. |
+| `get_turn` | Reads a turn's result, errors, and current user question. Present the question and options before submitting the user's actual answer. With `monitor: true` the reply is an SSE stream (§23.2a) that stays open until the turn reaches a terminal status; `after_seq` resumes the event cursor after a disconnect. | Required `session_id` and `turn_id`; optional `monitor` (boolean, default `false`) and `after_seq` (integer of at least 0, default 0; accepted only with `monitor: true`). | Ordinary call: turn detail. Monitor call: an SSE stream ending with the same turn detail as the final tool result. A turn that does not belong to the session returns 404. |
 | `list_messages` | Lists messages for a session or, when `turn_id` is present, one owned turn. | Required `session_id`; optional `turn_id`, `limit`, `offset`. | Paged messages in the stored message order. |
 | `submit_human_input` | Submits the user's actual answer to the current question and may resume work. Read the current question with `get_turn` immediately before calling it. | Required `session_id`, `turn_id`, and exactly one answer form described below. | `job_id` and job `status`, which is `running`, `completed`, or `waiting_input`. |
 

@@ -90,6 +90,8 @@ curl -sS -X POST http://127.0.0.1:4099/mcp \
 
 See [the API manual](docs/api.md#23-inbound-streamable-http-mcp) for initialization, authentication, all tool fields, results, errors, and examples for every tool.
 
+`create_session` returns immediately. Pass its returned `session_id` and `turn_id` to `get_turn` with `monitor: true` to follow that turn over a Server-Sent Events stream instead of polling: the stream carries turn-status snapshots, the agent's message content, and the ordinary final `get_turn` result, and ends when the turn reaches a terminal status. Monitoring is optional; an ordinary JSON `get_turn` call stays unchanged. See [Turn monitoring over SSE](docs/api.md#232a-turn-monitoring-over-sse) for the stream format, the two notification types, cursor resume after a disconnect, and the client timeout settings a long-lived monitor needs.
+
 ## Responsibilities
 
 Podium owns:
