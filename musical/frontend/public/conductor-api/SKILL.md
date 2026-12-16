@@ -86,8 +86,8 @@ Monitoring rules:
 - `create_session` and `publish_turn` still return immediately. Monitoring is a second, separate call, and you can also monitor a turn you did not just create.
 - The stream is not a complete conversation history. Your own task input, later continuation inputs, and human answers are not sent again; read them through `list_messages` when needed. The final answer stays in the terminal snapshot's `response` field.
 - A human wait still shows `status: "running"`. Watch `wait_kind` and `waiting_request` in the status snapshots, answer through `submit_human_input` in a separate call, and keep monitoring; the stream stays open during the wait.
-- If the connection drops, the child turn keeps running. Call `get_turn` again with `monitor: true` and the last processed `after_seq` (0 by default) to continue from where you left off; content already processed is not sent again.
-- Monitoring is a long-lived request. Keep-alive comments arrive after 15 seconds of silence; they prevent inactivity timeouts but do not reset a total request timeout. Disable the client's total request timeout, or set it longer than the longest expected wait, and keep any read-inactivity timeout above 15 seconds. If your client cannot do that, use ordinary `get_turn` polling instead.
+- If the connection drops, the child turn keeps running. Call `get_turn` again with `monitor: true` and the last processed `after_seq` value to continue from where you left off; content already processed is not sent again. A call that omits `after_seq` starts the cursor at 0 and replays the stream from the beginning.
+- Monitoring is a long-lived request. A keep-alive comment arrives right when the stream opens, and again after each 15 seconds of silence; these comments prevent inactivity timeouts but do not reset a total request timeout. Disable the client's total request timeout, or set it longer than the longest expected wait, and keep any read-inactivity timeout above 15 seconds. If your client cannot do that, use ordinary `get_turn` polling instead.
 
 ## Create a session for a subtask
 
