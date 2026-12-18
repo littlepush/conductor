@@ -34,6 +34,7 @@ def probe_install(entry: ProviderEntry) -> InstallProbe:
             binary=resolution,
         )
     if entry.auth_probe:
+        configured_provider_prefix: str | None = None
         if entry.auth_probe == "kimi":
             from baton.providers.kimi_login import probe_login
 
@@ -45,10 +46,12 @@ def probe_install(entry: ProviderEntry) -> InstallProbe:
             logged_in, reason = probe_cursor_login()
             login_command = "agent login"
         elif entry.auth_probe == "codex":
+            from baton.providers.codex.login import CONFIGURED_PROVIDER_REASON_PREFIX
             from baton.providers.codex.login import probe_login as probe_codex_login
 
             logged_in, reason = probe_codex_login()
             login_command = "codex login"
+            configured_provider_prefix = CONFIGURED_PROVIDER_REASON_PREFIX
         elif entry.auth_probe == "traex":
             from baton.providers.traex.login import probe_login as probe_traex_login
 
@@ -65,6 +68,14 @@ def probe_install(entry: ProviderEntry) -> InstallProbe:
                 return InstallProbe(
                     ok=False,
                     detail=f"managed token authentication is unavailable ({reason})",
+                    binary=resolution,
+                )
+            if configured_provider_prefix is not None and reason.startswith(
+                configured_provider_prefix
+            ):
+                return InstallProbe(
+                    ok=False,
+                    detail=f"installed but the selected model provider is not usable ({reason})",
                     binary=resolution,
                 )
             return InstallProbe(

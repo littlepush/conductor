@@ -12,7 +12,7 @@
 | pi | pi | `pi` | `["--mode", "rpc", "--approve"]` | none | partial (missing input images, subagent attribution, and terminal-only extension UI) |
 
 The Pi entry uses `metadata_collectors=("pi-rpc",)` and checks these launcher candidates after PATH lookup: `~/.local/bin/pi`, `~/.pi/agent/bin/pi`, `/opt/homebrew/bin/pi`, and `/usr/local/bin/pi`. It does not use an authentication-file probe because Pi supports more than one authentication method; model authentication failures are reported during execution.
-Extended fields of codex entries (selection and practical testing are detailed in the following section "codex provider"): `metadata_collectors=("codex-rpc",)` (single channel, i.e., main channel: model/list skills/list, same-source collection), `auth_probe=codex` (existence of `auth.json` under `$CODEX_HOME`).
+Extended fields of codex entries (selection and practical testing are detailed in the following section "codex provider"): `metadata_collectors=("codex-rpc",)` (single channel, i.e., main channel: model/list skills/list, same-source collection), `auth_probe=codex` (an `auth.json` under `$CODEX_HOME`, or a model provider selected by `model_provider` in `config.toml` that carries its own credential configuration).
 Two extended fields of the kimi entry (for acp entries only, definitions see the `catalog.py` module description):
 `default_mode=yolo` (the permission mode switched after each session creation when there is no `--agent`),
 `auth_probe=kimi` (offline login state probe added after installation detection passes).
@@ -570,7 +570,8 @@ options[{label, description}], itemId normalized as tool_call_id (pending dedupl
 - agents/commands have no corresponding sources (codex does not have a mode list, and slash commands do not work).
   app-server), which is empty as it is;
 - Login probe (auth_probe=codex): under '$CODEX_HOME' (environment variable, default '~/.codex').
-  'auth.json' Existence (offline, does not read credential content);
+  'auth.json' existence, otherwise the model provider selected by 'model_provider' in
+  'config.toml' must carry its own credential configuration (offline, does not read credential content);
 - Real machine 'baton metadata codex --json': ok=true, models 8 (default).
   'openai/gpt-6.1-sol'), thought_levels 6 (low is the default file, and defaultReasoningEffort alignment), skills 23, takes 35–65ms.
 ### Known boundaries (not done for the first phase / pending verification)
@@ -597,7 +598,7 @@ options[{label, description}], itemId normalized as tool_call_id (pending dedupl
 2. Whether the `turn.tokenUsage` of `turn/completed` starts carrying usage (actually always null, can switch data fetch location when it appears);
 3. Event morphology drift: whether there are additions/renames in the list of item types (19 types); unrecognized types go into rawInput, which does not break but causes action to degrade to other; whether the titleSource enumeration of `thread/name/updated` has taken shape;
 4. Whether `autoResolutionMs` of `requestUserInput` is completely removed, and whether the semantics of isBlocking have changed (protection logic depends on the final state associated with the item, stable morphology means safety);
-5. Login criteria: whether `$CODEX_HOME/auth.json` is still a login artifact (CLI may falsely report not logged in when storage is changed);
+5. Login criteria: the probe accepts `$CODEX_HOME/auth.json`, or a model provider selected by `model_provider` in `$CODEX_HOME/config.toml` that carries its own credential configuration (bearer token, `env_key`, `auth.command`, an `Authorization` header, or an `Authorization` header environment variable); re-check the recognized credential forms after CLI upgrades (the CLI may falsely report not logged in when storage is changed);
 6. Protocol version drift: app-server marked [experimental], after upgrading run `generate-json-schema` and compare with the existing 39 files (differences are the review points).
 ## Test Record: kimi 2.1.1 (Re-inspection on 2026-10-20)
 Test environment: macOS, kimi code CLI 2.1.1 (`~/.kimi-code/bin/kimi acp`), official installation location, PATH not added to the shell configuration. Verification method: directly run the minimal JSON-RPC client script on `kimi acp`, with a total of 4 detection rounds (initialize / session/new / two real turns / cross-process resume experiment).
