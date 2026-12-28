@@ -4217,6 +4217,18 @@ class Engine:
             if turn_row is not None and turn_row["duration_ms"] is None and turn_row["started_at"]:
                 fields["duration_ms"] = duration_ms(turn_row["started_at"], fields["finished_at"])
         await self._store.update_turn(turn_id, **fields)
+        # The turn just became terminal: its message_chunk rows lose their only
+        # reader (the reconnect rebuild covers the running turn only; the
+        # aggregated content lives in the messages table) and are deleted here
+        # so the event history stops growing without bound (Issue #331).
+        pruned = await self._store.delete_turn_chunk_events(turn_id)
+        if pruned:
+            logger.info(
+                "turn %s: pruned %d chunk events at the terminal state (%s)",
+                turn_id,
+                pruned,
+                status,
+            )
 
         # The second refresh point of the "most recent task activity" semantics: the turn terminal state write
         await self._store.touch_session_activity(session_id, fields["finished_at"])

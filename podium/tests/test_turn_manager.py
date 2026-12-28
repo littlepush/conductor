@@ -177,6 +177,81 @@ async def test_cancel_unstarted_turn_never_runs_process(podium_config) -> None:
         assert ctx.task is None
 
 
+def _chunk_payload(event_id: str, message_id: str) -> dict:
+    """A minimal message_chunk event payload (the shape the ingest pipeline writes)."""
+    return {
+        "frame": "event",
+        "protocol": 1,
+        "event": "message_chunk",
+        "event_id": event_id,
+        "ts": now_ts(),
+        "data": {"message_id": message_id, "delta_text": "hi"},
+    }
+
+
+@pytest.mark.asyncio
+async def test_turn_terminal_state_deletes_chunk_events(podium_config) -> None:
+    """Issue #331: the terminal-state write deletes the turn's message_chunk events —
+    only that event type of only that turn; other events and the next turn keep theirs."""
+    async with running_podium(podium_config) as pod:
+        session_id = await make_session(pod.store)
+        ctx = await pod.turn_manager.open_turn(
+            session_id=session_id,
+            provider="fake",
+            workdir="/tmp/x",
+            prompt_blocks=[{"type": "text", "text": "hi"}],
+        )
+        turn_id = ctx.turn_id
+        await pod.store.insert_event(
+            event_id="ev_ck_1",
+            turn_id=turn_id,
+            session_id=session_id,
+            event="message_chunk",
+            ts=now_ts(),
+            payload=_chunk_payload("ev_ck_1", "m1"),
+        )
+        await pod.store.insert_event(
+            event_id="ev_ck_2",
+            turn_id=turn_id,
+            session_id=session_id,
+            event="message_chunk",
+            ts=now_ts(),
+            payload=_chunk_payload("ev_ck_2", "m2"),
+        )
+        await pod.store.insert_event(
+            event_id="ev_tool",
+            turn_id=turn_id,
+            session_id=session_id,
+            event="tool_call",
+            ts=now_ts(),
+            payload={"frame": "event", "event": "tool_call", "event_id": "ev_tool", "data": {}},
+        )
+
+        await pod.turn_manager.cancel_unstarted_turn(ctx)
+
+        assert (await pod.store.get_turn(turn_id))["status"] == "cancelled"
+        assert await pod.store.list_recent_message_chunks(turn_id, limit=10) == []
+        remaining = await pod.store.get_events(turn_id)
+        # the podium-native user_input and the preset tool_call survive; both chunk rows are gone
+        assert [row["event"] for row in remaining] == ["user_input", "tool_call"]
+        # The session is free again; the follow-up turn's chunks are untouched
+        ctx2 = await pod.turn_manager.open_turn(
+            session_id=session_id,
+            provider="fake",
+            workdir="/tmp/x",
+            prompt_blocks=[{"type": "text", "text": "hi again"}],
+        )
+        await pod.store.insert_event(
+            event_id="ev_ck_3",
+            turn_id=ctx2.turn_id,
+            session_id=session_id,
+            event="message_chunk",
+            ts=now_ts(),
+            payload=_chunk_payload("ev_ck_3", "m3"),
+        )
+        assert len(await pod.store.list_recent_message_chunks(ctx2.turn_id, limit=10)) == 1
+
+
 @pytest.mark.asyncio
 async def test_spawn_failure_marks_failed(podium_config) -> None:
     """baton_exec does not exist -> turn failed (error_code=spawn_failed) + the active mapping is released."""
@@ -371,6 +446,38 @@ async def test_exit_0_without_turn_finished_incomplete(podium_config) -> None:
         assert row["status"] == "incomplete"
 
 
+@pytest.mark.asyncio
+async def test_runner_finalized_turn_deletes_chunk_events(podium_config) -> None:
+    """Issue #331: the runner-driven finalize (exit 130 -> incomplete) deletes the
+    turn's message_chunk events the same way."""
+    async with running_podium(fake_config(podium_config, None)) as pod:
+        session_id = await make_session(pod.store)
+        os.environ["FAKE_EXIT_CODE"] = "130"
+        try:
+            ctx = await pod.turn_manager.open_turn(
+                session_id=session_id,
+                provider="fake",
+                workdir="/tmp/x",
+                prompt_blocks=[{"type": "text", "text": "hi"}],
+            )
+            await pod.store.insert_event(
+                event_id="ev_ck_run",
+                turn_id=ctx.turn_id,
+                session_id=session_id,
+                event="message_chunk",
+                ts=now_ts(),
+                payload=_chunk_payload("ev_ck_run", "m1"),
+            )
+            pod.turn_manager.start_turn(ctx)
+            assert ctx.task is not None
+            await asyncio.wait_for(ctx.task, timeout=15)
+        finally:
+            os.environ.pop("FAKE_EXIT_CODE", None)
+        row = await pod.store.get_turn(ctx.turn_id)
+        assert row["status"] == "incomplete"
+        assert await pod.store.list_recent_message_chunks(ctx.turn_id, limit=10) == []
+
+
 # ---- User-input message frame ----
 
 
@@ -492,6 +599,61 @@ async def test_startup_recovery_marks_nonterminal_incomplete(podium_config, tmp_
         ):
             count = (await cursor.fetchone())[0]
         assert count == 3  # 2 running + 1 pending
+
+
+@pytest.mark.asyncio
+async def test_startup_recovery_deletes_interrupted_turns_chunk_events(podium_config) -> None:
+    """Issue #331: the turns the startup recovery marks incomplete just became terminal —
+    their message_chunk events are removed. A declared-wait turn stays running and keeps
+    its chunk events."""
+    from podium.db import Database
+
+    # Auto-continue off: this test reads the preset rows only, nothing republishes
+    config = replace(podium_config, auto_continue_restarted=False)
+    config.ensure_dirs()
+    db = Database(config.db_path)
+    await db.connect()
+    await db.init_schema()
+    store = Database_store_wrapper(db)
+    session_a = await make_session(store, default_provider="fake")
+    session_b = await make_session(store, default_provider="fake")
+    turn_a = new_turn_id()
+    await store.insert_turn(
+        turn_id=turn_a,
+        session_id=session_a,
+        provider="fake",
+        agent=None,
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "stale"}],
+        status="running",
+        created_at=now_ts(),
+    )
+    await store.insert_event(
+        event_id="ev_ck_a",
+        turn_id=turn_a,
+        session_id=session_a,
+        event="message_chunk",
+        ts=now_ts(),
+        payload=_chunk_payload("ev_ck_a", "m1"),
+    )
+    turn_b, _job_b = await _insert_declared_waiting_turn(store, session_b)
+    await store.insert_event(
+        event_id="ev_ck_b",
+        turn_id=turn_b,
+        session_id=session_b,
+        event="message_chunk",
+        ts=now_ts(),
+        payload=_chunk_payload("ev_ck_b", "m2"),
+    )
+    await db.close()
+
+    async with running_podium(config) as pod:
+        row_a = await pod.store.get_turn(turn_a)
+        assert row_a is not None and row_a["status"] == "incomplete"
+        assert await pod.store.list_recent_message_chunks(turn_a, limit=10) == []
+        row_b = await pod.store.get_turn(turn_b)
+        assert row_b is not None and row_b["status"] == "running"
+        assert len(await pod.store.list_recent_message_chunks(turn_b, limit=10)) == 1
 
 
 def Database_store_wrapper(db):

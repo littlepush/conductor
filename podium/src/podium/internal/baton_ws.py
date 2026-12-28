@@ -190,8 +190,10 @@ async def ws_baton_handler(request: web.Request) -> web.WebSocketResponse:
         ) -> None:
             """Advance the durable event position and acknowledge it when due.
 
-            Chunk rows stay in event history after their message closes so
-            Visual mode can reconstruct produced blocks after reconnecting.
+            Chunk rows stay in event history while their turn runs so Visual
+            mode can reconstruct produced blocks after reconnecting; they are
+            deleted when the turn reaches a terminal state (the finalize paths
+            in turn_manager.py and conductor/engine.py, Issue #331).
             """
             ctx.last_persisted_event_id = last_event_id
             if not should_ack:

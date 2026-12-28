@@ -1727,6 +1727,11 @@ class Store:
         — a human can still submit and the flow continues. An agent_question
         wait has a process (which is necessarily dead after a restart) and is
         not in the exception -> marked as incomplete.
+
+        Each marked turn just reached a terminal state, so its message_chunk
+        events are removed in the same transaction (Issue #331): no manager
+        finalization runs for a turn the process death interrupted, and its
+        chunk rows would otherwise never be deleted.
         """
         async with self._atomic_write() as conn:
             async with conn.execute(
@@ -1749,6 +1754,10 @@ class Store:
                     " finished_at = ?, timing_state_json = NULL, timing_json = ?"
                     " WHERE turn_id = ?",
                     (error_code, finished_at, final_timing_json, turn_id),
+                )
+                await conn.execute(
+                    "DELETE FROM events WHERE turn_id = ? AND event = 'message_chunk'",
+                    (turn_id,),
                 )
         return len(rows)
 
@@ -3959,6 +3968,22 @@ class Store:
             total += cursor.rowcount
         await self._commit()
         return total
+
+    async def delete_turn_chunk_events(self, turn_id: str) -> int:
+        """Delete the message_chunk events of one turn, returning the number of removed rows.
+
+        The aggregated content of every chunk lives in the messages table, and
+        the only chunk reader (the recent-chunks endpoint behind the frontend's
+        reconnect rebuild) covers the running turn — once the turn reaches a
+        terminal state its chunk rows have no reader left, so the turn
+        managers remove them at terminal-state writes (Issue #331: the event
+        history otherwise grows without bound).
+        """
+        cursor = await self._conn.execute(
+            "DELETE FROM events WHERE turn_id = ? AND event = 'message_chunk'", (turn_id,)
+        )
+        await self._commit()
+        return cursor.rowcount or 0
 
     async def get_events(self, turn_id: str) -> list[dict[str, Any]]:
         """Take all raw events of a turn in arrival order (seq) (for tests and troubleshooting)."""

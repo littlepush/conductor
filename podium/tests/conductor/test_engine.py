@@ -1271,6 +1271,48 @@ async def test_linear_flow_completes_with_default_response(store) -> None:
 
 
 @pytest.mark.asyncio
+async def test_completed_turn_deletes_chunk_events(store) -> None:
+    """Issue #331: the engine's terminal-state write deletes the turn's message_chunk
+    events; the podium-generated final_response event survives."""
+    turn_id = new_turn_id()
+    await make_turn(store, "cs_e", turn_id)
+    await store.insert_event(
+        event_id="ev_ck_engine",
+        turn_id=turn_id,
+        session_id="cs_e",
+        event="message_chunk",
+        ts=now_ts(),
+        payload={
+            "frame": "event",
+            "protocol": 1,
+            "event": "message_chunk",
+            "event_id": "ev_ck_engine",
+            "ts": now_ts(),
+            "data": {"message_id": "m1", "delta_text": "hi"},
+        },
+    )
+    runner = FakeRunner(store)
+    runner.script("step", "a", (["A of output"], "completed"))
+    runner.script("step", "b", (["B of output"], "completed"))
+    engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
+    await engine.run_turn(
+        turn_id=turn_id,
+        session_id="cs_e",
+        template=make_template(),
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "user input"}],
+        default_provider="fake",
+    )
+    row = await store.get_turn(turn_id)
+    assert row["status"] == "completed"
+    assert await store.list_recent_message_chunks(turn_id, limit=10) == []
+    events = await store.get_events(turn_id)
+    names = [event["event"] for event in events]
+    assert "final_response" in names
+    assert "message_chunk" not in names
+
+
+@pytest.mark.asyncio
 async def test_marker_condition_routes(store) -> None:
     """Conditional branching: output.verdict hits different branches."""
     turn_id = new_turn_id()

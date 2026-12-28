@@ -1602,6 +1602,18 @@ class TurnManager:
         jobs = await self._store.list_jobs_by_turn(ctx.turn_id)
         fields["usage_json"] = usage_json(aggregate_job_usage(jobs).total)
         await self._store.update_turn(ctx.turn_id, **fields)
+        # The turn just became terminal: its message_chunk rows lose their only
+        # reader (the reconnect rebuild covers the running turn only; the
+        # aggregated content lives in the messages table) and are deleted here
+        # so the event history stops growing without bound (Issue #331).
+        pruned = await self._store.delete_turn_chunk_events(ctx.turn_id)
+        if pruned:
+            logger.info(
+                "turn %s: pruned %d chunk events at the terminal state (%s)",
+                ctx.turn_id,
+                pruned,
+                status,
+            )
 
         # The second refresh point of the "most recent task activity" semantics: the turn terminal-state write
         await self._store.touch_session_activity(ctx.session_id, fields["finished_at"])
