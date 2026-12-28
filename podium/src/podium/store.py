@@ -3843,8 +3843,77 @@ class Store:
                 job_id,
             ),
         )
+        inserted = cursor.rowcount > 0
+        if inserted and event == "tool_call":
+            await self._prune_tool_call_intermediate_rows(
+                self._conn,
+                turn_id=turn_id,
+                event_id=event_id,
+                payload=payload,
+            )
         await self._commit()
-        return cursor.rowcount > 0
+        return inserted
+
+    async def _prune_tool_call_intermediate_rows(
+        self,
+        conn: aiosqlite.Connection,
+        *,
+        turn_id: str,
+        event_id: str,
+        payload: dict,
+    ) -> None:
+        """Prune a freshly written tool_call row's intermediate predecessors.
+
+        Called for every inserted tool_call row; it acts only when the row
+        carries a terminal status (completed / failed / cancelled). Each
+        state patch lands as its own event row and every patch carries a
+        full payload copy, so the pending / in_progress rows have no reader
+        once the terminal row exists (the snapshot fold is a full-replace
+        that reads the last patch) and a long-lived database accumulated
+        about 1GB of them (Issue #331). The fold combines the first patch's
+        ts into started_at and real reports may lack the field, so before
+        deleting, the earliest remaining intermediate ts is backfilled onto
+        the terminal row when it lacks started_at — the snapshot output
+        stays identical to the pre-prune fold.
+        """
+        data = (
+            payload.get("data")
+            if isinstance(payload, dict) and isinstance(payload.get("data"), dict)
+            else {}
+        )
+        tool_call_id = data.get("tool_call_id")
+        if (
+            not isinstance(tool_call_id, str)
+            or not tool_call_id
+            or data.get("status") not in _TOOL_TERMINAL_STATUSES
+        ):
+            return
+        if not data.get("started_at"):
+            async with conn.execute(
+                "SELECT ts FROM events"
+                " WHERE turn_id = ? AND event = 'tool_call'"
+                " AND json_extract(payload_json, '$.data.tool_call_id') = ?"
+                " AND json_extract(payload_json, '$.data.status') IN ('pending', 'in_progress')"
+                " ORDER BY seq LIMIT 1",
+                (turn_id, tool_call_id),
+            ) as cursor:
+                first_row = await cursor.fetchone()
+            if first_row is not None:
+                merged = {
+                    **payload,
+                    "data": {**data, "started_at": first_row[0]},
+                }
+                await conn.execute(
+                    "UPDATE events SET payload_json = ? WHERE event_id = ?",
+                    (json.dumps(merged, ensure_ascii=False), event_id),
+                )
+        await conn.execute(
+            "DELETE FROM events"
+            " WHERE turn_id = ? AND event = 'tool_call'"
+            " AND json_extract(payload_json, '$.data.tool_call_id') = ?"
+            " AND json_extract(payload_json, '$.data.status') IN ('pending', 'in_progress')",
+            (turn_id, tool_call_id),
+        )
 
     async def insert_events_batch(
         self,
@@ -3900,6 +3969,16 @@ class Store:
                     )
                     inserted = cursor.rowcount > 0
                     flags.append(inserted)
+                    if inserted and row.get("event") == "tool_call":
+                        # The prune runs on the batch's own transaction connection and
+                        # commits with the batch (a failing batch rolls the delete back
+                        # together with the insert)
+                        await self._prune_tool_call_intermediate_rows(
+                            conn,
+                            turn_id=str(row["turn_id"]),
+                            event_id=str(row["event_id"]),
+                            payload=row.get("payload") or {},
+                        )
                     if inserted and execution_index is not None and row.get("job_id") is not None:
                         payload = row.get("payload")
                         data = (

@@ -357,8 +357,15 @@ async def test_history_turn_snapshot(podium_config) -> None:
             ) as resp:
                 assert resp.status == 200
                 raw_items = (await resp.json())["items"]
-            assert len(raw_items) == 11
+            # Issue #331: the pending / in_progress patches of call_1 are pruned when
+            # the completed patch lands (its payload carries the backfilled started_at),
+            # so the 11 pre-prune rows come back as 9
+            assert len(raw_items) == 9
             assert sum(1 for item in raw_items if item["event"] == "message_chunk") == 1
+            tool_items = [item for item in raw_items if item["event"] == "tool_call"]
+            assert len(tool_items) == 1
+            assert tool_items[0]["payload"]["data"]["status"] == "completed"
+            assert tool_items[0]["payload"]["data"]["started_at"] == ts(1000)
 
         rows = [
             {
@@ -382,6 +389,119 @@ async def test_history_turn_snapshot(podium_config) -> None:
         ]
         folded_rows = _fold_event_rows(rows)
         assert [row["seq"] for row in folded_rows] == [1, 3]
+
+
+@pytest.mark.asyncio
+async def test_tool_call_intermediate_rows_pruned_at_terminal_patch(podium_config) -> None:
+    """Issue #331: writing a terminal tool_call patch deletes the same call's pending /
+    in_progress rows; a non-terminal patch prunes nothing; the earliest intermediate ts
+    is backfilled onto the terminal payload when it lacks started_at; other tool calls
+    and non-tool events stay untouched; the ingest batch path prunes the same way."""
+    async with running_podium(podium_config) as pod:
+        session_id = await make_session(pod.store, default_workdir=WORKDIR, default_provider="fake")
+        ctx = await pod.turn_manager.open_turn(
+            session_id=session_id,
+            provider="fake",
+            workdir=WORKDIR,
+            prompt_blocks=[{"type": "text", "text": "tool prune test"}],
+        )
+        turn_id = ctx.turn_id
+
+        async def insert_tool(
+            event_id: str, tool_call_id: str, status: str, ts_str: str, **extra
+        ) -> None:
+            await pod.store.insert_event(
+                event_id=event_id,
+                turn_id=turn_id,
+                session_id=session_id,
+                event="tool_call",
+                ts=ts_str,
+                payload={
+                    "frame": "event",
+                    "event": "tool_call",
+                    "event_id": event_id,
+                    "data": {"tool_call_id": tool_call_id, "status": status, **extra},
+                },
+                job_id=ctx.job_id,
+            )
+
+        async def tool_event_ids() -> list[str]:
+            rows = await pod.store.get_events(turn_id)
+            return [row["event_id"] for row in rows if row["event"] == "tool_call"]
+
+        await insert_tool("ev_a_p", "call_a", "pending", ts(1000))
+        await insert_tool("ev_a_i", "call_a", "in_progress", ts(1200))
+        await insert_tool("ev_b_p", "call_b", "pending", ts(1100))
+        # a non-terminal patch prunes nothing
+        await insert_tool("ev_a_2", "call_a", "in_progress", ts(1300))
+        assert await tool_event_ids() == ["ev_a_p", "ev_a_i", "ev_b_p", "ev_a_2"]
+
+        # the completed patch (no started_at in the report) prunes call_a's
+        # intermediates and inherits the earliest intermediate ts
+        await insert_tool("ev_a_c", "call_a", "completed", ts(1500), raw={"rawOutput": "ok"})
+        assert await tool_event_ids() == ["ev_b_p", "ev_a_c"]
+        rows = await pod.store.get_events(turn_id)
+        terminal_payload = json.loads(
+            [row for row in rows if row["event_id"] == "ev_a_c"][0]["payload_json"]
+        )
+        assert terminal_payload["data"]["started_at"] == ts(1000)
+        assert terminal_payload["data"]["status"] == "completed"
+
+        # failed is terminal too: call_b prunes on its failed patch
+        await insert_tool("ev_b_f", "call_b", "failed", ts(1600))
+        assert await tool_event_ids() == ["ev_a_c", "ev_b_f"]
+        # the podium-native user_input event is untouched
+        rows = await pod.store.get_events(turn_id)
+        assert any(row["event"] == "user_input" for row in rows)
+
+        # the snapshot fold output is unchanged by the prune
+        snapshot_rows = await pod.store.turn_snapshot_rows(turn_id)
+        tools = [row for row in snapshot_rows if row["event"] == "tool_call"]
+        assert [
+            (
+                json.loads(row["payload_json"])["data"]["status"],
+                json.loads(row["payload_json"])["data"]["started_at"],
+            )
+            for row in tools
+        ] == [("completed", ts(1000)), ("failed", ts(1100))]
+
+        # the ingest batch path prunes through its own transaction as well
+        batch_payload_pending = {
+            "frame": "event",
+            "event": "tool_call",
+            "event_id": "ev_c_p",
+            "data": {"tool_call_id": "call_c", "status": "pending"},
+        }
+        batch_payload_completed = {
+            "frame": "event",
+            "event": "tool_call",
+            "event_id": "ev_c_c",
+            "data": {"tool_call_id": "call_c", "status": "completed", "started_at": ts(2000)},
+        }
+        flags = await pod.store.insert_events_batch(
+            [
+                {
+                    "event_id": "ev_c_p",
+                    "turn_id": turn_id,
+                    "session_id": session_id,
+                    "event": "tool_call",
+                    "ts": ts(2000),
+                    "payload": batch_payload_pending,
+                    "job_id": ctx.job_id,
+                },
+                {
+                    "event_id": "ev_c_c",
+                    "turn_id": turn_id,
+                    "session_id": session_id,
+                    "event": "tool_call",
+                    "ts": ts(2100),
+                    "payload": batch_payload_completed,
+                    "job_id": ctx.job_id,
+                },
+            ]
+        )
+        assert flags == [True, True]
+        assert await tool_event_ids() == ["ev_a_c", "ev_b_f", "ev_c_c"]
 
 
 @pytest.mark.asyncio
