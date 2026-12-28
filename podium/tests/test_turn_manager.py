@@ -271,6 +271,88 @@ async def test_turn_terminal_state_deletes_chunk_events(podium_config) -> None:
         assert len(await pod.store.list_recent_message_chunks(ctx2.turn_id, limit=10)) == 1
 
 
+def _tool_payload(event_id: str, tool_call_id: str, status: str, ts: str, **extra: object) -> dict:
+    """A minimal tool_call event payload (a state patch with a full data copy)."""
+    return {
+        "frame": "event",
+        "protocol": 1,
+        "event": "tool_call",
+        "event_id": event_id,
+        "ts": ts,
+        "data": {"tool_call_id": tool_call_id, "status": status, **extra},
+    }
+
+
+@pytest.mark.asyncio
+async def test_turn_terminal_state_prunes_superseded_tool_patches(podium_config) -> None:
+    """Issue #331: the terminal-state write deletes a turn's superseded tool_call
+    patches (all but the last patch per tool_call_id); the kept last patch inherits
+    the first patch's ts as started_at when its report lacks the field, so the
+    snapshot fold output is unchanged; patches stay while the turn runs."""
+    t1000 = "2026-10-16T08:30:00.000Z"
+    t1100 = "2026-10-16T08:30:01.100Z"
+    t1200 = "2026-10-16T08:30:01.200Z"
+    t1300 = "2026-10-16T08:30:01.300Z"
+    t1500 = "2026-10-16T08:30:01.500Z"
+    async with running_podium(podium_config) as pod:
+        session_id = await make_session(pod.store)
+        ctx = await pod.turn_manager.open_turn(
+            session_id=session_id,
+            provider="fake",
+            workdir="/tmp/x",
+            prompt_blocks=[{"type": "text", "text": "hi"}],
+        )
+        turn_id = ctx.turn_id
+
+        async def insert_tool(event_id: str, payload: dict, ts: str) -> None:
+            await pod.store.insert_event(
+                event_id=event_id,
+                turn_id=turn_id,
+                session_id=session_id,
+                event="tool_call",
+                ts=ts,
+                payload=payload,
+                job_id=ctx.job_id,
+            )
+
+        async def tool_event_ids() -> list[str]:
+            rows = await pod.store.get_events(turn_id)
+            return [row["event_id"] for row in rows if row["event"] == "tool_call"]
+
+        await insert_tool("ev_a_p", _tool_payload("ev_a_p", "call_a", "pending", t1000), t1000)
+        await insert_tool("ev_a_i", _tool_payload("ev_a_i", "call_a", "in_progress", t1200), t1200)
+        await insert_tool(
+            "ev_a_c",
+            _tool_payload("ev_a_c", "call_a", "completed", t1500, raw={"rawOutput": "ok"}),
+            t1500,
+        )
+        await insert_tool("ev_b_p", _tool_payload("ev_b_p", "call_b", "pending", t1100), t1100)
+        await insert_tool("ev_b_i", _tool_payload("ev_b_i", "call_b", "in_progress", t1300), t1300)
+        # while the turn runs every patch stays (a resend dedupes by event_id)
+        assert await tool_event_ids() == ["ev_a_p", "ev_a_i", "ev_a_c", "ev_b_p", "ev_b_i"]
+
+        await pod.turn_manager.cancel_unstarted_turn(ctx)
+
+        # only the last patch per call survives, with the backfilled started_at
+        assert await tool_event_ids() == ["ev_a_c", "ev_b_i"]
+        rows = await pod.store.get_events(turn_id)
+        assert any(row["event"] == "user_input" for row in rows)
+        payload_by_id = {row["event_id"]: json.loads(row["payload_json"])["data"] for row in rows}
+        assert payload_by_id["ev_a_c"]["started_at"] == t1000
+        assert payload_by_id["ev_b_i"]["started_at"] == t1100
+        # the snapshot fold output matches the pre-prune fold
+        snapshot_rows = await pod.store.turn_snapshot_rows(turn_id)
+        tools = [
+            json.loads(row["payload_json"])["data"]
+            for row in snapshot_rows
+            if row["event"] == "tool_call"
+        ]
+        assert [(tool["status"], tool["started_at"], tool.get("ended_at")) for tool in tools] == [
+            ("completed", t1000, t1500),
+            ("in_progress", t1100, None),
+        ]
+
+
 @pytest.mark.asyncio
 async def test_spawn_failure_marks_failed(podium_config) -> None:
     """baton_exec does not exist -> turn failed (error_code=spawn_failed) + the active mapping is released."""
@@ -669,7 +751,39 @@ async def test_startup_recovery_deletes_interrupted_turns_chunk_events(podium_co
         subagent=None,
         synthetic=True,
     )
+    await store.insert_event(
+        event_id="ev_ta_p",
+        turn_id=turn_a,
+        session_id=session_a,
+        event="tool_call",
+        ts="2026-10-16T08:30:00.000Z",
+        payload=_tool_payload("ev_ta_p", "call_a", "pending", "2026-10-16T08:30:00.000Z"),
+    )
+    await store.insert_event(
+        event_id="ev_ta_i",
+        turn_id=turn_a,
+        session_id=session_a,
+        event="tool_call",
+        ts="2026-10-16T08:30:01.200Z",
+        payload=_tool_payload("ev_ta_i", "call_a", "in_progress", "2026-10-16T08:30:01.200Z"),
+    )
+    await store.insert_event(
+        event_id="ev_ta_c",
+        turn_id=turn_a,
+        session_id=session_a,
+        event="tool_call",
+        ts="2026-10-16T08:30:01.300Z",
+        payload=_tool_payload("ev_ta_c", "call_a", "completed", "2026-10-16T08:30:01.300Z"),
+    )
     turn_b, _job_b = await _insert_declared_waiting_turn(store, session_b)
+    await store.insert_event(
+        event_id="ev_tb_i",
+        turn_id=turn_b,
+        session_id=session_b,
+        event="tool_call",
+        ts="2026-10-16T08:30:02.000Z",
+        payload=_tool_payload("ev_tb_i", "call_b", "in_progress", "2026-10-16T08:30:02.000Z"),
+    )
     await store.insert_event(
         event_id="ev_ck_b",
         turn_id=turn_b,
@@ -687,9 +801,20 @@ async def test_startup_recovery_deletes_interrupted_turns_chunk_events(podium_co
         # the interrupted turn's identities come from the messages rows (Issue #331)
         identities_a = await pod.store.list_message_chunk_identities(turn_a)
         assert [identity["message_id"] for identity in identities_a] == ["m1"]
+        # the superseded tool patches of turn_a are pruned in the same recovery
+        # transaction; the kept completed patch inherits the first patch's ts
+        rows_a = await pod.store.get_events(turn_a)
+        assert [row["event_id"] for row in rows_a if row["event"] == "tool_call"] == ["ev_ta_c"]
+        completed_patch = json.loads(
+            [row for row in rows_a if row["event_id"] == "ev_ta_c"][0]["payload_json"]
+        )["data"]
+        assert completed_patch["started_at"] == "2026-10-16T08:30:00.000Z"
+        # the declared-wait turn stays running: its patch rows are untouched
         row_b = await pod.store.get_turn(turn_b)
         assert row_b is not None and row_b["status"] == "running"
         assert len(await pod.store.list_recent_message_chunks(turn_b, limit=10)) == 1
+        rows_b = await pod.store.get_events(turn_b)
+        assert [row["event_id"] for row in rows_b if row["event"] == "tool_call"] == ["ev_tb_i"]
 
 
 def Database_store_wrapper(db):

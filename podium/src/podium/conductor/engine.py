@@ -4222,11 +4222,17 @@ class Engine:
         # aggregated content lives in the messages table) and are deleted here
         # so the event history stops growing without bound (Issue #331).
         pruned = await self._store.delete_turn_chunk_events(turn_id)
-        if pruned:
+        # The superseded tool_call patches go the same way (the fold reads only
+        # the last patch per call; the rows stay during the turn so a resend
+        # dedupes by event_id)
+        tool_pruned = await self._store.delete_turn_tool_intermediate_rows(turn_id)
+        if pruned or tool_pruned:
             logger.info(
-                "turn %s: pruned %d chunk events at the terminal state (%s)",
+                "turn %s: pruned %d chunk events and %d superseded tool_call patches"
+                " at the terminal state (%s)",
                 turn_id,
                 pruned,
+                tool_pruned,
                 status,
             )
 
