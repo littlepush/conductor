@@ -815,3 +815,98 @@ async def test_recent_message_chunks_returns_tail_in_event_order(podium_config) 
                 }
                 for i in range(5)
             ]
+
+
+@pytest.mark.asyncio
+async def test_recent_message_chunk_identities_source_follows_turn_state(podium_config) -> None:
+    """Issue #331: a running turn derives chunk identities from its stored chunk rows;
+    a terminal turn derives them from the aggregated messages rows — an aggregation row
+    without chunk rows gets marked there, and a leftover chunk row without an
+    aggregation row does not (direct update_turn keeps the leftover rows, so the
+    assertions prove the source switched rather than the rows being gone)."""
+    async with running_podium(fake_config(podium_config)) as pod:
+
+        async def insert_chunk(
+            session_id: str, turn_id: str, event_id: str, message_id: str
+        ) -> None:
+            await pod.store.insert_event(
+                event_id=event_id,
+                turn_id=turn_id,
+                session_id=session_id,
+                event="message_chunk",
+                ts="2026-10-16T00:00:00.000Z",
+                payload={
+                    "frame": "event",
+                    "event": "message_chunk",
+                    "subagent": None,
+                    "data": {"message_id": message_id, "role": "assistant"},
+                },
+                job_id="job_1",
+            )
+
+        async def insert_agent_message(session_id: str, turn_id: str, message_id: str) -> None:
+            await pod.store.insert_message(
+                turn_id=turn_id,
+                session_id=session_id,
+                message_id=message_id,
+                role="assistant",
+                origin="agent",
+                content_blocks=[{"type": "text", "text": "streamed output"}],
+                content_text="streamed output",
+                started_at="2026-10-16T00:00:00.000Z",
+                ended_at="2026-10-16T00:00:01.000Z",
+                subagent=None,
+                synthetic=True,
+                job_id="job_1",
+            )
+
+        # The running turn: identities come from the stored chunk rows only —
+        # an aggregation row whose chunks have not arrived yet is not marked
+        running = await create_session_http(pod)
+        run_sid, run_tid = running["session_id"], running["turn_id"]
+        await insert_agent_message(run_sid, run_tid, "agg_run")
+        await insert_chunk(run_sid, run_tid, "ev_ck_run", "chunk_only_run")
+        async with (
+            aiohttp.ClientSession() as session,
+            session.get(f"{pod.base_url}/api/sessions/{run_sid}/turns/{run_tid}/chunks") as resp,
+        ):
+            assert resp.status == 200
+            body = await resp.json()
+        assert body["identities"] == [
+            {
+                "message_id": "chunk_only_run",
+                "role": "assistant",
+                "subagent": None,
+                "job_id": "job_1",
+            }
+        ]
+
+        # The terminal turn: identities come from the messages rows only — the
+        # user-prompt row is not an output message, and the leftover chunk row of
+        # a message without an aggregation row is not marked either
+        done = await create_session_http(pod)
+        done_sid, done_tid = done["session_id"], done["turn_id"]
+        await insert_agent_message(done_sid, done_tid, "agg_done")
+        await pod.store.insert_message(
+            turn_id=done_tid,
+            session_id=done_sid,
+            message_id="user_done",
+            role="user",
+            origin="podium",
+            content_blocks=[{"type": "text", "text": "first task"}],
+            content_text="first task",
+            started_at="2026-10-16T00:00:00.000Z",
+        )
+        await insert_chunk(done_sid, done_tid, "ev_ck_done", "chunk_only_done")
+        await pod.store.update_turn(
+            done_tid, status="completed", finished_at="2026-10-16T00:00:02.000Z"
+        )
+        async with (
+            aiohttp.ClientSession() as session,
+            session.get(f"{pod.base_url}/api/sessions/{done_sid}/turns/{done_tid}/chunks") as resp,
+        ):
+            assert resp.status == 200
+            body = await resp.json()
+        assert body["identities"] == [
+            {"message_id": "agg_done", "role": "assistant", "subagent": None, "job_id": "job_1"}
+        ]

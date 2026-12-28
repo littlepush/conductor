@@ -64,6 +64,8 @@ from podium.usage import aggregate_job_usage, summarize_saved_provider_usage
 # The non-terminal state set of turns (the scan range of the startup recovery D14)
 NONTERMINAL_STATUSES = ("pending", "running")
 TERMINAL_STATUSES = frozenset({"completed", "failed", "cancelled", "incomplete"})
+# The roles whose messages carry agent output blocks (the chunk identity scope)
+_CHUNK_IDENTITY_ROLES = ("assistant", "reasoning")
 
 
 class TemplateWriteError(Exception):
@@ -4024,7 +4026,32 @@ class Store:
         return [_row_to_dict(row) for row in rows]
 
     async def list_message_chunk_identities(self, turn_id: str) -> list[dict[str, Any]]:
-        """Return each message identity that has at least one stored chunk."""
+        """Return each message identity that has at least one stored chunk.
+
+        A terminal turn's chunk rows are deleted at the terminal-state write
+        (Issue #331), so its identities are derived from the aggregated
+        messages rows instead: every assistant/reasoning row of the turn
+        marks a message whose content reached the messages table. A running
+        turn keeps the chunk-row derivation, because an in-flight message is
+        visible there before its aggregation row exists.
+
+        The identity fields map one to one between the two sources: the
+        aggregator feeds message_id / role / subagent from the same chunk
+        frame fields, job_id is the same in-flight job on both sides, and
+        messages.synthetic_message_id is the passthrough of the chunk
+        data.synthetic_message_id flag (the aggregator keeps the first
+        chunk's value), so the two derivations name the same messages.
+        """
+        status_row = await self._fetch_one("SELECT status FROM turns WHERE turn_id = ?", (turn_id,))
+        if status_row is not None and status_row[0] in TERMINAL_STATUSES:
+            placeholders = ", ".join("?" for _ in _CHUNK_IDENTITY_ROLES)
+            rows = await self._fetch_all(
+                "SELECT id AS first_seq, job_id, message_id, role, subagent"
+                f" FROM messages WHERE turn_id = ? AND role IN ({placeholders})"
+                " ORDER BY id",
+                (turn_id, *_CHUNK_IDENTITY_ROLES),
+            )
+            return [_row_to_dict(row) for row in rows]
         sql = """
             SELECT
                 MIN(seq) AS first_seq,

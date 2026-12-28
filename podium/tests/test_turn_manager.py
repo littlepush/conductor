@@ -226,6 +226,21 @@ async def test_turn_terminal_state_deletes_chunk_events(podium_config) -> None:
             ts=now_ts(),
             payload={"frame": "event", "event": "tool_call", "event_id": "ev_tool", "data": {}},
         )
+        # The aggregated row of a streamed message (its chunk rows are deleted at the terminal state)
+        await pod.store.insert_message(
+            turn_id=turn_id,
+            session_id=session_id,
+            message_id="m1",
+            role="assistant",
+            origin="agent",
+            content_blocks=[{"type": "text", "text": "streamed output"}],
+            content_text="streamed output",
+            started_at=now_ts(),
+            ended_at=now_ts(),
+            subagent=None,
+            synthetic=True,
+            job_id=ctx.job_id,
+        )
 
         await pod.turn_manager.cancel_unstarted_turn(ctx)
 
@@ -234,6 +249,10 @@ async def test_turn_terminal_state_deletes_chunk_events(podium_config) -> None:
         remaining = await pod.store.get_events(turn_id)
         # the podium-native user_input and the preset tool_call survive; both chunk rows are gone
         assert [row["event"] for row in remaining] == ["user_input", "tool_call"]
+        # the identities survive the deletion: a terminal turn derives them from the messages rows
+        identities = await pod.store.list_message_chunk_identities(turn_id)
+        assert [identity["message_id"] for identity in identities] == ["m1"]
+        assert identities[0]["job_id"] == ctx.job_id
         # The session is free again; the follow-up turn's chunks are untouched
         ctx2 = await pod.turn_manager.open_turn(
             session_id=session_id,
@@ -636,6 +655,20 @@ async def test_startup_recovery_deletes_interrupted_turns_chunk_events(podium_co
         ts=now_ts(),
         payload=_chunk_payload("ev_ck_a", "m1"),
     )
+    # An aggregation row left unclosed by the interruption (ended_at stays NULL):
+    # its identity must survive the chunk deletion
+    await store.insert_message(
+        turn_id=turn_a,
+        session_id=session_a,
+        message_id="m1",
+        role="assistant",
+        origin="agent",
+        content_blocks=[{"type": "text", "text": "streamed output"}],
+        content_text="streamed output",
+        started_at=now_ts(),
+        subagent=None,
+        synthetic=True,
+    )
     turn_b, _job_b = await _insert_declared_waiting_turn(store, session_b)
     await store.insert_event(
         event_id="ev_ck_b",
@@ -651,6 +684,9 @@ async def test_startup_recovery_deletes_interrupted_turns_chunk_events(podium_co
         row_a = await pod.store.get_turn(turn_a)
         assert row_a is not None and row_a["status"] == "incomplete"
         assert await pod.store.list_recent_message_chunks(turn_a, limit=10) == []
+        # the interrupted turn's identities come from the messages rows (Issue #331)
+        identities_a = await pod.store.list_message_chunk_identities(turn_a)
+        assert [identity["message_id"] for identity in identities_a] == ["m1"]
         row_b = await pod.store.get_turn(turn_b)
         assert row_b is not None and row_b["status"] == "running"
         assert len(await pod.store.list_recent_message_chunks(turn_b, limit=10)) == 1
