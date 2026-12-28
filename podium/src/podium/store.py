@@ -572,9 +572,11 @@ class Store:
         rows = await (conn or self._conn).execute_fetchall(sql, params)
         return rows[0] if rows else None
 
-    async def _fetch_all(self, sql: str, params: Sequence[Any] = ()) -> list[sqlite3.Row]:
-        """Run one SELECT to completion inside a single worker-thread call (see _fetch_one for why the read must not span worker-thread round trips)."""
-        return list(await self._conn.execute_fetchall(sql, params))
+    async def _fetch_all(
+        self, sql: str, params: Sequence[Any] = (), *, conn: aiosqlite.Connection | None = None
+    ) -> list[sqlite3.Row]:
+        """Run one SELECT to completion inside a single worker-thread call (see _fetch_one for why the read must not span worker-thread round trips). conn redirects the read to another connection of this database (the transaction-connection callers); the main connection is the default."""
+        return list(await (conn or self._conn).execute_fetchall(sql, params))
 
     @asynccontextmanager
     async def _atomic_write(self) -> AsyncIterator[aiosqlite.Connection]:
@@ -3871,12 +3873,12 @@ class Store:
         committed by default.
         """
         conn = conn if conn is not None else self._conn
-        async with conn.execute(
+        rows = await self._fetch_all(
             "SELECT seq, event_id, ts, payload_json FROM events"
             " WHERE turn_id = ? AND event = 'tool_call' ORDER BY seq",
             (turn_id,),
-        ) as cursor:
-            rows = await cursor.fetchall()
+            conn=conn,
+        )
         if not rows:
             return 0
         kept_ids: list[str] = []

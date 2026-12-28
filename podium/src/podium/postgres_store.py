@@ -987,6 +987,11 @@ class PostgresConnection:
     def execute(self, sql: str, parameters: Sequence[Any] = ()) -> _ExecuteResult:
         return _ExecuteResult(self, sql, parameters)
 
+    async def execute_fetchall(self, sql: str, parameters: Sequence[Any] = ()) -> list:
+        """Run one SELECT to completion and return every row (the Store _fetch_one / _fetch_all entry point)."""
+        cursor = await self._execute(sql, parameters)
+        return list(await cursor.fetchall())
+
     async def executemany(self, sql: str, parameters: Iterable[Sequence[Any]]) -> None:
         translated = translate_sql(sql)
         async with self._lock:
