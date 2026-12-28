@@ -1629,8 +1629,9 @@ async def test_engine_artifact_not_found_marks_job_and_resumes(
         resume_plan=plan,
     )
     t2_row = await store.get_turn("t2")
-    assert t2_row is not None and t2_row["status"] == "completed", (
-        t2_row and (t2_row["error_code"], t2_row["error_message"])
+    assert t2_row is not None and t2_row["status"] == "completed", t2_row and (
+        t2_row["error_code"],
+        t2_row["error_message"],
     )
     assert t2_row["resumed_from"] == "t1"
     # The completed step a is not rerun; only the broken step and its successors run
@@ -1710,6 +1711,7 @@ async def test_engine_artifact_not_found_in_sub_template_call_resumes_inside_the
         json.dumps({"base_url": "https://llm.example.com/v1", "model": "test-model"}),
         encoding="utf-8",
     )
+
     async def scripted_extract(config, format_spec, response_text):
         # The plan's todos list and the review's verdict both go through the llm channel
         if isinstance(format_spec, dict) and format_spec.get("type") == "list":
@@ -1771,8 +1773,9 @@ async def test_engine_artifact_not_found_in_sub_template_call_resumes_inside_the
         resume_plan=plan,
     )
     t2_row = await store.get_turn("t2")
-    assert t2_row is not None and t2_row["status"] == "completed", (
-        t2_row and (t2_row["error_code"], t2_row["error_message"])
+    assert t2_row is not None and t2_row["status"] == "completed", t2_row and (
+        t2_row["error_code"],
+        t2_row["error_message"],
     )
     assert t2_row["resumed_from"] == "t1"
     # The finished child does not re-run; the resumed review, its call's wrap, the second
