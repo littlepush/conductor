@@ -2665,6 +2665,12 @@ async def test_artifact_overflow(store) -> None:
     assert row["error_code"] == "artifact_overflow"
     jobs = await store.list_jobs_by_turn(turn_id)
     step_job = next(job for job in jobs if job["step_id"] == "a")
+    # The overflow landed on the built-in step_response write after the agent
+    # finished: the flag records the goal-not-reached fact for the resume
+    # judgment (the completed row must not read as a reached goal)
+    assert step_job["status"] == "completed"
+    assert step_job["exit_code"] == 0
+    assert step_job["output_failed"] == 1
     view = await job_api_view(store, step_job)
     assert view["execution_data_ready"] is False
 
@@ -3123,6 +3129,14 @@ async def test_artifact_without_response_fails_artifact_not_found(store) -> None
     assert row["status"] == "failed"
     assert row["error_code"] == "artifact_not_found"
     assert await store.get_artifact(turn_id, "out") is None
+    # The agent finished on its own, but the output processing failed at the
+    # missing-response defense: the flag records the goal-not-reached fact for
+    # the resume judgment (the completed row must not read as a reached goal)
+    jobs = await store.list_jobs_by_turn(turn_id)
+    step_job = next(job for job in jobs if job["step_id"] == "a" and job["kind"] == "step")
+    assert step_job["status"] == "completed"
+    assert step_job["exit_code"] == 0
+    assert step_job["output_failed"] == 1
 
 
 @pytest.mark.asyncio

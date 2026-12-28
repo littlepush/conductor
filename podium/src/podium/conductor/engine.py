@@ -3769,6 +3769,12 @@ class Engine:
                     created_at=now_ts(),
                 )
             except artifacts_mod.ArtifactOverflow as exc:
+                # The agent already finished, but the built-in step response
+                # write did not complete. Record that fact on this job row,
+                # or the completed job would still read as a reached goal at
+                # the next resume judgment (the turn keeps its
+                # artifact_overflow failure code).
+                await self._store.update_job(job_id, output_failed=1)
                 return _fail_result("artifact_overflow", str(exc))
         if outputs and step.get("type") == "human":
             # Human step: the entry values were already written by the submit endpoint; only the
@@ -3781,7 +3787,13 @@ class Engine:
             outputs = []
         if outputs:
             if prev_output is None:
-                # Outputs are declared but there is no writable response (a runtime defense)
+                # Outputs are declared but there is no writable response (a
+                # runtime defense). The agent already finished; record the
+                # goal-not-reached fact on this job row, or the completed job
+                # would still read as a reached goal at the next resume
+                # judgment (the turn keeps its artifact_not_found failure
+                # code).
+                await self._store.update_job(job_id, output_failed=1)
                 return _fail_result(
                     "artifact_not_found",
                     f"step {current_step}: no assistant message to write into the outputs entries",
