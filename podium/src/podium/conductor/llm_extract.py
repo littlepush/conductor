@@ -96,9 +96,7 @@ async def _post(config: LlmTitleConfig, body: dict) -> tuple[Any | None, int | N
                 return await resp.json(content_type=None), None
         except (TimeoutError, aiohttp.ClientError, ValueError) as exc:
             attempt += 1
-            logger.warning(
-                "LLM extraction request failed: %s: %s", type(exc).__name__, exc
-            )
+            logger.warning("LLM extraction request failed: %s: %s", type(exc).__name__, exc)
             if attempt >= NETWORK_RETRY_ATTEMPTS:
                 return None, None
             await asyncio.sleep(NETWORK_RETRY_DELAY_SECONDS)

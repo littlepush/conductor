@@ -177,9 +177,7 @@ async def test_extract_via_tool_call_reports_http_error_after_retries(monkeypatc
     server.script = [{"status": 200, "payload": {}, "delay": 1.0}]
     await server.start()
     try:
-        outcome = await extract_via_tool_call(
-            make_config(server), {"type": "string"}, RESPONSE
-        )
+        outcome = await extract_via_tool_call(make_config(server), {"type": "string"}, RESPONSE)
         assert isinstance(outcome, ExtractOutcome)
         assert outcome.value is None
         assert outcome.error == "http: request failed (HTTP network error)"
@@ -200,9 +198,7 @@ async def test_extract_via_tool_call_succeeds_after_a_transport_retry(monkeypatc
     ]
     await server.start()
     try:
-        outcome = await extract_via_tool_call(
-            make_config(server), {"type": "string"}, RESPONSE
-        )
+        outcome = await extract_via_tool_call(make_config(server), {"type": "string"}, RESPONSE)
         assert outcome.value == "extract result"
         assert outcome.error is None
         assert server.requests == 2
