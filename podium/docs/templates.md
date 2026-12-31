@@ -545,7 +545,7 @@ HTTP submissions reject illegal values under a valid token (400 output_format_er
 | --- | --- |
 | Submission missing (agent never POSTed) | After a short grace period, this round fails. Provide a correction prompt to resume and rerun the same session (budget = `format_retries`) |
 | Submission content schema validation failed | Return the validation error to the agent for correction (formatter job immediately / llm_endpoint resend), rerun budget is the same as above |
-| HTTP / network failure of `llm_endpoint` | Directly `output_format_error`, does not consume retry budget (self-managed gateway, quickly exposes failures) |
+| HTTP / network failure of `llm_endpoint` | Exception-class transport failures (timeout / connection errors / an undecodable response body) are retried a bounded number of times inside the extraction request first, then fail directly with `output_format_error` without consuming retry budget (an HTTP status answer is final and is not retried; self-managed gateway, quickly exposes failures) |
 | Budget exhausted | Formatter job fails, turn fails with `output_format_error`; currently, transferring to a manual step for this error code is not supported |
 `format_failed` failure code has been removed: unqualified results will not be written into the output at all, so there is no issue of "unreliable results continue to propagate"; all processing failures cause the turn to fail with `output_format_error` and no longer enter the step routing.
 ### 6.6 Entry Values and Disk File Boundaries

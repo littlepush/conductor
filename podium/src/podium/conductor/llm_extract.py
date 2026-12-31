@@ -11,6 +11,7 @@ Usage example:
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from dataclasses import dataclass
@@ -25,6 +26,15 @@ from podium.llm_title import LlmTitleConfig, chat_completions_url
 logger = logging.getLogger("podium.llm_extract")
 
 REQUEST_TIMEOUT_SECONDS: float | None = 60
+
+# One extraction request retries its exception-class transport failures
+# (timeout / connection errors / an undecodable response body) this many times
+# before the failure is reported (the count includes the first run, so 3 means
+# at most 2 retries); HTTP status answers are final and never retried. A single
+# transient failure must not void a turn whose earlier steps already ran for a
+# long time.
+NETWORK_RETRY_ATTEMPTS = 3
+NETWORK_RETRY_DELAY_SECONDS = 2.0
 
 
 def configure_request_timeout(timeout: float | None) -> None:
@@ -59,22 +69,39 @@ def format_spec_to_json_schema(format_spec: dict[str, Any]) -> dict[str, Any]:
 
 
 async def _post(config: LlmTitleConfig, body: dict) -> tuple[Any | None, int | None]:
-    """POST one chat/completions call; returns (payload, None) or (None, status)."""
+    """POST one chat/completions call; returns (payload, None) or (None, status).
+
+    Exception-class transport failures retry up to NETWORK_RETRY_ATTEMPTS times
+    (the first run included, NETWORK_RETRY_DELAY_SECONDS between attempts) and
+    only then report (None, None); each failed attempt logs the exception type
+    name, because several transport exceptions stringify to an empty message.
+    HTTP status answers are final and are not retried (the 400 tool_choice
+    fallback in extract_via_tool_call is that case's handler).
+    """
     headers = {"Content-Type": "application/json"}
     if config.api_key:
         headers["Authorization"] = f"Bearer {config.api_key}"
     timeout = aiohttp.ClientTimeout(total=REQUEST_TIMEOUT_SECONDS)
-    try:
-        async with (
-            aiohttp.ClientSession(timeout=timeout) as session,
-            session.post(chat_completions_url(config.base_url), json=body, headers=headers) as resp,
-        ):
-            if resp.status != 200:
-                return None, resp.status
-            return await resp.json(content_type=None), None
-    except (TimeoutError, aiohttp.ClientError, ValueError) as exc:
-        logger.warning("LLM extraction request failed: %s", exc)
-        return None, None
+    attempt = 0
+    while True:
+        try:
+            async with (
+                aiohttp.ClientSession(timeout=timeout) as session,
+                session.post(
+                    chat_completions_url(config.base_url), json=body, headers=headers
+                ) as resp,
+            ):
+                if resp.status != 200:
+                    return None, resp.status
+                return await resp.json(content_type=None), None
+        except (TimeoutError, aiohttp.ClientError, ValueError) as exc:
+            attempt += 1
+            logger.warning(
+                "LLM extraction request failed: %s: %s", type(exc).__name__, exc
+            )
+            if attempt >= NETWORK_RETRY_ATTEMPTS:
+                return None, None
+            await asyncio.sleep(NETWORK_RETRY_DELAY_SECONDS)
 
 
 def _extract_value(payload: Any) -> Any:
