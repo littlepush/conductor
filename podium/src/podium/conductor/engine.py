@@ -3400,8 +3400,9 @@ class Engine:
 
         The channel is engine-selected (no template-level switch): the llm
         endpoint is configured → a direct OpenAI-compatible call with a forced
-        tool_call (HTTP failures fail immediately without consuming the
-        budget; validation failures retry within the budget); otherwise the
+        tool_call (transport failures retry a bounded number of times inside
+        the extraction request and then fail without consuming the budget;
+        validation failures retry within the budget); otherwise the
         semantic formatter degrades to an ordinary formatter baton job whose
         prompt asks the agent to POST the extracted result to the receiving
         endpoint (the engine waits on a submit waiter; missing / invalid
@@ -3441,7 +3442,7 @@ class Engine:
     async def _extract_via_llm_endpoint(
         self, entry: dict[str, Any], response_text: str, allowed: int
     ) -> tuple[str | None, str | None]:
-        """The llm_endpoint channel: direct endpoint call with a forced tool_call; validation failures retry within the budget, HTTP failures fail at once."""
+        """The llm_endpoint channel: direct endpoint call with a forced tool_call; validation failures retry within the budget, transport failures retry a bounded number of times inside the extraction request and then fail without consuming the budget."""
         if self._home is None:
             return (
                 None,

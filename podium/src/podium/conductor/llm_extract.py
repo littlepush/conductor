@@ -69,7 +69,7 @@ def format_spec_to_json_schema(format_spec: dict[str, Any]) -> dict[str, Any]:
 
 
 async def _post(config: LlmTitleConfig, body: dict) -> tuple[Any | None, int | None]:
-    """POST one chat/completions call; returns (payload, None) or (None, status).
+    """POST one chat/completions call; returns (payload, None), (None, status), or (None, None) once the transport-failure retries are exhausted.
 
     Exception-class transport failures retry up to NETWORK_RETRY_ATTEMPTS times
     (the first run included, NETWORK_RETRY_DELAY_SECONDS between attempts) and
